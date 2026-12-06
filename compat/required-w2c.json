@@ -1,0 +1,582 @@
+{
+  "CT-W2C-001": {
+    "rows": [
+      "I1-CLI-2",
+      "I1-CLI-94",
+      "I1-CLI-244",
+      "I1-CLI-283",
+      "I1-CLI-284"
+    ],
+    "asserts": "Full global help, representative ordinary and self-help routes, unknown exit 0, and early help dispatch.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[policy] I1-CLI-2, I1-CLI-244 — The harness command-admission rule excludes daemon, service, update, uninstall and cleanup-daemons. With --help before --, each word returns from the global interceptor before any lifecycle dispatch (cli.js:2119–2141,2524,2557,2594,2664,2772,2786).",
+      "[non-public] I1-CLI-283 — Running the devkit consumer probe needs the separately pinned devkit source, which is absent from the public tag fixture. The exact CLI help bytes are asserted."
+    ]
+  },
+  "CT-W2C-002": {
+    "rows": [
+      "I1-CLI-7",
+      "I1-CLI-171",
+      "I1-CLI-172",
+      "I1-CLI-173",
+      "I1-CLI-174",
+      "I1-CLI-175",
+      "I1-CLI-253"
+    ],
+    "asserts": "Clear-strand validates each option and separator locally and emits the exact JSON 404 refusal for an absent session.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-7, I1-CLI-171, I1-CLI-172, I1-CLI-173, I1-CLI-174, I1-CLI-175 — The successful and wrong-bound-identity cases need a fixture that creates a live owner, strands its composer, and retains the matching stranding evidence."
+    ]
+  },
+  "CT-W2C-003": {
+    "rows": [
+      "I1-CLI-12",
+      "I1-CLI-13",
+      "I1-CLI-180",
+      "I1-CLI-181",
+      "I1-CLI-182",
+      "I1-CLI-251"
+    ],
+    "asserts": "Readiness and wait-ready emit exact text and closed JSON for a mailbox and distinguish zero, positive and invalid wait arguments.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-12, I1-CLI-13, I1-CLI-180, I1-CLI-181, I1-CLI-182, I1-CLI-251 — A reproducible owner/composer fixture with qualified ready evidence, a delayed transition and an observable timeout is needed. The existing mailbox is immediately unsupported."
+    ]
+  },
+  "CT-W2C-004": {
+    "rows": [
+      "I1-CLI-14",
+      "I1-CLI-183",
+      "I1-CLI-184",
+      "I1-CLI-185"
+    ],
+    "asserts": "Init prints all three frozen snippet blobs, checks JSON digests and Markdown markers, accepts both flag forms, and refuses invalid values.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-005": {
+    "rows": [
+      "I1-CLI-31",
+      "I1-CLI-32",
+      "I1-CLI-111",
+      "I1-CLI-112"
+    ],
+    "asserts": "Read admitted sender messages as TSV and JSON, slice at an exact cursor, and acknowledge once with exact refusal output.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-006": {
+    "rows": [
+      "I1-CLI-121",
+      "I1-ENV-132",
+      "I1-ENV-133",
+      "I1-ENV-134",
+      "I1-ENV-135"
+    ],
+    "asserts": "Wait for the complete PTY child environment line, then verify all four scrub rules and the pass-through control.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-007": {
+    "rows": [
+      "I1-CLI-148",
+      "I1-CLI-149",
+      "I1-CLI-150",
+      "I1-CLI-151"
+    ],
+    "asserts": "Explicit HTTP peer screen read preserves ANSI, enforces byte limits, and proves unchanged, stale, delta, mode change and ring rollover behavior.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-008": {
+    "rows": [
+      "I1-CLI-114",
+      "I1-CLI-117",
+      "I1-CLI-274"
+    ],
+    "asserts": "Assert exact populated and empty audit output, filter the admitted claimed sender versus the authenticated sender, and tail two distinct audit rows.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-009": {
+    "rows": [
+      "I1-CLI-41",
+      "I1-CLI-141",
+      "I1-CLI-142",
+      "I1-CLI-143",
+      "I1-CLI-144",
+      "I1-CLI-145",
+      "I1-CLI-146"
+    ],
+    "asserts": "Assert diagnostic validation, confirmed exact identity, successful and missing inject correlation, TCP, Linux no-PID and live scheduler samples.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[other-os] I1-CLI-146 — The structured unsupported-platform branch needs macOS or Windows; the Linux cases exercise both missing-PID and live scheduler observations."
+    ]
+  },
+  "CT-W2C-010": {
+    "rows": [
+      "I1-CLI-45",
+      "I1-CLI-46",
+      "I1-CLI-47"
+    ],
+    "asserts": "Interaction observe and receipt emit exact unavailable/absent JSON. Act rejects malformed and wrong-owner requests with exact local JSON.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-45, I1-CLI-46, I1-CLI-47 — A measured current-frame provider with a supported interaction profile and a reproducible action is needed to generate a real durable receipt."
+    ]
+  },
+  "CT-W2C-011": {
+    "rows": [
+      "I1-CLI-48",
+      "I1-CLI-186"
+    ],
+    "asserts": "Read literal client and owner schemas and store states, including the unresolved transaction result.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-186 — A known committed transaction needs a fixture that yields its transaction ID through an allowed observation. The successful inject and v3 export expose the injection ID. The export omits the receipt table, which resolve indexes by transaction ID (src/session-store/ledger-owner.js:1094–1117)."
+    ]
+  },
+  "CT-W2C-012": {
+    "rows": [
+      "I1-CLI-65",
+      "I1-CLI-66",
+      "I1-CLI-67",
+      "I1-CLI-68",
+      "I1-CLI-69",
+      "I1-CLI-214",
+      "I1-CLI-215",
+      "I1-CLI-216",
+      "I1-CLI-217",
+      "I1-CLI-218",
+      "I1-CLI-219",
+      "I1-CLI-220",
+      "I1-CLI-221",
+      "I1-CLI-250"
+    ],
+    "asserts": "Assert handoff creation from flags and stdin, exact PTY usage, explicit and default agents, filtering, transition refusals, progress and synthesis.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-013": {
+    "rows": [
+      "I1-CLI-153",
+      "I1-CLI-201",
+      "I1-CLI-202"
+    ],
+    "asserts": "Inject --no-enter and broadcast approval options emit exact refusals before discovery.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-014": {
+    "rows": [
+      "I1-CLI-124",
+      "I1-CLI-127"
+    ],
+    "asserts": "Create-only allow parses --idle-ttl, publishes raw/effective TTL and preserves --help and a spaced child argument after the separator.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-015": {
+    "rows": [
+      "I1-CLI-159",
+      "I1-CLI-160",
+      "I1-CLI-161"
+    ],
+    "asserts": "Peer route pins exact 403 for a non-admitted sender, then admits the orchestrator, delivers literal --help after -- and publishes reply fields.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-016": {
+    "rows": [
+      "I1-CLI-265"
+    ],
+    "asserts": "Forced immediate submit on an explicit HTTP fixture peer reports exact bridge handoff and unknown consumption; the bound classifier returns unknown when mounted (I2-30).",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-265 — A non-immediate owner protocol fixture is needed to elicit the legacy transport wording live.",
+      "[non-public] I1-CLI-265 — Running the bound classifier needs the coordinator's pinned consumer checkout, which is absent from the public tag fixture."
+    ]
+  },
+  "CT-W2C-017": {
+    "rows": [
+      "I1-CLI-36",
+      "I1-CLI-37",
+      "I1-CLI-124",
+      "I1-CLI-127"
+    ],
+    "asserts": "Ordinary allow, enable and wrap create ready wrapped sessions, publish idle TTL off and preserve a literal help argument and a value containing spaces.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-018": {
+    "rows": [
+      "I1-CLI-40"
+    ],
+    "asserts": "CT-INT-2 tag control for explicit local/HTTP attach and PTY-driven picker. Pin title, complete banner, and picker selection.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-40 — CT-INT-2's carrier and owner DELETE matrix needs instrumentation that observes handshake carrier choice and owner DELETE ordering; explicit local/HTTP attach and the picker are covered."
+    ]
+  },
+  "CT-W2C-019": {
+    "rows": [
+      "I1-CLI-44"
+    ],
+    "asserts": "Pin local Enter in a mailbox and a PTY, missing target, and synthetic licence absent, malformed, expired and ignored signature decisions before SSH.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[second-machine] I1-CLI-44 — Successful remote Enter needs a working SSH server with a real Telepty peer. The invalid-target fixture proves the licence gate without opening an SSH connection."
+    ]
+  },
+  "CT-W2C-020": {
+    "rows": [
+      "I1-CLI-52"
+    ],
+    "asserts": "Pin reply sender and return validation, admitted local delivery, and ambiguous and unknown cross-host return refusals.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-021": {
+    "rows": [
+      "I1-CLI-53",
+      "I1-CLI-54",
+      "I1-CLI-189",
+      "I1-CLI-190",
+      "I1-CLI-191",
+      "I1-CLI-192",
+      "I1-CLI-193",
+      "I1-CLI-194",
+      "I1-CLI-195",
+      "I1-CLI-196",
+      "I1-CLI-197"
+    ],
+    "asserts": "Persist all report fields and defaults, compare status and exact validation errors, and assert the SSH-target report refusal.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-53 — Additional activity renderings need a calibrated input fixture producing the specific output, silence and repeated-error observations."
+    ]
+  },
+  "CT-W2C-022": {
+    "rows": [
+      "I1-CLI-55",
+      "I1-CLI-198",
+      "I1-CLI-199",
+      "I1-CLI-252"
+    ],
+    "asserts": "Refuse both approval flags and verify tailored usage, literal help data, recipient selection, HTTP-peer grouping and partial failure.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-023": {
+    "rows": [
+      "I1-CLI-56",
+      "I1-CLI-200",
+      "I1-CLI-203",
+      "I1-CLI-285"
+    ],
+    "asserts": "CT-FIX-05 tag receiver and count controls, empty and partial warnings, and inline/file and HTTP-peer reference bytes and delivery.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[second-machine] I1-CLI-56, I1-CLI-200, I1-CLI-285 — Legacy SSH fan-out, reference upload and its warning need an SSH endpoint with remote Telepty. The isolated HTTP peer covers HTTP behavior."
+    ]
+  },
+  "CT-W2C-024": {
+    "rows": [
+      "I1-CLI-57"
+    ],
+    "asserts": "Assert wrapped DELETE and owner exit, absent repeat, and a daemon-owned native PTY SIGHUP marker and registry removal.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[policy] I1-CLI-57 — The signal-confinement rule allows native DELETE through the daemon-owned PTY handle. Forced delayed escalation uses a captured numeric PID instead (src/routes/session-actions.js:814–820); PID-reuse tests are excluded by the same rule."
+    ]
+  },
+  "CT-W2C-025": {
+    "rows": [
+      "I1-CLI-58",
+      "I1-CLI-204",
+      "I1-CLI-205",
+      "I1-CLI-206"
+    ],
+    "asserts": "Pin missing kill target, invalid timeout, owned credential success/refusal, SIGTERM, forced SIGKILL and controlled escalation with fixture-owned handles.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-026": {
+    "rows": [
+      "I1-CLI-59",
+      "I1-CLI-207",
+      "I1-CLI-208",
+      "I1-CLI-209"
+    ],
+    "asserts": "Pin exact dry-run and mutation output, age selectors, missing-age result and protected refusal; observe both aged paths signal case-owned children.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-027": {
+    "rows": [
+      "I1-CLI-60"
+    ],
+    "asserts": "Rename collision prints the exact error with exit 0. The successful rename changes only the registry name while retaining the epoch.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W2C-028": {
+    "rows": [
+      "I1-CLI-62",
+      "I1-CLI-63",
+      "I1-CLI-64",
+      "I1-CLI-211",
+      "I1-CLI-212",
+      "I1-CLI-213"
+    ],
+    "asserts": "Assert explicit and default participant discovery, file read failure, open/read/end forms, delivery and exact errors.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[second-machine] I1-CLI-62, I1-CLI-212 — A real SSH receiver in discovery requires an SSH endpoint with a registered remote session; the offline image does not provide one."
+    ]
+  },
+  "CT-W2C-029": {
+    "rows": [
+      "I1-CLI-92",
+      "I1-CLI-243"
+    ],
+    "asserts": "Fresh fixtures pin the first line for default listen and listen --json, plus exact JSON event projection.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  }
+}

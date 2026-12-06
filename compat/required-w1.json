@@ -1,0 +1,87 @@
+{
+  "CT-W1-001": {
+    "rows": ["I1-HTTP-54", "I1-HTTP-59", "I1-HTTP-75"],
+    "implementation": "tag-wire",
+    "asserts": "Default mode: GET /api/health is exactly 200 {status:'ok',version} with no, wrong, valid, query, wrong-query, JWT, profile or foreign-Origin credentials; HEAD on health and on a protected path: the companion GET is the exact tag JSON (200 health, 401 PERMISSION_DENIED, 200 peers, 403 ORIGIN_NOT_ALLOWED) and HEAD has the same status, no body, application/json, the content-length of that exact JSON and allow-origin '*'; /api/auth/challenge is not registered (401 without a credential, the exact Express 404 page with its headers with one)",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-002": {
+    "rows": ["I1-HTTP-58"],
+    "implementation": "tag-wire",
+    "asserts": "OPTIONS answered 204 before the parser and auth on protected, public, header-guarded and unrouted paths, also with a foreign Origin, and bare: empty body, no content-type, exact allow-origin '*', allow-methods, reflected (or absent) allow-headers, Vary and content-length 0; a refused 401 and a foreign-Origin health answer are the exact tag JSON and carry allow-origin '*'",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-003": {
+    "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-6", "I1-HTTP-7", "I1-HTTP-9", "I1-HTTP-10", "I1-HTTP-12", "I1-HTTP-13", "I1-HTTP-14", "I1-HTTP-15", "I1-HTTP-16", "I1-HTTP-17", "I1-HTTP-18", "I1-HTTP-19", "I1-HTTP-20", "I1-HTTP-21", "I1-HTTP-22", "I1-HTTP-23", "I1-HTTP-24", "I1-HTTP-25", "I1-HTTP-28", "I1-HTTP-29", "I1-HTTP-30", "I1-HTTP-31", "I1-HTTP-32", "I1-HTTP-34", "I1-HTTP-35", "I1-HTTP-36", "I1-HTTP-38", "I1-HTTP-40", "I1-HTTP-41", "I1-HTTP-42", "I1-HTTP-43", "I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-49", "I1-HTTP-50", "I1-HTTP-51", "I1-HTTP-52"],
+    "implementation": "tag-wire",
+    "asserts": "Default mode, after the tracked ledger reports healthy with an owner, all 45 protected routes: header token admits (exact handler answer; the healthy ledger status shape in full); query token admits except the three header-only guards (interaction 403 authority_required, stop 401 STOP_AUTH_REQUIRED, clear-strand 401 clear_auth_required); none, wrong, shorter and repeated header, wrong, shorter and repeated query, wrong header plus right query, unconfigured JWT, unknown session bearer and unconfigured profile token give exact 401 PERMISSION_DENIED; foreign, null and credential-less foreign Origin give 403 ORIGIN_NOT_ALLOWED. HTTP side of the CT-INT-1/CT-INT-2 carrier controls; I1-HTTP-43 credential aspect beside CT-FIX-05",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": [
+      "[second-machine] Peer allowlist arm (403 PEER_NOT_ALLOWED, src/protocol/http-auth.js:205-208) needs a non-loopback source address; loopback is always allowed (http-auth.js:117) and the container has only lo. Owner: W4. The check runs before every mode branch, so this one deferral covers CT-W1-004/006/007 too.",
+      "[class-d] I1-HTTP-9 accepted stop (202 and shutdown, src/daemon-shutdown.js:72-83) is class D: CT-INS-06. W1 stops at 409 STOP_INSTANCE_MISMATCH after every credential check."
+    ]
+  },
+  "CT-W1-004": {
+    "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-6", "I1-HTTP-7", "I1-HTTP-9", "I1-HTTP-10", "I1-HTTP-12", "I1-HTTP-13", "I1-HTTP-14", "I1-HTTP-15", "I1-HTTP-16", "I1-HTTP-17", "I1-HTTP-18", "I1-HTTP-19", "I1-HTTP-20", "I1-HTTP-21", "I1-HTTP-22", "I1-HTTP-23", "I1-HTTP-24", "I1-HTTP-25", "I1-HTTP-28", "I1-HTTP-29", "I1-HTTP-30", "I1-HTTP-31", "I1-HTTP-32", "I1-HTTP-34", "I1-HTTP-35", "I1-HTTP-36", "I1-HTTP-38", "I1-HTTP-40", "I1-HTTP-41", "I1-HTTP-42", "I1-HTTP-43", "I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-49", "I1-HTTP-50", "I1-HTTP-51", "I1-HTTP-52", "I1-WS-1", "I1-WS-9"],
+    "implementation": "tag-wire",
+    "asserts": "JWT mode with an origin allowlist, after ledger readiness, all 45 protected routes: valid Bearer, wrong header plus valid Bearer and wrong query plus valid Bearer admit except the three header-only guards; bad signature, expired, malformed, lower-case scheme, JWT in the query, wrong header, wrong query and no credential give 401 PERMISSION_DENIED; host header admits; query token admits except the guards; allowlisted Origin admits with the header (stop 403 STOP_ORIGIN_REFUSED, clear 403 clear_origin_refused) and with the Bearer; foreign Origin 403. WS viewer: valid JWT, wrong header plus valid JWT and allowlisted Origin open; bad and expired JWT and wrong query get the exact 401 upgrade refusal; foreign Origin with a JWT 403. The WS target registration is asserted exactly",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-005": {
+    "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-6", "I1-HTTP-7", "I1-HTTP-9", "I1-HTTP-10", "I1-HTTP-12", "I1-HTTP-13", "I1-HTTP-14", "I1-HTTP-15", "I1-HTTP-16", "I1-HTTP-17", "I1-HTTP-18", "I1-HTTP-19", "I1-HTTP-20", "I1-HTTP-21", "I1-HTTP-22", "I1-HTTP-23", "I1-HTTP-24", "I1-HTTP-25", "I1-HTTP-28", "I1-HTTP-29", "I1-HTTP-30", "I1-HTTP-31", "I1-HTTP-32", "I1-HTTP-34", "I1-HTTP-35", "I1-HTTP-36", "I1-HTTP-38", "I1-HTTP-40", "I1-HTTP-41", "I1-HTTP-42", "I1-HTTP-43", "I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-49", "I1-HTTP-50", "I1-HTTP-51", "I1-HTTP-52"],
+    "implementation": "tag-wire",
+    "asserts": "Session bearer: the mailbox registration is asserted exactly (key set, fixed fields, bearer format bound to its epoch, nonce shape) and read back (stored type mailbox, epoch, command, cwd, backend, locator); the valid bearer is 401 PERMISSION_DENIED on all 45 protected requests; its own mailbox read 200, ack 404 MESSAGE_NOT_FOUND, lease 200 and self re-register 200 are admitted; the host token alone cannot renew a lease (403 SESSION_CREDENTIAL_REQUIRED); own-id purge, dead-letter purge, state, handshake, rename and kill, another id's register, the bearer in the query, and a tampered bearer give 401",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-006": {
+    "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-6", "I1-HTTP-7", "I1-HTTP-9", "I1-HTTP-10", "I1-HTTP-12", "I1-HTTP-13", "I1-HTTP-14", "I1-HTTP-15", "I1-HTTP-16", "I1-HTTP-17", "I1-HTTP-18", "I1-HTTP-19", "I1-HTTP-20", "I1-HTTP-21", "I1-HTTP-22", "I1-HTTP-23", "I1-HTTP-24", "I1-HTTP-25", "I1-HTTP-28", "I1-HTTP-29", "I1-HTTP-30", "I1-HTTP-31", "I1-HTTP-32", "I1-HTTP-34", "I1-HTTP-35", "I1-HTTP-36", "I1-HTTP-38", "I1-HTTP-40", "I1-HTTP-41", "I1-HTTP-42", "I1-HTTP-43", "I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-49", "I1-HTTP-50", "I1-HTTP-51", "I1-HTTP-52", "I1-WS-1", "I1-WS-9"],
+    "implementation": "tag-wire",
+    "asserts": "Client-profile mode, after ledger readiness, all 45 protected routes: host header and query token unchanged (admit, guards refuse the query token); wrong query, none, wrong header and unconfigured JWT 401; profile token 403 PROFILE_ACTION_DENIED (audit 403 PROFILE_READ_DENIED, register 403 PROFILE_NAMESPACE_DENIED); unknown or malformed profile token 401 PROFILE_CREDENTIAL_INVALID; profile token plus host header, ?token=, Authorization or session token, or a repeated profile header, 400 CREDENTIAL_AMBIGUOUS; foreign Origin 403. Permitted: own-namespace audit read 200 and own inbox registration 201 asserted exactly, read back with its stored type aterm; foreign audit and registration refused; inject target arm (other 403 PROFILE_TARGET_DENIED, granted passes to PROFILE_SENDER_DENIED). WS: a profile header, also beside the host token and also empty, gets 401 PROFILE_WEBSOCKET_UNSUPPORTED; a wrong query 401; the host token opens",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-007": {
+    "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-6", "I1-HTTP-7", "I1-HTTP-9", "I1-HTTP-10", "I1-HTTP-12", "I1-HTTP-13", "I1-HTTP-14", "I1-HTTP-15", "I1-HTTP-16", "I1-HTTP-17", "I1-HTTP-18", "I1-HTTP-19", "I1-HTTP-20", "I1-HTTP-21", "I1-HTTP-22", "I1-HTTP-23", "I1-HTTP-24", "I1-HTTP-25", "I1-HTTP-28", "I1-HTTP-29", "I1-HTTP-30", "I1-HTTP-31", "I1-HTTP-32", "I1-HTTP-34", "I1-HTTP-35", "I1-HTTP-36", "I1-HTTP-38", "I1-HTTP-40", "I1-HTTP-41", "I1-HTTP-42", "I1-HTTP-43", "I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-49", "I1-HTTP-50", "I1-HTTP-51", "I1-HTTP-52", "I1-HTTP-54", "I1-WS-1", "I1-WS-9", "I1-WS-12"],
+    "implementation": "tag-wire",
+    "asserts": "Strict principal mode, all 45 protected routes: no credential, host header, unsigned Authorization, session token and profile token give the same exact per-route principal refusal (403 PRINCIPAL_ACTION_DENIED, 403 PRINCIPAL_SESSION_IDENTITY_UNAVAILABLE or 401 PRINCIPAL_PROOF_INVALID); ?token= invalidates every target (403 ACTION_DENIED); foreign Origin 403. Action/target resolution precedes proof verification: the 33 table requests that resolve to no action or an invalid target stay 403 ACTION_DENIED even with a well-formed operator proof attached. Every row with a strict action is admitted under a signed operator proof bound to its action, target and (where required) epoch, through owned sessions: register 201 (asserted exactly, read back with owner, epoch and policy), diagnostics, screen, mailbox read, handshake, spawn, forwarded inject, ack, lease, rename, state, submit (external-approval session), kill and stop (still needs the header token: 401 without, 409 with). Replay 409, wrong epoch 401, missing grant 403, untrusted key 401. Public health and challenge (also with a foreign Origin) 200. Legacy upgrades (viewer, owner, query, none, other path) get 401 PRINCIPAL_WEBSOCKET_UNSUPPORTED",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-008": {
+    "rows": ["I1-WS-1", "I1-WS-9", "I1-WS-12"],
+    "implementation": "tag-wire",
+    "asserts": "Default-mode legacy session socket. Viewer: header, ?token= and a repeated query with a valid first value open. Owner (?owner=1): with the registered session bearer on the header carrier and on the query carrier, the first frame is the exact owner_token frame (keys, uuid token, input_policy guarded, interaction_binding for the session and its issued epoch); the second valid claim displaces the first with close 4001 'Owner replaced'; without the bearer, with a wrong or a tampered bearer, the upgrade succeeds and the socket closes 4003 'Owner claim unauthenticated' with no frame. Refused at the shared gate with the exact close-delimited 401 (status, X-Telepty-Refusal, content-type, content-length, Connection: close, body): viewer none, wrong, shorter and repeated header, wrong query, wrong header plus right query, unconfigured JWT, session bearer; owner none, bearer only, wrong, shorter and repeated header, wrong query, wrong header plus right query. Foreign Origin 403 ORIGIN_NOT_ALLOWED on viewer, owner and other paths; another path is 401 without a credential and destroyed (ECONNRESET, no HTTP answer) with one; the daemon still answers afterwards",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": [
+      "[second-machine] WebSocket peer allowlist arm (403 PEER_NOT_ALLOWED, src/transport/websocket.js:987-991) needs a non-loopback source address; the container has only lo. Owner: W4.",
+      "[policy] Rule: G2-wave3-brief package scope (each package writes only its own rows; rows outside W1 belong to W0, w2h or w2c). CT-INT-1/CT-INT-2 tag controls outside the W1 rows, not measured by this package: the /api/bus upgrade carriers (I1-WS-2, owner W0 CT-I2-16 / w2h), owner DELETE with x-telepty-owner-token or ?owner_token= and the stale or live owner teardown outcome (I1-HTTP-71, owner W0 CT-I2-20 / w2h), the separate CLI streams and exit status of allow, both attach forms and listen (owner W0 / w2c), and nonce and session publication (owner w2h)."
+    ]
+  },
+  "CT-W1-009": {
+    "rows": ["I1-HTTP-29", "I1-HTTP-44"],
+    "implementation": "tag-wire",
+    "asserts": "Pipeline order, tag side of CT-INT-3: malformed (400, first stack line 'SyntaxError: ...'), oversized (413, 'PayloadTooLargeError: request entity too large') and koi8-r (415, 'UnsupportedMediaTypeError: unsupported charset \"KOI8-R\"') JSON bodies are refused by the parser as the Express error page on protected, public and unrouted paths, with no credential, a valid token and a foreign Origin; each answer has status, text/html, CSP, nosniff, allow-origin '*', no X-Powered-By, Connection keep-alive, matching content-length, the page envelope and the normalised first stack line; the same keep-alive socket then serves GET /api/health (socket lifetime). Valid JSON then follows auth order (protected and unrouted 401, foreign Origin 403, health 200). Tag defect pinned: an authenticated body-less POST /api/handoff gives the 500 page whose first stack line is the destructuring TypeError, keeps the socket, creates no handoff, is 401 without a credential, and the daemon keeps answering",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": [
+      "[candidate-only] CT-INT-3 also asks for observer events. The observer is a candidate-only surface (A-appendix.md:9; B-appendix rows) that the tag does not have, so there is nothing to measure on 0.11.4; it is not a tag socket dependency. Owner: CT-INT-3 on the candidate."
+    ]
+  },
+  "CT-W1-010": {
+    "rows": ["I1-HTTP-54"],
+    "implementation": "tag-wire",
+    "asserts": "Supervision (combined) mode: /api/auth/challenge is public with the exact challenge document and Cache-Control no-store, with no credential, a foreign Origin or a wrong token; health 200; a protected route is 401 without a credential, 200 with the header or query token, and 403 with a foreign Origin",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0"],
+    "gaps": []
+  },
+  "CT-W1-011": {
+    "rows": ["I1-HTTP-2", "I1-HTTP-4"],
+    "implementation": "tag-wire",
+    "asserts": "Unhealthy tracked ledger, made deterministic by a lock present before start: ledger status settles at the full unhealthy shape (healthy false, unavailable_reason lock_present, owner null, txn null, client key set, client store lock_present, client not healthy, lock not held); the receipts route answers 503 storage_unavailable to the header token, 403 authority_required to the query token and 401 without a credential",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": []
+  }
+}

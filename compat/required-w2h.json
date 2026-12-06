@@ -1,0 +1,200 @@
+{
+  "CT-W2H-001": {
+    "rows": ["I1-HTTP-29"],
+    "asserts": "Register: 201 key order and values for plain, mailbox and protected records, credential formats, lease expiry, 200 re-registration keeping the epoch with delivery changes ignored without and applied with the credential, delivery/idle_ttl/approval-policy variants, create_only 409, ten coded refusals, session_register per new instance and session.replaced before it",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-002": {
+    "rows": ["I1-HTTP-30"],
+    "asserts": "Rename answer, epoch carried to the new ID, old ID 404, session_rename event, unknown/in-use/self/missing/invalid refusals with no event",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-003": {
+    "rows": ["I1-HTTP-15"],
+    "asserts": "Spawn 201 body, child output as one whole screen line, one session_spawn event, duplicate 409, six validation 400s, burst of ten giving 201s then SPAWN_RATE_LIMITED 429 with Retry-After 1; spawned PTYs killed in teardown",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-004": {
+    "rows": ["I1-HTTP-36"],
+    "asserts": "Kill of process-less records, owned kill refused without and admitted with the credential, kill of a self-exiting PTY the fixture daemon spawned for the case (SIGTERM to the published pid, no escalation), INVALID_TIMEOUT, 404 before and after, records removed, session_closed event fields",
+    "implementation": "tag-wire",
+    "gaps": ["[policy] The delayed-escalation arm (SIGKILL after the liveness probe finds the PID alive, src/lifecycle.js:125-156) is not exercised: on the tag it probes and signals a bare PID number after sleeping, so provoking it would signal a PID whose ownership the case cannot prove (rule: signal only processes proven to be the case's own; residual recorded under [policy] in WAVE-W2H.md)"],
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-005": {
+    "rows": ["I1-HTTP-60"],
+    "asserts": "idle_gt keeps only rows with idleSeconds > N; negative includes, non-numeric gives [], empty or absent gives all rows",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-006": {
+    "rows": ["I1-HTTP-28"],
+    "asserts": "submit-all empty, ownerless failure row, ready wrapped child success row, bounded burst giving 200 and RATE_LIMITED 429 with Retry-After 1, and the tag defect: a poll session gives a non-JSON Express 500 while the same daemon instance keeps answering",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-007": {
+    "rows": ["I1-HTTP-31", "I1-HTTP-6"],
+    "asserts": "State read of a fresh registration, self-report with default and explicit seq, the full transport block, readback of the stored report, four 400 refusals, 404s, two session_state_report events whose timestamp is the stored report time",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-008": {
+    "rows": ["I1-HTTP-32"],
+    "asserts": "Submit unknown 404; immediate submit on a ready wrapped child with forced variant and submit event; gated path through a fixture-owned legacy owner with the CR frame it receives; bootstrap-gate 504 with last_state and bootstrap; EXTERNAL_APPROVAL_REQUIRED on a protected session",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-009": {
+    "rows": ["I1-HTTP-34"],
+    "asserts": "Bound-inject closed result for seven refusals, peer_inject_blocked with its event (attempted_kind, envelope_present) and audit line, and the admitted bound send through a fixture-owned owner that negotiated both capabilities: accepted body, the body and submit frames, forwarded audit line",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-010": {
+    "rows": ["I1-HTTP-35"],
+    "asserts": "Clear-strand closed result: blind 415, five 400 shape refusals and 404, identified 409 not_stranded with real epoch and echoed basis, one operator-clear audit line",
+    "implementation": "tag-wire",
+    "gaps": ["[fixture] The cleared stage and the identity-mismatch refusals need a stranded composer; missing means: a constructed private sessions.json carrying a persisted strand with the registration's own epoch and verifier, restored at start (src/protocol/bound-inject.js:184-224; src/session-store/persistence.js:79-84,258-261), then a bearer reclaim by a scripted owner"],
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-011": {
+    "rows": ["I1-HTTP-80"],
+    "asserts": "CT-AC-3 tag control: 403 PEER_INJECT_BLOCKED for malformed, wrong-kind, invalid-field and from-mismatch; bus events; audit line; sanctioned, orchestrator-sender, orchestrator-target and senderless sends admitted with exact queue depths; raw requested ID decides (orchestrator alias passes, resolved ID blocked); whitespace-only orchestrator list fails open, empty string keeps the guard",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-012": {
+    "rows": ["I1-HTTP-38"],
+    "asserts": "Bus publish relays the body unchanged (object and array), delivered count, missing-body 400, unknown-session state report 404, applied state report with its event, subscriber frame and readback, turn-request routing to an unknown target (inject_failed), into a poll session (inject_written, mailbox, audit) and refused on the peer lane (events, audit, no delivery)",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-013": {
+    "rows": ["I1-HTTP-40"],
+    "asserts": "Approval challenge: unknown 404, APPROVAL_POLICY_REQUIRED, three INVALID_APPROVAL_REQUEST bodies, the issued challenge for an ephemeral Ed25519 policy (fields, expiry, fixed daemon challenge, fresh nonce), APPROVAL_CAPACITY at the 257th pending challenge",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-014": {
+    "rows": ["I1-HTTP-41"],
+    "asserts": "Shared reference: exact 200 body, stored bytes and 0600 mode, created:false on repeat, invalid, hash-mismatch and too-large refusals",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-015": {
+    "rows": ["I1-HTTP-42", "I1-HTTP-43", "I1-HTTP-74"],
+    "asserts": "Multicast named results for wrapped, poll and unknown targets, per-target injection events, whole-line and mailbox receiver evidence, two 400 refusals, peer lane 403 for a malformed and a sanctioned envelope with no recipient and its events, empty list, FANOUT_TARGET_CAP for multicast and broadcast",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-016": {
+    "rows": ["I1-HTTP-43", "I1-HTTP-74"],
+    "asserts": "Broadcast: zero sessions with no event, named successful and DISCONNECTED rows, one injection event carrying the successful row objects, both receivers read back, peer lane (malformed and sanctioned) reaching no session, zero-session peer refusal (CT-FIX-05 and CT-AC-5 tag control; the CLI and remote-peer arms of CT-FIX-05 are W0)",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-017": {
+    "rows": ["I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-65", "I1-WS-13"],
+    "asserts": "Handoff create, list, read, claim and transitions with exact bodies and refusals, status filter, and the handoff.created/claimed/<status> bus events with their timestamps",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-018": {
+    "rows": ["I1-HTTP-49", "I1-HTTP-50", "I1-HTTP-51", "I1-HTTP-52", "I1-HTTP-66"],
+    "asserts": "Thread create, list, read and patch with exact bodies, validation refusals, ignored statuses, status filter, thread.opened and thread.closed events (the close event carries the pre-patch count)",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-019": {
+    "rows": ["I1-HTTP-24", "I1-HTTP-64"],
+    "asserts": "Readiness snapshot key order and values for not_found 404, unsupported 200/422, changed 409, owner-connected unknown 200 and timeout 408, capacity 429 at the 33rd wait, qualified ready 200 for all 32 waits released by a fixture owner's ready frame, and validation 400s",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-020": {
+    "rows": ["I1-HTTP-25"],
+    "asserts": "Audit query: empty page on a fresh daemon, lenient limit and cursor, exact AUDIT_QUERY_INVALID_FILTER body, a non-empty filtered page with the record's fields and a non-matching filter (pagination is the W0 control CT-FIX-06)",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-021": {
+    "rows": ["I1-HTTP-19", "I1-HTTP-68", "I1-HTTP-76"],
+    "asserts": "Mailbox read shape, row fields, attempt and created_at semantics, msg_id format, exclusive since, empty since ignored, UNKNOWN_CURSOR, 404, plain-session shape, own credential, a constructed in_flight row with payload, and a wrapped session's acked rows without payload",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-022": {
+    "rows": ["I1-HTTP-20", "I1-HTTP-77"],
+    "asserts": "Ack refusals (missing, empty, unknown, repeated, unknown session), success body, message filtered from pending yet still a valid cursor, own-credential ack, unchecked ack on a plain session",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-023": {
+    "rows": ["I1-HTTP-21", "I1-HTTP-78"],
+    "asserts": "Lease: host token alone and another session's bearer 403, renewal bodies for 60 s and the 300 s default with readback, six INVALID_LEASE values, 404 for plain, unknown and suffixed IDs, store-write 503 with the renewal rolled back, recovery once unobstructed",
+    "implementation": "tag-wire",
+    "gaps": ["[fixture] SESSION_CLOSING 409 needs a controlled storage fault the fixture lacks: a session-store directory fsync that fails after a committed rename (src/session-store/persistence.js:175-183), the only state that keeps isClosing with a valid bearer (src/routes/session-actions.js:705-730); the existing obstruction fails before commit"],
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-024": {
+    "rows": ["I1-HTTP-22", "I1-HTTP-23"],
+    "asserts": "Mailbox purge empties pending but keeps dead letters and invalidates cursor and ack; dead-letter purge empties a dead-letter file seeded in the tag's format (provenance constructed); unknown session 404 for both",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-025": {
+    "rows": ["I1-WS-1", "I1-WS-9", "I1-WS-10"],
+    "asserts": "Owner claim with owner, owner_pid and command (owner_token incl. input_policy guarded and input generation 1, published row), viewer relay of output, viewer input and resize to the owner with the two ws-viewer audit lines, ring replay, implicit owner on a plain connect, 4001 replacement with a new generation, owner heartbeat as published by diagnostics, 4003 unauthenticated claim, credentialed claim binding the registered epoch",
+    "implementation": "tag-wire",
+    "gaps": ["[fixture] Owner bridge_queue and bridge_receipt frames: missing means is a scripted owner emitting a generation-bound queue report and a receipt for an observed frame, read back through diagnostics or the ledger (src/transport/websocket.js:142-154,612; src/mailbox/bridge-stage.js:14-55); a positive handoff_ack additionally needs a strict-owner fixture entry (src/transport/websocket.js:605-609)"],
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-026": {
+    "rows": ["I1-MCP-1", "I1-MCP-2", "I1-MCP-3", "I1-MCP-4"],
+    "asserts": "CT-MCP tag control: exactly four tools with argument shapes; complete list and status texts with locale date positions masked; prefix rule; not-found text; diagnose host refusal, the complete success and not-registered reports; inject success (wrapped and queued), 404 and 503 texts; exact isError presence; all four tools against an unreachable daemon",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-027": {
+    "rows": ["I1-HTTP-14"],
+    "asserts": "Screen: unknown 404, empty plain answer, empty json snapshot with unchanged and stale-cursor variants, validation 400s, fixture-produced output in plain, raw and json modes, and the exact delta after controlled new output",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-028": {
+    "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-67"],
+    "asserts": "Interaction read unbound and bound, six interaction refusals, a persisted refused receipt through a fixture-owned owner with receipt read, replay and payload conflict, healthy ledger status fields, txn lookup and length bound, export path refusals, export answer and file",
+    "implementation": "tag-wire",
+    "gaps": ["[fixture] A written interaction receipt: missing means is a scripted owner that attaches the captured-selector profile and feeds its measured VT stream with stream ID, dimensions and offsets (src/transport/websocket.js:620-635,649-655; src/vt/captured-selector.js:4-76), then answers the dispatched interaction with a correlated receipt (daemon.js:782-793; src/interaction.js:201-235)"],
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-029": {
+    "rows": ["I1-HTTP-7", "I1-HTTP-69", "I1-HTTP-2", "I1-HTTP-3"],
+    "asserts": "Complete diagnostics report of a registered session, Linux process state without a PID and of a live PID the case owns, the MACHINE_MISMATCH, SESSION_NOT_FOUND, EPOCH_MISMATCH, INVALID_INJECT_ID and INJECT_NOT_OBSERVED refusals, and with a pre-seeded ledger lock: status lock_present, OBSERVATION_LEDGER_UNAVAILABLE, LEDGER_UNAVAILABLE export and TRACKING_CAPACITY inject",
+    "implementation": "tag-wire",
+    "gaps": ["[other-os] The off-Linux process-state answer (unsupported_platform) exists only on macOS and Windows runtimes"],
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-030": {
+    "rows": ["I1-HTTP-10", "I1-HTTP-16", "I1-HTTP-17", "I1-HTTP-18"],
+    "asserts": "Peer list empty and with stored peers (no token disclosed), forward-receipt 400/404, egress 400/404/403 without a grant, granted egress to a second loopback fixture with exactly one remote delivery, receipt lookup, replay, IDEMPOTENCY_CONFLICT and a remote 404 receipt, forwarded ingress 400/404/409 and an admitted local delivery (budget and remaining replay outcomes are I1-HTTP-79, wave W4)",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-031": {
+    "rows": ["I1-HTTP-12", "I1-HTTP-13"],
+    "asserts": "Pending report: 404 bodies before, the exact record a named bootstrap-queued inject creates, DELETE 200 with its TASK_DISMISSED event, 404 after",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  },
+  "CT-W2H-032": {
+    "rows": ["I1-HTTP-30", "I1-HTTP-19"],
+    "asserts": "Tag defect pinned as a control: after renaming a poll session its queued message is not readable or ackable under the new ID, the old ID is 404, and the message remains on disk under the old mailbox directory",
+    "implementation": "tag-wire",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
+  }
+}
