@@ -1,0 +1,1288 @@
+{
+  "version": "0.11.4",
+  "tagCommit": "60c5a8be669127977acd74bd1dea618d37882fce",
+  "scope": "W0 and specifically named CT-FIX cases. A null implementation is pending, not a hold.",
+  "assertions": {
+    "CT-FIX-01": {
+      "rows": [
+        "I1-CLI-43",
+        "I1-CLI-245",
+        "I1-CLI-246",
+        "I1-CLI-266",
+        "I1-CLI-268",
+        "I1-CLI-269",
+        "I1-HTTP-33",
+        "I1-HTTP-11",
+        "I2-21",
+        "I2-29"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Ready, unknown, parked, unregistered peer, one coded refusal, and unsupported legacy flag",
+      "gaps": [
+        "WX-5 capture discovery is incomplete. PEER_INJECT_BLOCKED is the only coded refusal wired here."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-FIX-02": {
+      "rows": [
+        "I1-CLI-5",
+        "I1-CLI-247",
+        "I1-CLI-258",
+        "I2-5"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Exact boot capability line, key order, verbs, and usage failures with no daemon",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-FIX-03": {
+      "rows": [
+        "I1-CLI-30",
+        "I1-CLI-110",
+        "I1-CLI-248",
+        "I1-CLI-275",
+        "I1-CLI-276",
+        "I1-HTTP-26",
+        "I1-HTTP-60",
+        "I2-18"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Local CLI and HTTP list shapes, idle filter, remote row, and peer-refusal banner",
+      "gaps": [
+        "Profile list is exercised by CT-FIX-07. No Windows path fixture."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-FIX-04": {
+      "rows": [
+        "I1-CLI-249",
+        "I2-25"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Local and HTTP peer OSC 0 title bytes and first-match consumer lookup",
+      "consumer": true,
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-FIX-05": {
+      "rows": [
+        "I1-CLI-56",
+        "I1-CLI-285",
+        "I1-HTTP-43",
+        "I1-HTTP-74"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "HTTP bus and mailbox evidence plus receiver-side CLI broadcast checks",
+      "gaps": [
+        "Tag recipients only. Upgrade comparison belongs to a candidate run."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-FIX-06": {
+      "rows": [
+        "I1-CLI-33",
+        "I1-CLI-272",
+        "I1-CLI-273",
+        "I1-HTTP-25",
+        "I1-HTTP-63",
+        "I2-15"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Audit envelope, records, filters, and pagination",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-FIX-07": {
+      "rows": [
+        "I1-HTTP-8",
+        "I1-HTTP-26",
+        "I1-HTTP-61",
+        "I1-HTTP-72",
+        "I1-HTTP-73",
+        "I2-17"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Default and profile meta, auth refusal, capabilities, identity, and profile listing",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-1": {
+      "rows": [
+        "I2-1",
+        "I1-CLI-30",
+        "I1-CLI-110",
+        "I1-CLI-248",
+        "I1-CLI-275",
+        "I1-CLI-276",
+        "I1-HTTP-26"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Exact-ID command lookup from the JSON list",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-2": {
+      "rows": [
+        "I2-2",
+        "I1-CLI-29"
+      ],
+      "implementation": "consumer",
+      "asserts": "Actual human-list scraper for ANSI, plain text, and nonzero status",
+      "consumerOnly": true,
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-3": {
+      "rows": [
+        "I2-3",
+        "I1-CLI-61",
+        "I1-CLI-210",
+        "I1-CLI-277",
+        "I1-HTTP-62"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Session info JSON through exact and prefix lookup, plus unknown ID",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-4": {
+      "rows": [
+        "I2-4",
+        "I1-CLI-42",
+        "I1-CLI-147",
+        "I1-CLI-281",
+        "I1-HTTP-14",
+        "I1-HTTP-70"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Published wrapped screen text respects the requested line limit",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-5": {
+      "rows": [
+        "I2-5",
+        "I1-CLI-5",
+        "I1-CLI-247",
+        "I1-CLI-258"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-02",
+      "runtimeCells": []
+    },
+    "CT-I2-6": {
+      "rows": [
+        "I2-6",
+        "I1-CLI-4",
+        "I1-CLI-128",
+        "I1-CLI-278"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Local allow-check usage and absent-supervision refusal",
+      "gaps": [
+        "Successful supervision configuration is pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-7": {
+      "rows": [
+        "I2-7",
+        "I1-CLI-38",
+        "I1-CLI-123",
+        "I1-CLI-125",
+        "I1-CLI-126",
+        "I1-INSTALL-17"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Create-only allow creates once and preserves the original instance on duplicate",
+      "gaps": [
+        "Missing daemon, supervised allow, and --auto-restart controls are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-8": {
+      "rows": [
+        "I2-8",
+        "I1-CLI-35",
+        "I1-CLI-123",
+        "I1-CLI-126",
+        "I1-INSTALL-17"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Ordinary allow publishes a wrapped row",
+      "gaps": [
+        "--auto-restart and the consumer process scan are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-9": {
+      "rows": [
+        "I2-9",
+        "I1-CLI-34",
+        "I1-CLI-120",
+        "I1-CLI-122",
+        "I1-HTTP-15"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Daemon spawn preserves argument boundaries",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-10": {
+      "rows": [
+        "I2-10",
+        "I1-CLI-43",
+        "I1-CLI-152",
+        "I1-CLI-154",
+        "I1-CLI-156",
+        "I1-CLI-157",
+        "I1-CLI-158",
+        "I1-CLI-245",
+        "I1-CLI-246",
+        "I1-CLI-266",
+        "I1-HTTP-33",
+        "I1-HTTP-32",
+        "I1-HTTP-41"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Live inject submit call forms with retry flags, force, absent sender, and self-send",
+      "consumer": true,
+      "gaps": [
+        "Deliveries are observed through CLI results. Retry counts and submit outcome branch captures are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-11": {
+      "rows": [
+        "I2-11",
+        "I1-CLI-43",
+        "I1-CLI-154",
+        "I1-CLI-156",
+        "I1-CLI-157",
+        "I1-CLI-158",
+        "I1-CLI-245",
+        "I1-CLI-246",
+        "I1-HTTP-33",
+        "I1-HTTP-32"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-I2-10",
+      "runtimeCells": []
+    },
+    "CT-I2-12": {
+      "rows": [
+        "I2-12",
+        "I1-CLI-43",
+        "I1-CLI-155",
+        "I1-CLI-158",
+        "I1-CLI-246"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-I2-10",
+      "runtimeCells": []
+    },
+    "CT-I2-13": {
+      "rows": [
+        "I2-13",
+        "I1-CLI-6",
+        "I1-CLI-167",
+        "I1-CLI-168",
+        "I1-CLI-169",
+        "I1-CLI-170",
+        "I1-CLI-279",
+        "I1-HTTP-34"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Bound-inject usage and exact missing-target refusal",
+      "gaps": [
+        "All other bound request and transport outcome branches are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-14": {
+      "rows": [
+        "I2-14",
+        "I1-CLI-51"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Manual Enter acknowledgment",
+      "gaps": [
+        "Checks acknowledgment. Receiver-side Enter evidence and the consumer decision are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-15": {
+      "rows": [
+        "I2-15",
+        "I1-CLI-33",
+        "I1-CLI-113",
+        "I1-CLI-115",
+        "I1-CLI-116",
+        "I1-CLI-118",
+        "I1-CLI-119",
+        "I1-CLI-272",
+        "I1-CLI-273",
+        "I1-HTTP-25",
+        "I1-HTTP-63"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-06",
+      "runtimeCells": []
+    },
+    "CT-I2-16": {
+      "rows": [
+        "I2-16",
+        "I1-CLI-91",
+        "I1-CLI-280",
+        "I1-WS-2",
+        "I1-WS-11"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Live listen JSON host and event projection",
+      "gaps": [
+        "Live registration event only. Surface orphaned and mismatched, raw frames, disconnect, and actual consumer reader are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-17": {
+      "rows": [
+        "I2-17",
+        "I1-HTTP-8",
+        "I1-HTTP-72",
+        "I1-HTTP-73"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-07",
+      "runtimeCells": []
+    },
+    "CT-I2-18": {
+      "rows": [
+        "I2-18",
+        "I1-HTTP-26",
+        "I1-CLI-248"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-03",
+      "runtimeCells": []
+    },
+    "CT-I2-19": {
+      "rows": [
+        "I2-19",
+        "I1-HTTP-27",
+        "I1-HTTP-62"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Direct HTTP exact, alias, and unknown session responses",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-20": {
+      "rows": [
+        "I2-20",
+        "I1-HTTP-37",
+        "I1-HTTP-71"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Plain DELETE success and unknown ID",
+      "gaps": [
+        "Plain route only. Consumer and guarded owner carriers are pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-21": {
+      "rows": [
+        "I2-21",
+        "I1-HTTP-11"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-01",
+      "runtimeCells": []
+    },
+    "CT-I2-22": {
+      "rows": [
+        "I2-22",
+        "I1-ENV-77",
+        "I1-ENV-60",
+        "I1-ENV-93",
+        "I1-ENV-94",
+        "I1-ENV-97",
+        "I1-ENV-109",
+        "I1-ENV-112",
+        "I1-ENV-136"
+      ],
+      "implementation": "consumer",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ],
+      "consumerOnly": true,
+      "asserts": "Bound report and controller environment scrubbers and wrapped child identity",
+      "gaps": [
+        "Supervision and the remaining environment controls are pending."
+      ]
+    },
+    "CT-I2-23": {
+      "rows": [
+        "I2-23",
+        "I1-FILE-1",
+        "I1-CONFIG-1",
+        "I1-FILE-13",
+        "I1-CLI-152"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Private token file and file-based CLI authentication",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-24": {
+      "rows": [
+        "I2-24",
+        "I1-CLI-35",
+        "I1-CLI-38",
+        "I1-CLI-123",
+        "I1-INSTALL-18"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-25": {
+      "rows": [
+        "I2-25",
+        "I1-CLI-249"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-04",
+      "runtimeCells": []
+    },
+    "CT-I2-26": {
+      "rows": [
+        "I2-26",
+        "I1-INSTALL-18",
+        "I1-CLI-5"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Version and boot capability probe",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-27": {
+      "rows": [
+        "I2-27",
+        "I1-CLI-43",
+        "I1-CLI-154",
+        "I1-CLI-246"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-I2-10",
+      "runtimeCells": []
+    },
+    "CT-I2-28": {
+      "rows": [
+        "I2-28",
+        "I1-CLI-43",
+        "I1-CLI-154",
+        "I1-CLI-158",
+        "I1-CLI-246"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-I2-10",
+      "runtimeCells": []
+    },
+    "CT-I2-29": {
+      "rows": [
+        "I2-29",
+        "I1-CLI-43",
+        "I1-CLI-158",
+        "I1-CLI-246"
+      ],
+      "implementation": null,
+      "partialCoverage": "CT-FIX-01",
+      "runtimeCells": []
+    },
+    "CT-I2-30": {
+      "rows": [
+        "I2-30",
+        "I1-CLI-259",
+        "I1-CLI-260",
+        "I1-CLI-261",
+        "I1-CLI-262",
+        "I1-CLI-263",
+        "I1-CLI-264",
+        "I1-CLI-265"
+      ],
+      "implementation": "consumer",
+      "asserts": "Bound submit classifier with labelled constructed inputs",
+      "consumerOnly": true,
+      "gaps": [
+        "Constructed parser inputs only. Live submit marker captures remain pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-31": {
+      "rows": [
+        "I2-31",
+        "I1-CLI-245",
+        "I1-CLI-266",
+        "I1-CLI-267",
+        "I1-CLI-268",
+        "I1-CLI-269",
+        "I1-CLI-270"
+      ],
+      "implementation": "consumer",
+      "asserts": "Bound send classifier with live captures and labelled constructed inputs",
+      "consumerOnly": true,
+      "gaps": [
+        "Only the exercised refusal codes and captures. Candidate one-way comparisons remain pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-32": {
+      "rows": [
+        "I2-32",
+        "I1-CLI-30",
+        "I1-CLI-275",
+        "I1-CLI-276",
+        "I1-HTTP-26"
+      ],
+      "implementation": "consumer",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ],
+      "asserts": "Bound list-trust reader with live stdout/status and constructed corrupt or unreachable inputs",
+      "gaps": [
+        "Other orchestrator readers remain pending."
+      ],
+      "consumerOnly": true
+    },
+    "CT-I2-33": {
+      "rows": [
+        "I2-33",
+        "I1-CLI-30",
+        "I1-CLI-248"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-34": {
+      "rows": [
+        "I2-34",
+        "I1-CLI-277",
+        "I1-HTTP-62",
+        "I1-CLI-281"
+      ],
+      "implementation": "consumer",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ],
+      "asserts": "Bound Python binding parser checks live session identity and constructed refusals",
+      "gaps": [
+        "Terminal backend adapters and the full current-screen reader remain pending."
+      ],
+      "consumerOnly": true
+    },
+    "CT-I2-35": {
+      "rows": [
+        "I2-35",
+        "I1-FILE-13"
+      ],
+      "implementation": "consumer",
+      "asserts": "Bound reference parser for a staged file and three rejected prompt forms",
+      "consumerOnly": true,
+      "gaps": [
+        "Parser replay only. The consumer dispatch staging producer and bindPrompt hash check remain pending."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-36": {
+      "rows": [
+        "I2-36",
+        "I1-FILE-13",
+        "I1-CLI-152"
+      ],
+      "implementation": "tag-wire",
+      "asserts": "Generated local reference prompt and stored bytes, plus bound consumer rejection of tilde form",
+      "consumer": true,
+      "gaps": [
+        "Live receiver shows the generated reference path. Consumer parser takes the documented complete prompt."
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ]
+    },
+    "CT-I2-37": {
+      "rows": [
+        "I2-37",
+        "I1-CLI-2",
+        "I1-CLI-34",
+        "I1-CLI-35",
+        "I1-CLI-52",
+        "I1-CLI-55",
+        "I1-CLI-62",
+        "I1-CLI-284"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-38": {
+      "rows": [
+        "I2-38",
+        "I1-CLI-3",
+        "I1-CLI-15",
+        "I1-CLI-25",
+        "I1-INSTALL-10"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-39": {
+      "rows": [
+        "I2-39",
+        "I1-WS-2",
+        "I1-HTTP-38",
+        "I1-ENV-60"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-40": {
+      "rows": [
+        "I2-40",
+        "I1-HTTP-25",
+        "I1-HTTP-33",
+        "I1-HTTP-37",
+        "I1-HTTP-63",
+        "I1-ENV-1"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-41": {
+      "rows": [
+        "I2-41",
+        "I1-CLI-40",
+        "I1-CLI-43",
+        "I1-CLI-53",
+        "I1-WS-2"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-42": {
+      "rows": [
+        "I2-42",
+        "I1-HTTP-38",
+        "I1-HTTP-43"
+      ],
+      "implementation": "tag-wire",
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0"
+      ],
+      "asserts": "Tag refuses the legacy dustcraw message field on broadcast",
+      "gaps": [
+        "The bound dustcraw publisher and bus publication replay are pending."
+      ]
+    },
+    "CT-I2-43": {
+      "rows": [
+        "I2-43",
+        "I1-HTTP-26",
+        "I1-HTTP-60"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-44": {
+      "rows": [
+        "I2-44",
+        "I1-CLI-43"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-45": {
+      "rows": [
+        "I2-45",
+        "I1-CLI-25",
+        "I1-CLI-29"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-46": {
+      "rows": [
+        "I2-46",
+        "I1-INSTALL-18"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    },
+    "CT-I2-47": {
+      "rows": [
+        "I2-47",
+        "I1-INSTALL-2",
+        "I1-INSTALL-3",
+        "I1-INSTALL-9",
+        "I1-INSTALL-19"
+      ],
+      "implementation": null,
+      "runtimeCells": []
+    }
+  },
+  "wave0Inventory": {
+    "I1-CLI-3": {
+      "testCell": "W0",
+      "source": "`cli.js:2491-2494` †"
+    },
+    "I1-CLI-4": {
+      "testCell": "W0 CT-I2-6",
+      "source": "`cli.js:2498,2359`"
+    },
+    "I1-CLI-5": {
+      "testCell": "W0 CT-FIX-02 CT-I2-5",
+      "source": "`cli.js:2500,2383-2397` †"
+    },
+    "I1-CLI-6": {
+      "testCell": "W0 CT-I2-13",
+      "source": "`cli.js:2505`, `src/cli/inject-bound-v1.js:26`"
+    },
+    "I1-CLI-25": {
+      "testCell": "W0 (every test starts its daemon this way)",
+      "source": "`cli.js:2786,2809-2810`"
+    },
+    "I1-CLI-29": {
+      "testCell": "W0 CT-I2-2",
+      "source": "`cli.js:2814-2845` †"
+    },
+    "I1-CLI-30": {
+      "testCell": "W0 CT-FIX-03 CT-I2-1",
+      "source": "`cli.js:2819-2822` †"
+    },
+    "I1-CLI-33": {
+      "testCell": "W0 CT-I2-15",
+      "source": "`cli.js:2852-2865`"
+    },
+    "I1-CLI-34": {
+      "testCell": "W0 CT-I2-9",
+      "source": "`cli.js:2946`, `src/cli/spawn-invocation.js:3`"
+    },
+    "I1-CLI-35": {
+      "testCell": "W0 CT-I2-8 CT-INS-09; CT-INT-2",
+      "source": "`allow [opts] [--] COMMAND ARGS` (wraps a child in a PTY; may start or repair the daemon, `cli.js:3074`)"
+    },
+    "I1-CLI-38": {
+      "testCell": "W0 CT-I2-7 CT-INS-08",
+      "source": "`allow-create-v1 …` (create-only; never starts, restarts or repairs the daemon, `cli.js:3068-3073`)"
+    },
+    "I1-CLI-42": {
+      "testCell": "W0 CT-I2-4",
+      "source": "`cli.js:4164`, `src/cli/read-screen.js:3-19`"
+    },
+    "I1-CLI-43": {
+      "testCell": "W0 CT-FIX-01 CT-I2-10..12; CT-INT-13/14",
+      "source": "`cli.js:4179-4456`"
+    },
+    "I1-CLI-51": {
+      "testCell": "W0 CT-I2-14",
+      "source": "`cli.js:4587`"
+    },
+    "I1-CLI-61": {
+      "testCell": "W0 CT-I2-3",
+      "source": "`cli.js:5138`"
+    },
+    "I1-CLI-91": {
+      "testCell": "W0 CT-I2-16; CT-INT-2",
+      "source": "`cli.js:5842-5918`"
+    },
+    "I1-CLI-110": {
+      "testCell": "W0 CT-FIX-03",
+      "source": "`cli.js:2819`"
+    },
+    "I1-CLI-113": {
+      "testCell": "W0 CT-I2-15",
+      "source": "`cli.js:2859`"
+    },
+    "I1-CLI-115": {
+      "testCell": "W0 CT-I2-15",
+      "source": "`cli.js:2861`"
+    },
+    "I1-CLI-116": {
+      "testCell": "W0 CT-I2-15",
+      "source": "`cli.js:2862`"
+    },
+    "I1-CLI-118": {
+      "testCell": "W0 CT-I2-15",
+      "source": "`cli.js:2864`"
+    },
+    "I1-CLI-119": {
+      "testCell": "W0 CT-I2-15",
+      "source": "`cli.js:2865`"
+    },
+    "I1-CLI-120": {
+      "testCell": "W0 CT-I2-9",
+      "source": "`src/cli/spawn-invocation.js:10`"
+    },
+    "I1-CLI-122": {
+      "testCell": "W0 CT-I2-9",
+      "source": "`src/cli/spawn-invocation.js:3`"
+    },
+    "I1-CLI-123": {
+      "testCell": "W0 CT-I2-7 CT-I2-8",
+      "source": "`src/cli/security-actions.js:224`"
+    },
+    "I1-CLI-125": {
+      "testCell": "W0 CT-I2-7",
+      "source": "`src/cli/security-actions.js:252`"
+    },
+    "I1-CLI-126": {
+      "testCell": "W0 CT-I2-7 CT-I2-8",
+      "source": "`src/cli/security-actions.js:267`"
+    },
+    "I1-CLI-128": {
+      "testCell": "W0 CT-I2-6",
+      "source": "`cli.js:2361`"
+    },
+    "I1-CLI-147": {
+      "testCell": "W0 CT-I2-4",
+      "source": "`src/cli/read-screen.js:12`"
+    },
+    "I1-CLI-152": {
+      "testCell": "W0 CT-I2-10",
+      "source": "`cli.js:433`"
+    },
+    "I1-CLI-154": {
+      "testCell": "W0 CT-I2-10..12",
+      "source": "`cli.js:4193`"
+    },
+    "I1-CLI-155": {
+      "testCell": "W0 CT-I2-12",
+      "source": "`cli.js:4202`"
+    },
+    "I1-CLI-156": {
+      "testCell": "W0 CT-I2-10 CT-I2-11",
+      "source": "`cli.js:4203`"
+    },
+    "I1-CLI-157": {
+      "testCell": "W0 CT-I2-10 CT-I2-11",
+      "source": "`cli.js:4218`"
+    },
+    "I1-CLI-158": {
+      "testCell": "W0 CT-I2-10..12",
+      "source": "`cli.js:4231`"
+    },
+    "I1-CLI-167": {
+      "testCell": "W0 CT-I2-13",
+      "source": "`src/cli/inject-bound-v1.js:26`"
+    },
+    "I1-CLI-168": {
+      "testCell": "W0 CT-I2-13",
+      "source": "`src/cli/inject-bound-v1.js:26`"
+    },
+    "I1-CLI-169": {
+      "testCell": "W0 CT-I2-13",
+      "source": "`src/cli/inject-bound-v1.js:26`"
+    },
+    "I1-CLI-170": {
+      "testCell": "W0 CT-I2-13",
+      "source": "`src/cli/inject-bound-v1.js:26`"
+    },
+    "I1-CLI-210": {
+      "testCell": "W0 CT-I2-3",
+      "source": "`cli.js:5157`"
+    },
+    "I1-CLI-245": {
+      "testCell": "W0 CT-FIX-01",
+      "source": "`cli.js:4336,4344` †"
+    },
+    "I1-CLI-246": {
+      "testCell": "W0 CT-FIX-01",
+      "source": "`cli.js:4329-4334` †"
+    },
+    "I1-CLI-247": {
+      "testCell": "W0 CT-FIX-02",
+      "source": "`cli.js:2383-2397` †"
+    },
+    "I1-CLI-248": {
+      "testCell": "W0 CT-FIX-03",
+      "source": "`list --json`: each element is the daemon's session row (`src/routes/session-inspection.js:26-101` †) plus the fields the CLI adds while discovering (`host`; idle enrichment at `cli.js:2818`; see I1-CLI-275). `locator.project_id` is `cwd.split('/').pop()` (`session-inspection.js:18` †), so a Windows path is not split"
+    },
+    "I1-CLI-249": {
+      "testCell": "W0 CT-FIX-04; CT-INT-18",
+      "source": "`src/session-id.js:28-34` †, `cli.js:1845,3781,4078-4080` †"
+    },
+    "I1-HTTP-8": {
+      "testCell": "W0 CT-I2-17",
+      "source": "`daemon.js:1763`"
+    },
+    "I1-HTTP-11": {
+      "testCell": "W0 CT-I2-21",
+      "source": "`daemon.js:1951`"
+    },
+    "I1-HTTP-26": {
+      "testCell": "W0 CT-FIX-03 CT-I2-18; CT-INT-1/2/3",
+      "source": "`src/routes/session-inspection.js:202`"
+    },
+    "I1-HTTP-27": {
+      "testCell": "W0 CT-I2-19",
+      "source": "`src/routes/session-inspection.js:217`"
+    },
+    "I1-HTTP-33": {
+      "testCell": "W0 CT-FIX-01",
+      "source": "`src/routes/session-actions.js:1539, src/routes/session-actions.js:1538`"
+    },
+    "I1-HTTP-37": {
+      "testCell": "W0 CT-I2-20; CT-INT-1/2/3",
+      "source": "`src/routes/session-actions.js:2400`"
+    },
+    "I1-WS-2": {
+      "testCell": "W0 CT-I2-16; CT-INT-1/2",
+      "source": "`src/transport/websocket.js:1024` †"
+    },
+    "I1-ENV-18": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`scripts/postinstall.js:61, scripts/postinstall.js:61 (R01)`"
+    },
+    "I1-ENV-19": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`scripts/postinstall.js:48 (R01)`"
+    },
+    "I1-ENV-20": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`src/bin-ownership.js:45, scripts/postinstall.js:50, scripts/postinstall.js:51 (R01)`"
+    },
+    "I1-ENV-21": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`scripts/postinstall.js:50, scripts/postinstall.js:51 (R01)`"
+    },
+    "I1-ENV-30": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`scripts/postinstall.js:189 †`"
+    },
+    "I1-ENV-39": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`daemon.js:334 †`"
+    },
+    "I1-ENV-60": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`mcp-server/index.mjs:45 †`"
+    },
+    "I1-ENV-77": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`mcp-server/index.mjs:44 †`"
+    },
+    "I1-ENV-93": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`cli.js:700 †`"
+    },
+    "I1-ENV-94": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`cli.js:3147 †`"
+    },
+    "I1-ENV-97": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`cli.js:3156 †`"
+    },
+    "I1-ENV-102": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`scripts/postinstall.js:58 †`"
+    },
+    "I1-ENV-109": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`cli.js:255 †`"
+    },
+    "I1-ENV-112": {
+      "testCell": "W0 CT-I2-22",
+      "source": "`daemon.js:374 †`"
+    },
+    "I1-ENV-136": {
+      "testCell": "W0 CT-I2-22 (wrapped child); SSH none (X)",
+      "source": "removed from the SSH child; the wrapper sets `TELEPTY_SESSION_ID`, `_TOKEN`, `_NONCE`, `_ORIGIN`, `TELEPTY_AVAILABLE` for a wrapped child (`cli.js:3156` †)"
+    },
+    "I1-FILE-31": {
+      "testCell": "W0 CT-INS-11",
+      "source": "`package.json:5, src/bin-ownership.js:72,91, scripts/postinstall.js:21`"
+    },
+    "I1-INSTALL-1": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.sh:6–47`"
+    },
+    "I1-INSTALL-2": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.sh:51–81`"
+    },
+    "I1-INSTALL-3": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.sh:83–113`"
+    },
+    "I1-INSTALL-4": {
+      "testCell": "W0 CT-INS-07 (the installer path a CI runner can run)",
+      "source": "`install.sh:114–118`"
+    },
+    "I1-INSTALL-5": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.ps1:3–35`"
+    },
+    "I1-INSTALL-6": {
+      "testCell": "W0 CT-INS-07",
+      "source": "`package.json:5, install.js:241,274–294`"
+    },
+    "I1-INSTALL-7": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.js:304–322`"
+    },
+    "I1-INSTALL-8": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.js:325–382`"
+    },
+    "I1-INSTALL-9": {
+      "testCell": "W0 CT-INS-07 (class D; service-manager sub-cases need an instance that has one)",
+      "source": "`install.js:296–302`"
+    },
+    "I1-INSTALL-10": {
+      "testCell": "W0 CT-INS-01",
+      "source": "`scripts/postinstall.js:21,57,124,164`"
+    },
+    "I1-INSTALL-11": {
+      "testCell": "W0 CT-INS-01..06",
+      "source": "`scripts/postinstall.js:177–266`"
+    },
+    "I1-INSTALL-17": {
+      "testCell": "W0 CT-INS-08 CT-INS-09",
+      "source": "`cli.js:1466-1478,1571-1580,3068-3074` †, `src/version-handshake.js:80-95` †"
+    },
+    "I1-INSTALL-18": {
+      "testCell": "W0 CT-INS-11",
+      "source": null
+    },
+    "I1-CLI-258": {
+      "testCell": "W0 CT-FIX-02",
+      "source": "`cli.js:2491-2524` †"
+    },
+    "I1-CLI-259": {
+      "testCell": "W0 CT-I2-30",
+      "source": "`cli.js:4391-4392` †"
+    },
+    "I1-CLI-260": {
+      "testCell": "W0 CT-I2-30",
+      "source": "`cli.js:4415-4416` †"
+    },
+    "I1-CLI-261": {
+      "testCell": "W0 CT-I2-30",
+      "source": "`cli.js:4417-4418` †"
+    },
+    "I1-CLI-262": {
+      "testCell": "W0 CT-I2-30",
+      "source": "`cli.js:4419-4420` †"
+    },
+    "I1-CLI-263": {
+      "testCell": "W0 CT-I2-30",
+      "source": "`cli.js:4444` †"
+    },
+    "I1-CLI-264": {
+      "testCell": "W0 CT-I2-30",
+      "source": "`cli.js:4446-4447` †"
+    },
+    "I1-CLI-266": {
+      "testCell": "W0 CT-FIX-01",
+      "source": "`cli.js:4335-4344` †"
+    },
+    "I1-CLI-268": {
+      "testCell": "W0 CT-I2-31; CT-INT-13/14",
+      "source": "`inject`, daemon refusal (any non-2xx): stderr `❌ [<CODE>] <error>` (or `❌ <error>` without a code), exit 1. Codes a consumer matches and where they are produced: `TRACKING_CAPACITY` (`src/routes/session-actions.js:1641`), `TRACKING_PERSISTENCE_FAILED` (`:1648`), `PEER_INJECT_BLOCKED` (`:1615`), `INVALID_REQUEST` (`:596`), `SESSION_NOT_FOUND` (`:853`), `QUEUE_TIMEOUT` (`src/mailbox/session-delivery.js:411,639`), `POLL_ONLY` (`:63`)"
+    },
+    "I1-CLI-269": {
+      "testCell": "W0 CT-I2-31",
+      "source": "`cli.js:4259` † (`grep -n` → 10 lines)"
+    },
+    "I1-CLI-270": {
+      "testCell": "W0 CT-I2-31; CT-INT-13/14",
+      "source": "`cli.js:1381-1385` †"
+    },
+    "I1-CLI-272": {
+      "testCell": "W0 CT-FIX-06 CT-I2-15",
+      "source": "`cli.js:2930-2931` †, `src/audit/inject-log.js:316-328` †"
+    },
+    "I1-CLI-273": {
+      "testCell": "W0 CT-FIX-06",
+      "source": "`src/audit/inject-log.js:56-69` †"
+    },
+    "I1-CLI-275": {
+      "testCell": "W0 CT-FIX-03",
+      "source": "`src/cli/session-view.js:48-72` †, `cli.js:1220-1292` (R03; :1284-1306 †)"
+    },
+    "I1-CLI-277": {
+      "testCell": "W0 CT-I2-3",
+      "source": "`cli.js:5145-5171` †"
+    },
+    "I1-CLI-278": {
+      "testCell": "W0 CT-I2-6",
+      "source": "`cli.js:2359-2379` †"
+    },
+    "I1-CLI-279": {
+      "testCell": "W0 CT-I2-13",
+      "source": "`src/cli/inject-bound-v1.js:89-122` †"
+    },
+    "I1-CLI-280": {
+      "testCell": "W0 CT-I2-16",
+      "source": "`cli.js:5864-5873,5905-5910` †"
+    },
+    "I1-CLI-281": {
+      "testCell": "W0 CT-I2-4",
+      "source": "`read-screen ID --lines N`: plain text on stdout (R03; `src/cli/read-screen.js:26-34` not read)"
+    },
+    "I1-HTTP-62": {
+      "testCell": "W0 CT-I2-19",
+      "source": "`src/routes/session-inspection.js:217-234` †"
+    },
+    "I1-HTTP-63": {
+      "testCell": "W0 CT-FIX-06",
+      "source": "`src/audit/query-reader.js:10-20,89-99` (:10-20 †), `src/audit/inject-log.js:316-328` †"
+    },
+    "I1-HTTP-70": {
+      "testCell": "W0 CT-I2-4",
+      "source": "`src/routes/session-screen.js:11-36` †"
+    },
+    "I1-HTTP-71": {
+      "testCell": "W0 CT-I2-20; CT-INT-1/2/3",
+      "source": "`src/routes/session-actions.js:2402-2437` †"
+    },
+    "I1-HTTP-72": {
+      "testCell": "W0 CT-I2-17",
+      "source": "`daemon.js:1763-1783` †"
+    },
+    "I1-HTTP-73": {
+      "testCell": "W0 CT-FIX-07",
+      "source": "`daemon.js:1778` † (`grep -oE \"'[a-z0-9-]+'\"` on that line → 14)"
+    },
+    "I1-WS-11": {
+      "testCell": "W0 CT-I2-16",
+      "source": "emitted at `daemon.js:2462-2502` † (surface events) through `broadcastSessionEvent`; delivered by `src/transport/websocket.js:861` (R03); field names from `orch:src/bus-bridge/cli.ts:96-106` †"
+    },
+    "I1-INSTALL-21": {
+      "testCell": "W0 CT-INS-07 (class D only; fixture includes a second daemon on another port)",
+      "source": "`cli.js:2772-2777` †, `install.js:41-43` †, `daemon-control.js:17,417-441` †"
+    },
+    "I1-INSTALL-22": {
+      "testCell": "W0 CT-INS-07 (class D only)",
+      "source": "`install.js:192-202,296-302` †, `install.sh:51-62,84-94,114-117` †"
+    },
+    "I1-INSTALL-23": {
+      "testCell": "W0 CT-INS-07 (class D only, with a local registry serving the subject tarball)",
+      "source": "`install.ps1:18,22-28` †, `install.sh:38,45` (factcheck C5)"
+    },
+    "I1-CLI-286": {
+      "testCell": "W0 CT-I2-31 (the tag captures of WX-5 are searched for the sent text; the result is recorded)",
+      "source": "Whether any `inject` output line can contain the text that was sent. Not established by reading (`formatApiError` prints the daemon's `error` string, `cli.js:374-382`; which daemon errors quote input was not traced). A consumer guards against it (`orch:src/controller-link/send.ts:103`)"
+    },
+    "I1-INSTALL-24": {
+      "testCell": "W0 CT-INS-07e (class D only)",
+      "source": "`install.ps1:18-35` †"
+    },
+    "I1-INSTALL-25": {
+      "testCell": "W0 CT-INS-07c (class D with Task Scheduler)",
+      "source": "`install.js:296-302` †"
+    }
+  },
+  "classD": [
+    "CT-INS-01",
+    "CT-INS-02",
+    "CT-INS-03",
+    "CT-INS-04",
+    "CT-INS-05",
+    "CT-INS-06",
+    "CT-INS-07",
+    "CT-INS-08",
+    "CT-INS-09",
+    "CT-INS-10",
+    "CT-INS-11",
+    "CT-INS-07a",
+    "CT-INS-07b",
+    "CT-INS-07c",
+    "CT-INS-07d",
+    "CT-INS-07e",
+    "CT-INS-06a",
+    "CT-INS-06b",
+    "CT-INS-06c",
+    "CT-INS-06d",
+    "CT-INS-06e",
+    "cleanup-daemons",
+    "daemon-start",
+    "daemon-stop",
+    "daemon-restart",
+    "service",
+    "update",
+    "uninstall",
+    "install.js",
+    "install.sh",
+    "install.ps1"
+  ]
+}

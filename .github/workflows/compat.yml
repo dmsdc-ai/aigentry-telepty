@@ -1,0 +1,52 @@
+name: Telepty 0.11.4 compatibility
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '26.13.0']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pristine tag and dependencies
+        run: |
+          test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
+          git diff --exit-code v0.11.4 -- . ':!compat' ':!.github/workflows/compat.yml'
+          mkdir -p "$RUNNER_TEMP/telepty-input" "$RUNNER_TEMP/telepty-evidence"
+          git archive v0.11.4 > "$RUNNER_TEMP/telepty-input/tag.tar"
+          docker build --build-arg NODE_VERSION=${{ matrix.node }} -f compat/Dockerfile -t telepty-compat .
+      - name: Run baseline controls twice in separate offline containers
+        run: |
+          status=0
+          for n in 1 2; do
+            output="$RUNNER_TEMP/telepty-evidence/$n"
+            mkdir "$output"
+            docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+              --read-only --tmpfs /tmp:rw,exec,mode=1777 \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/worktree,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/telepty-input,dst=/input,readonly" \
+              --mount "type=bind,src=$output,dst=/evidence" \
+              telepty-compat /bin/sh /worktree/compat/container.sh || status=1
+          done
+          for n in 1 2; do
+            jq -sS 'sort_by(.test) | map({test,rows,result})' \
+              "$RUNNER_TEMP/telepty-evidence/$n/run/results.jsonl" > "$RUNNER_TEMP/telepty-evidence/$n/results-sorted.json"
+          done
+          diff -u "$RUNNER_TEMP/telepty-evidence/1/results-sorted.json" "$RUNNER_TEMP/telepty-evidence/2/results-sorted.json"
+          exit "$status"
+      - name: Keep tag evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-0.11.4-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/telepty-evidence

@@ -1,0 +1,632 @@
+{
+  "source": "A-inventory-1.md, explicit none (T/X/P/H) entries only",
+  "holds": [
+    {
+      "row": "I1-CLI-1",
+      "citation": "`cli.js:2487,1890`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-21",
+      "citation": "`cli.js:2672,2303`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-CLI-22",
+      "citation": "`cli.js:2672,2303`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-CLI-23",
+      "citation": "`cli.js:2672,2303`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-CLI-39",
+      "citation": "`cli.js:2979`, `src/ssh-session.js:19-72`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-70",
+      "citation": "`cli.js:5631`, `cross-machine.js:93`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-93",
+      "citation": "`cli.js:5845`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-129",
+      "citation": "`src/ssh-session.js:23`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-130",
+      "citation": "`src/ssh-session.js:23`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-131",
+      "citation": "`src/ssh-session.js:23`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-132",
+      "citation": "`src/ssh-session.js:23`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-133",
+      "citation": "`src/ssh-session.js:24`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-134",
+      "citation": "`src/ssh-session.js:24`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-135",
+      "citation": "`src/ssh-session.js:24`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-136",
+      "citation": "`src/ssh-session.js:25`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-137",
+      "citation": "`src/ssh-session.js:25`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-138",
+      "citation": "`src/ssh-session.js:25`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-139",
+      "citation": "`src/ssh-session.js:29`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-140",
+      "citation": "`src/ssh-session.js:19-72`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-222",
+      "citation": "`cli.js:5637`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CLI-223",
+      "citation": "`cli.js:5638`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-4",
+      "citation": "`terminal-backend.js:517 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-5",
+      "citation": "`cli.js:3106, cli.js:3463, src/cli/security-actions.js:896 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-6",
+      "citation": "`cli.js:3105, cli.js:3462, terminal-backend.js:23 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-7",
+      "citation": "`interactive-terminal.js:24 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-8",
+      "citation": "`src/win-spawn-target.js:33 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-9",
+      "citation": "`src/win-spawn-target.js:33 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-10",
+      "citation": "`daemon.js:442 (R01)`",
+      "testCell": "none (T) on tag; W3 CT-RM-2 for approved removal; do not move serving code"
+    },
+    {
+      "row": "I1-ENV-11",
+      "citation": "`daemon.js:443 (R01)`",
+      "testCell": "none (T) on tag; W3 CT-RM-2 for approved removal; do not move serving code"
+    },
+    {
+      "row": "I1-ENV-12",
+      "citation": "`daemon.js:441 (R01)`",
+      "testCell": "none (T) on tag; W3 CT-RM-2 for approved removal; do not move serving code"
+    },
+    {
+      "row": "I1-ENV-13",
+      "citation": "`install.sh:37,52 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-14",
+      "citation": "`auth.js:6, install.sh:84 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-16",
+      "citation": "`interactive-terminal.js:25 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-17",
+      "citation": "`install.sh:72, install.js:193 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-22",
+      "citation": "`install.sh:9 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-23",
+      "citation": "`install.js:75, src/win-resolve-executable.js:42,65 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-24",
+      "citation": "`src/win-resolve-executable.js:25,66 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-26",
+      "citation": "`src/routes/spawn.js:127 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-27",
+      "citation": "`src/win-spawn-target.js:24 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-29",
+      "citation": "`install.js:339 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-32",
+      "citation": "`daemon.js:519 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-33",
+      "citation": "`daemon.js:523 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-34",
+      "citation": "`daemon.js:521 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-35",
+      "citation": "`daemon.js:522 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-37",
+      "citation": "`daemon.js:518 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-38",
+      "citation": "`daemon.js:520 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-40",
+      "citation": "`daemon.js:710 †`",
+      "testCell": "none (T) on tag; W3 CT-RM-2 for approved removal; do not move serving code"
+    },
+    {
+      "row": "I1-ENV-41",
+      "citation": "`daemon.js:715 †`",
+      "testCell": "none (T) on tag; W3 CT-RM-2 for approved removal; do not move serving code"
+    },
+    {
+      "row": "I1-ENV-44",
+      "citation": "`daemon.js:408 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-45",
+      "citation": "`cli.js:3393 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-46",
+      "citation": "`src/mailbox/bridge-flush-filter.js:21 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-47",
+      "citation": "`src/cli/security-actions.js:343 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-48",
+      "citation": "`src/cli/security-actions.js:344 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-49",
+      "citation": "`src/cli/security-actions.js:345 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-52",
+      "citation": "`src/completion-observation.js:231 †`",
+      "testCell": "none (T) on tag; W3 CT-RM-2 for approved removal; do not move serving code"
+    },
+    {
+      "row": "I1-ENV-54",
+      "citation": "`daemon-control.js:20 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-55",
+      "citation": "`daemon.js:398 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-57",
+      "citation": "`src/routes/session-actions.js:699 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-61",
+      "citation": "`daemon.js:407 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-63",
+      "citation": "`daemon.js:729 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-64",
+      "citation": "`daemon.js:730 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-65",
+      "citation": "`daemon.js:723 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-66",
+      "citation": "`daemon.js:720 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-69",
+      "citation": "`daemon.js:736 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-71",
+      "citation": "`src/mailbox/delivery-runtime.js:2152 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-72",
+      "citation": "`src/mailbox/delivery-runtime.js:2196 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-73",
+      "citation": "`src/mailbox/delivery-runtime.js:2128 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-74",
+      "citation": "`src/supervisor.js:54 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-82",
+      "citation": "`cli.js:321 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-83",
+      "citation": "`cli.js:3112 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-84",
+      "citation": "`src/mailbox/session-delivery.js:264 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-85",
+      "citation": "`daemon.js:418 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-86",
+      "citation": "`daemon.js:421 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-87",
+      "citation": "`daemon.js:419 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-88",
+      "citation": "`daemon.js:420 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-98",
+      "citation": "`src/lifecycle.js:170 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-103",
+      "citation": "`daemon.js:435 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-104",
+      "citation": "`daemon.js:436 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-105",
+      "citation": "`daemon.js:434 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-106",
+      "citation": "`daemon.js:437 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-107",
+      "citation": "`daemon.js:426 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-108",
+      "citation": "`daemon.js:430 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-111",
+      "citation": "`src/mailbox/session-delivery.js:232 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-114",
+      "citation": "`cli.js:1505 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-115",
+      "citation": "`src/lifecycle.js:13 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-116",
+      "citation": "`src/lifecycle.js:12 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-117",
+      "citation": "`src/sustained-idle-observation.js:12 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-118",
+      "citation": "`src/sustained-idle-observation.js:14 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-119",
+      "citation": "`src/sustained-idle-observation.js:15 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-120",
+      "citation": "`src/sustained-idle-observation.js:16 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-121",
+      "citation": "`src/sustained-idle-observation.js:13 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-125",
+      "citation": "`daemon.js:406 †`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-ENV-126",
+      "citation": "`cli.js:3089, src/cli/session-view.js:14, src/cli/session-view.js:14 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-127",
+      "citation": "`src/cli/security-actions.js:129, src/cli/session-view.js:5, src/cli/session-view.js:5 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-128",
+      "citation": "`src/cli/session-view.js:10 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-129",
+      "citation": "`src/service.js:68, install.js:339 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-130",
+      "citation": "`src/service.js:68 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-ENV-131",
+      "citation": "`auth.js:6 (R01)`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-CONFIG-17",
+      "citation": "`src/mailbox/config.js:11–37`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-CONFIG-18",
+      "citation": "`session-state.js:58,165, daemon.js:433`",
+      "testCell": "none (T)"
+    },
+    {
+      "row": "I1-FILE-8",
+      "citation": "`install.js:102, src/service.js:130`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-FILE-11",
+      "citation": "`cross-machine.js:13,93`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-14",
+      "citation": "`src/lifecycle.js:156,170,186`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-26",
+      "citation": "`skill-installer.js:10, install.js:241`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-28",
+      "citation": "`src/supervisor.js:31, install.js:306, src/uninstall.js:23`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-FILE-29",
+      "citation": "`src/supervisor.js:34, src/service.js:223, install.js:345`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-FILE-30",
+      "citation": "`src/supervisor.js:33, install.js:172, src/service.js:402`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-FILE-32",
+      "citation": "`src/kitty-control.js:11–27`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-33",
+      "citation": "`src/diagnostics/process-state.js:12, src/principal/authority-file.js:10`",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-INSTALL-16",
+      "citation": "`daemon.js:651,2152, src/net/win-firewall.js:1`",
+      "testCell": "none (P)"
+    },
+    {
+      "row": "I1-CLI-256",
+      "citation": "`cli.js:1904` †",
+      "testCell": "none (X); CT-AC-8 menu control"
+    },
+    {
+      "row": "I1-CLI-257",
+      "citation": "`cli.js:1905` †",
+      "testCell": "none (X); CT-AC-8 menu control"
+    },
+    {
+      "row": "I1-CLI-267",
+      "citation": "`cli.js:4294-4301` †",
+      "testCell": "none (X) for a real SSH hop; replayed as a captured fixture in CT-I2-31"
+    },
+    {
+      "row": "I1-CLI-282",
+      "citation": "`cli.js:5875-5903` †",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-35",
+      "citation": "`skill-installer.js:13-32,75-110,131-149` (:75-82,131-149 †)",
+      "testCell": "none (X) (interactive prompt)"
+    },
+    {
+      "row": "I1-FILE-37",
+      "citation": "`package.json:39` †, `scripts/gen-readme.mjs:74-84` (review)",
+      "testCell": "none (X) (publish-time only)"
+    },
+    {
+      "row": "I1-INSTALL-20",
+      "citation": "Runs `node scripts/gen-readme.mjs` before publishing. Third lifecycle script beside `postinstall` (`package.json:40`) and `preuninstall` (`:41`)",
+      "testCell": "none (X) (publish-time only)"
+    },
+    {
+      "row": "I1-FILE-39",
+      "citation": "`src/peer-forwarding.js:82-89` (review, not re-read)",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-40",
+      "citation": "`src/session-credential-channel.js:143-153` (review, not re-read)",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-41",
+      "citation": "`src/mailbox/handoff-settlement.js:175` †",
+      "testCell": "none (X)"
+    },
+    {
+      "row": "I1-FILE-42",
+      "citation": "`src/session-store/ledger-owner.js:123-127` †",
+      "testCell": "none (X)"
+    }
+  ],
+  "partialHolds": [
+    {
+      "row": "I1-CLI-19",
+      "citation": "`cli.js:2672,2733`",
+      "testCell": "W3 (dry-run); real install none (P)"
+    },
+    {
+      "row": "I1-CLI-20",
+      "citation": "`cli.js:2672,2733`",
+      "testCell": "W3 (dry-run); real none (P)"
+    },
+    {
+      "row": "I1-ENV-136",
+      "citation": "removed from the SSH child; the wrapper sets `TELEPTY_SESSION_ID`, `_TOKEN`, `_NONCE`, `_ORIGIN`, `TELEPTY_AVAILABLE` for a wrapped child (`cli.js:3156` †)",
+      "testCell": "W0 CT-I2-22 (wrapped child); SSH none (X)"
+    },
+    {
+      "row": "I1-INSTALL-13",
+      "citation": "`cli.js:2664, src/service.js:223,456, README.md:37–47`",
+      "testCell": "W3 (dry-run); real none (P)"
+    }
+  ]
+}
