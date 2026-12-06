@@ -358,6 +358,20 @@ export const casesW5A = {
   },
 
   async 'CT-W5A-004'({ suite, capture }) {
+    const { observeNegativeBoot } = await import('./isolation.mjs');
+    for (const scenario of ['invalid-mode', 'missing-trust']) {
+      const { rc, signal, stdout, stderr } = await observeNegativeBoot(suite, scenario);
+      assert.equal(rc, 1, scenario);
+      assert.equal(signal, null, scenario);
+      assert.equal(String(stdout), '', scenario);
+      const diagnostics = String(stderr).split('\n');
+      const errorLine = diagnostics.find(line => line.startsWith('Error:'));
+      const codeLine = diagnostics.find(line => /^\s+code: /.test(line));
+      assert.equal(errorLine, 'Error: Principal trust is unavailable or unsafe');
+      assert.equal(codeLine?.trim(), "code: 'PRINCIPAL_TRUST_UNAVAILABLE'");
+      capture('w5a/strict/' + scenario + '/boot', { rc, signal, stdout,
+        stderr: errorLine + '\n' + codeLine.trim() + '\n' });
+    }
     const defaultKey = authority(suite, 'w5a-default', 'w5a-default-key');
     const defaultEntry = defaultKey.trustEntry([{ action: 'session.register', targets: [target] }]);
     delete defaultEntry.authority;

@@ -137,7 +137,7 @@
     "rows": ["I1-HTTP-21", "I1-HTTP-78"],
     "asserts": "Lease: host token alone and another session's bearer 403, renewal bodies for 60 s and the 300 s default with readback, six INVALID_LEASE values, 404 for plain, unknown and suffixed IDs, store-write 503 with the renewal rolled back, recovery once unobstructed",
     "implementation": "tag-wire",
-    "gaps": ["[fixture] SESSION_CLOSING 409 needs a controlled storage fault the fixture lacks: a session-store directory fsync that fails after a committed rename (src/session-store/persistence.js:175-183), the only state that keeps isClosing with a valid bearer (src/routes/session-actions.js:705-730); the existing obstruction fails before commit"],
+    "gaps": ["[policy] proposed partial hold: the lease SESSION_CLOSING 409 needs a failed session-store directory fsync after a committed rename (src/session-store/persistence.js:175-183), the only retained closing state with a valid bearer (src/routes/session-actions.js:705-730; src/routes/mailbox.js:40-52). The unmodified tag in the private tmpfs offers no deterministic control at that boundary. The existing obstruction fails before commit."],
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W2H-024": {

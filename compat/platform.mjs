@@ -45,8 +45,10 @@ function listenersOnPort(table, port) {
     .map(line => line.trim().split(/\s+/)).filter(row => row[1].endsWith(':' + hex) && row[3] === '0A');
 }
 
-function linuxOwnsListener(pid, port) {
-  const listeners = listenersOnPort('/proc/net/tcp', port).filter(row => row[1].startsWith('0100007F:'));
+function linuxOwnsListener(pid, port, singleIPv4) {
+  const rows = listenersOnPort('/proc/net/tcp', port);
+  if (singleIPv4 && rows.length !== 1) return false;
+  const listeners = rows.filter(row => row[1].startsWith('0100007F:'));
   if (listeners.length !== 1) return false;
   const fds = `/proc/${pid}/fd`;
   return fs.readdirSync(fds).some(fd => {
@@ -160,8 +162,8 @@ export function startTick(pid) {
   return start;
 }
 
-export function ownsListener(pid, port) {
-  if (!native) return linuxOwnsListener(pid, port);
+export function ownsListener(pid, port, { singleIPv4 = false } = {}) {
+  if (!native) return linuxOwnsListener(pid, port, singleIPv4);
   if (windows) {
     const rows = winListeners(port);
     return rows.length === 1 && rows[0].address === '127.0.0.1' && rows[0].owner === pid;

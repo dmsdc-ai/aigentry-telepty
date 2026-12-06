@@ -355,8 +355,8 @@
         "I1-HTTP-41"
       ],
       "implementation": "tag-wire",
-      "asserts": "Live submit flags and retry forwarding, receiver output, modal park/refusal, immediate 503, and bound inject-ID parsing",
-      "gaps": ["[fixture] The legacy strategy-failed 503 needs a live fixture. Bootstrap readiness timeout has its own control."],
+      "asserts": "Live submit flags and retry forwarding, receiver output, modal park/refusal, immediate missing-pair 503, legacy strategy-failed 503 with no owner, and bound inject-ID parsing",
+      "gaps": [],
       "consumer": true,
       "runtimeCells": [
         "linux/node20",
@@ -427,10 +427,8 @@
         "I1-HTTP-34"
       ],
       "implementation": "tag-wire",
-      "asserts": "Bound send usage, live missing/stale refusals, acceptance at matching identity, and no-response classification",
-      "gaps": [
-        "[fixture] Unsupported and malformed responses require an alternate or fault-injected responder; the live tag exposes the route."
-      ],
+      "asserts": "Bound send usage, live missing/stale refusals, acceptance at matching identity, and no-response classification. The tag CLI sends one request each for the constructed schema-less 404 and malformed 200, producing exact unsupported and unknown envelopes and exit statuses.",
+      "gaps": [],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",

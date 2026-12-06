@@ -108,7 +108,7 @@
       "I1-FILE-3",
       "I1-FILE-36"
     ],
-    "asserts": "CT-INS-10 data control. Explicit bind and port win over legacy settings, custom and OS-default identity appear in meta, and startup publishes a complete state claim.",
+    "asserts": "CT-INS-10 data control. HOST=127.1 supplies the exact advertised host in the banner, hint, state claim and meta when TELEPTY_BIND is absent, while the owned socket is on 127.0.0.1. The same HOST with TELEPTY_BIND=127.0.0.1 produces the literal loopback banner, hint, claim and meta. Explicit port wins over PORT, and PORT selects a reserved fixture port with TELEPTY_PORT absent. The listener, meta and state claim agree where the port is fixed. The claim retains 0 with an ephemeral listener. Custom and OS-default identity appear in meta.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -119,8 +119,6 @@
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[fixture] I1-ENV-15 — The launcher forces TELEPTY_BIND to 127.0.0.1, precluding an independent HOST fallback probe.",
-      "[fixture] I1-ENV-25 — The launcher forces TELEPTY_PORT=0, precluding a PORT-only ephemeral fixture.",
       "[second-machine] I1-ENV-43 — Automatic tailnet binding requires a tailnet address outside the loopback-only fixture.",
       "[class-d] I1-FILE-3 — State reuse by restart and upgrade belongs to the lifecycle matrix."
     ]
@@ -293,7 +291,7 @@
       "I1-ENV-42",
       "I1-ENV-95"
     ],
-    "asserts": "A wrapped fixture child observes availability, session ID and a credential origin matching its local daemon.",
+    "asserts": "A wrapped fixture child observes availability, session ID and a credential origin matching its local daemon. The live mailbox CLI refuses a credential scoped to a second verified fixture origin and reads the local mailbox when the origin is absent.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -303,9 +301,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-ENV-95 — Explicit mismatched origin and absence need a separate verified two-endpoint carrier probe."
-    ]
+    "gaps": []
   },
   "CT-W3H-018": {
     "rows": [

@@ -680,6 +680,39 @@ Object.assign(cases, {
         },
       });
       capture('consumer/bound-receiver', await screenContains(daemon, 'bound-live', 'compat-bound-body'));
+
+      const { useResponder } = await import('./isolation.mjs');
+      let sample;
+      let requests = 0;
+      const responder = await useResponder(suite, daemon, { async onBoundRequest(request, reply) {
+        requests++;
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        assert.deepEqual(JSON.parse(String(Buffer.concat(chunks))), {
+          schema: 'telepty.bound-inject/v1', prompt: 'compat-bound-body', from: 'orchestrator',
+          expected_epoch: 'fixture-epoch', expected_owner_generation: 'fixture-owner',
+          require: ['immediate-submit-v1', 'busy-input-v1'],
+        });
+        reply.writeHead(sample.status, { 'content-type': 'application/json' });
+        reply.end(sample.body);
+      } });
+      try {
+        for (const [label, status, wire, rc, transport, reason] of [
+          ['unsupported', 404, '{"error":"route not found"}', 1, 'unsupported', 'route_unsupported'],
+          ['malformed', 200, '{"truncated":', 3, 'outcome_unknown', 'response_unparseable'],
+        ]) {
+          sample = { status, body: wire };
+          requests = 0;
+          capture('consumer/bound-responder-' + label, { status, bytes: Buffer.from(wire) }, 'constructed');
+          const result = await responder.cli(argv('fixture-bound-response', 'fixture-epoch', 'fixture-owner'));
+          capture('consumer/bound-' + label, result);
+          assert.equal(requests, 1, label + ' request count');
+          assert.equal(check(result, rc), JSON.stringify({ transport, reason, http_status: status, result: null }) + '\n');
+          assert.equal(text(result.stderr), '');
+        }
+      } finally {
+        await responder.close();
+      }
     });
     await using(suite, { offline: true }, async daemon => {
       const lost = await daemon.cli(argv('no-listener', 'fixture-epoch', 'fixture-owner'));
@@ -946,6 +979,15 @@ Object.assign(cases, {
       assert.equal(body.submit_stage, 'not_written');
       assert.equal(body.reason, 'submit_pair_unavailable');
       assert.equal(body.immediate_submit, true);
+      const sid = 'legacy-owner-absent';
+      await register(daemon, sid);
+      const failed = await daemon.request(session(sid, '/submit'), { method: 'POST', body: { force: true } });
+      capture('consumer/submit-legacy-strategy-failed', failed);
+      assert.deepEqual(response(failed, 503), {
+        error: 'Submit failed via all strategies (kitty/cmux/pty)', strategy: 'none',
+        attempts: 0, gated: false, forced: true,
+      });
+      await daemon.verify();
     });
     await using(suite, { prepare({ env }) { env.TELEPTY_SUBMIT_GATE = 'off'; } }, async daemon => {
       const record = await register(daemon, 'legacy-submit');

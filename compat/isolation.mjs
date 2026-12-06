@@ -311,9 +311,281 @@ export async function usingCliPty(suite, daemon, args, use) {
   }, stopPty);
 }
 
-export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
-  sharedToken, cliFileToken = false, replayCapacity, tempVariable } = {}) {
+function fixtureEnvironment(home, tmp, token) {
+  return {
+    __proto__: null,
+    ...fixtureSystemEnvironment,
+    HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: home,
+    XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: fixtureSearchPath(),
+    LANG: 'C.UTF-8', TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
+    TELEPTY_MACHINE_ID: 'compat-fixture', TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_AUTH_TOKEN: token,
+    TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1', TELEPTY_PORT: '0',
+  };
+}
+
+function installCmuxStandIn(home, responses) {
+  assert(Array.isArray(responses), 'cmux stand-in responses must be an array');
+  const entries = Object.create(null);
+  for (const response of responses) {
+    assert(response && typeof response === 'object', 'Invalid cmux stand-in response');
+    assert.deepEqual(Object.keys(response).sort(), ['argv', 'rc', 'stderr', 'stdout']);
+    const { argv, rc, stderr, stdout } = response;
+    assert(Array.isArray(argv) && [...argv].every(arg => typeof arg === 'string' && !arg.includes('\0')),
+      'cmux stand-in argv must contain only strings without NUL');
+    assert(Number.isInteger(rc) && rc >= 0 && rc <= 255, 'Invalid cmux stand-in exit status');
+    assert(typeof stdout === 'string' && typeof stderr === 'string', 'cmux stand-in output must be text');
+    const key = JSON.stringify([...argv]);
+    assert(!Object.hasOwn(entries, key), 'Duplicate cmux stand-in argv');
+    entries[key] = { rc, stderr, stdout };
+  }
+
+  const directory = path.join(home, 'stand-in-bin');
+  const log = path.join(directory, 'invocations.jsonl');
+  const node = fs.realpathSync(process.execPath);
+  assert(path.isAbsolute(node) && !/\s/.test(node), 'Unsafe stand-in interpreter path');
+  const script = `#!${node}
+const fs = require('node:fs');
+const argv = JSON.stringify(process.argv.slice(2));
+const { O_APPEND, O_WRONLY, O_RDONLY, O_NOFOLLOW } = fs.constants;
+const log = fs.openSync(__dirname + '/invocations.jsonl', O_APPEND | O_WRONLY | O_NOFOLLOW);
+try {
+  const stat = fs.fstatSync(log);
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error('Unsafe cmux invocation log');
+  fs.appendFileSync(log, argv + '\\n');
+} finally {
+  fs.closeSync(log);
+}
+const table = JSON.parse(fs.readFileSync(__dirname + '/responses.json', { encoding: 'utf8', flag: O_RDONLY | O_NOFOLLOW }));
+const answer = table[argv];
+if (answer) {
+  process.stdout.write(answer.stdout);
+  process.stderr.write(answer.stderr);
+}
+process.exitCode = answer ? answer.rc : 125;
+`;
+  const table = JSON.stringify(entries);
+  assert.equal(fs.realpathSync(home), home, 'Stand-in home was redirected');
+  assert(path.dirname(directory) === home && !directory.includes(':'), 'Unsafe stand-in PATH directory');
+  fs.mkdirSync(directory, { mode: 0o700 });
+  const files = [
+    { name: 'cmux', mode: 0o500, bytes: script },
+    { name: 'responses.json', mode: 0o400, bytes: table },
+    { name: 'invocations.jsonl', mode: 0o600, bytes: '' },
+  ].map(file => {
+    const target = path.join(directory, file.name);
+    fs.writeFileSync(target, file.bytes, { flag: 'wx', mode: file.mode });
+    const { dev, ino } = fs.lstatSync(target);
+    return { ...file, target, dev, ino };
+  });
+  function check() {
+    assert.equal(fs.realpathSync(directory), directory, 'Stand-in directory was redirected');
+    const parent = fs.lstatSync(directory);
+    assert(parent.isDirectory() && parent.uid === process.getuid() && (parent.mode & 0o7777) === 0o700,
+      'Stand-in directory must be owner-only');
+    assert.deepEqual(fs.readdirSync(directory).sort(), files.map(file => file.name).sort(),
+      'Unexpected file in stand-in PATH directory');
+    for (const file of files) {
+      const stat = fs.lstatSync(file.target);
+      assert(stat.isFile() && stat.dev === file.dev && stat.ino === file.ino && stat.nlink === 1 &&
+        stat.uid === process.getuid() && (stat.mode & 0o7777) === file.mode && fs.realpathSync(file.target) === file.target,
+      'Stand-in file changed: ' + file.name);
+      if (file.target !== log) {
+        assert(fs.readFileSync(file.target, 'utf8') === file.bytes, 'Stand-in bytes changed: ' + file.name);
+      }
+    }
+  }
+  const selectors = Object.freeze({
+    CMUX_WORKSPACE_ID: 'e44f3490-c8a1-4b40-8143-a74595a606cd',
+    CMUX_SURFACE_ID: 'd23fb5de-40c0-49da-9a71-5fa9593bd385',
+  });
+  return { directory, check, selectors, handle: Object.freeze({
+    workspaceId: selectors.CMUX_WORKSPACE_ID,
+    surfaceId: selectors.CMUX_SURFACE_ID,
+    readCalls() {
+      check();
+      return fs.readFileSync(log, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line));
+    },
+    captureAnswers(capture, label) {
+      capture(label, { bytes: Buffer.from(table + '\n'), transport: 'data' }, 'constructed');
+    },
+  }) };
+}
+
+export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}) {
   requireAdmittedSuite(suite);
+  const source = fixtureOwners.get(daemon);
+  assert(source?.suite === suite && suite.fixtures.get(daemon.root) === daemon && daemon.identity,
+    'Responder capabilities require a live fixture daemon in this suite');
+  const verified = await source.verify();
+  assert.equal(verified.version, version);
+  assert(Array.isArray(verified.capabilities) && verified.capabilities.every(value => typeof value === 'string'));
+  const capabilities = Object.freeze([...verified.capabilities]);
+
+  const root = fs.mkdtempSync(path.join(suite.root, 'responder-'));
+  suite.fixtures.set(root, null);
+  const home = path.join(root, 'home');
+  const state = path.join(home, '.telepty');
+  const cwd = path.join(root, 'work');
+  const tmp = path.join(root, 'tmp');
+  const token = suite.registerSecret(randomBytes(32).toString('hex'));
+  const env = fixtureEnvironment(home, tmp, token);
+  const claimFile = path.join(state, 'daemon-state.json');
+  const instance = randomBytes(18).toString('base64url');
+  const boundRoute = '/api/sessions/fixture-bound-response/inject-bound-v1';
+  const boundArgv = ['inject-bound-v1', '--from', 'orchestrator', '--expected-epoch', 'fixture-epoch',
+    '--expected-owner-generation', 'fixture-owner', '--', 'fixture-bound-response', 'compat-bound-body'];
+  const rawSockets = new Set();
+  const children = [];
+  const bind = new AbortController();
+  let sentinel, tick, port, claim, endpointError;
+  const server = createHttpServer(async (request, response) => {
+    try {
+      if (request.url?.startsWith('/api/daemon/')) throw new Error('CLI attempted a lifecycle action at the responder');
+      assert.equal(request.headers['x-telepty-token'] === token, true, 'Responder HTTP credential mismatch');
+      if (request.method === 'GET' && request.url === '/api/meta') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ version, capabilities, pid: sentinel.child.pid,
+          instance_id: instance, host: loopback, port }));
+        return;
+      }
+      assert(request.method === 'POST' && request.url === boundRoute && onBoundRequest, 'Unexpected responder HTTP request');
+      await onBoundRequest(request, response);
+    } catch (error) {
+      endpointError ??= error;
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    }
+  });
+  async function close() {
+    const errors = [];
+    for (const socket of rawSockets) socket.destroy();
+    try { await closeDirectory(server); } catch (error) { errors.push(error); }
+    bind.abort();
+    for (const child of [...children].reverse()) {
+      try { await stop(child); } catch (error) { errors.push(error); }
+    }
+    if (!server.listening && children.every(child => child.closed)) {
+      fs.rmSync(root, { recursive: true, force: true });
+      suite.fixtures.delete(root);
+    }
+    if (errors.length) throw new AggregateError(errors, 'Could not close constructed responder');
+  }
+  function checkSentinel() {
+    const message = 'CLI attempted a lifecycle action: responder sentinel or state claim changed';
+    assert(sentinel.child.exitCode === null && sentinel.child.signalCode === null && !sentinel.closed, message);
+    try {
+      if (windows) liveWindowsChildPid(sentinel);
+      else assert.equal(startTick(sentinel.child.pid), tick, message);
+      assert.equal(fs.realpathSync(claimFile), claimFile, message);
+      assert.equal(fs.readFileSync(claimFile, 'utf8'), claim, message);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      throw new Error(message, { cause: error });
+    }
+  }
+  function start(args) {
+    requireAdmittedSuite(suite);
+    assert(suite.fixtures.has(root), 'Responder has closed');
+    if (args[0] === 'listen') assert.deepEqual(args, ['listen', '--json']);
+    else assert.deepEqual(args, boundArgv);
+    assert(args[0] === 'listen' ? onBus : onBoundRequest, 'No handler for the admitted responder command');
+    for (const directory of [root, home, state, cwd, tmp]) assert.equal(fs.realpathSync(directory), directory);
+    assert(root.startsWith(suite.root + path.sep) && home !== os.homedir(), 'Responder home containment');
+    assert(env.TELEPTY_HOST === loopback && env.TELEPTY_PORT === String(port), 'Responder CLI endpoint changed');
+    const address = server.address();
+    assert(address?.address === loopback && address.port === port && port > 0 && port !== defaultPort &&
+      ownsListener(process.pid, port), 'Responder listener is not owned by this runner');
+    assert.equal(fs.realpathSync(suite.cli), suite.cli);
+    checkSentinel();
+    if (endpointError) throw endpointError;
+    const run = launch(process.execPath, [suite.cli, ...args], env, cwd);
+    children.push(run);
+    const done = run.done.then(result => {
+      checkSentinel();
+      if (endpointError) throw endpointError;
+      if (result.error) throw result.error;
+      assert(!run.overflow && run.signalErrors.length === 0, 'Responder CLI supervision failed');
+      return { ...result, stdout: suite.scrubBytes(run.stdout), stderr: suite.scrubBytes(run.stderr) };
+    });
+    done.catch(() => {}); // A streaming caller can check output before awaiting the result.
+    const handle = { done, get stdout() { return suite.scrubBytes(run.stdout); },
+      get stderr() { return suite.scrubBytes(run.stderr); },
+      async stop() { await stop(run); return done; } };
+    return { run, handle };
+  }
+  try {
+    for (const directory of [home, state, cwd, tmp]) fs.mkdirSync(directory, { mode: 0o700 });
+    const { WebSocketServer } = suite.dependency('ws');
+    const webSockets = new WebSocketServer({ noServer: true, clientTracking: false });
+    server.on('upgrade', (request, rawSocket, head) => {
+      rawSockets.add(rawSocket);
+      rawSocket.once('close', () => rawSockets.delete(rawSocket));
+      rawSocket.on('error', error => { endpointError ??= error; });
+      try {
+        const url = new URL(request.url, 'http://' + loopback + ':' + port);
+        assert(onBus && request.method === 'GET' && url.origin === 'http://' + loopback + ':' + port &&
+          url.pathname === '/api/bus' && url.searchParams.get('token') === token, 'Unexpected responder upgrade');
+        webSockets.handleUpgrade(request, rawSocket, head, socket => {
+          socket.on('error', error => { endpointError ??= error; });
+          Promise.resolve(onBus(socket, rawSocket)).catch(error => {
+            endpointError ??= error;
+            rawSocket.destroy();
+          });
+        });
+      } catch (error) {
+        endpointError ??= error;
+        rawSocket.destroy();
+      }
+    });
+    server.listen({ host: loopback, port: 0, signal: bind.signal });
+    await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+    const address = server.address();
+    port = address.port;
+    assert(address.address === loopback && port > 0 && port !== defaultPort && port !== verified.port &&
+      ownsListener(process.pid, port), 'Unsafe responder listener');
+    env.TELEPTY_PORT = String(port);
+    Object.freeze(env);
+    sentinel = launch(fixtureTool('/bin/cat'), [], env, cwd);
+    children.push(sentinel);
+    if (!windows) tick = startTick(sentinel.child.pid);
+    claim = JSON.stringify({ host: loopback, port, version, pid: sentinel.child.pid, startedAt: new Date().toISOString() });
+    fs.writeFileSync(claimFile, claim, { mode: 0o600, flag: 'wx' });
+    return { close, cliStart: args => start(args).handle, async cli(args) {
+      const { run, handle } = start(args);
+      if (!await waitForClose(run, 16000)) {
+        await handle.stop();
+        throw new Error('Constructed responder CLI timed out');
+      }
+      return handle.done;
+    } };
+  } catch (error) {
+    try { await close(); } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Could not set up constructed responder');
+    }
+    throw error;
+  }
+}
+
+const negativeBootScenario = Symbol('negative boot scenario');
+
+export function observeNegativeBoot(suite, scenario) {
+  assert(['invalid-mode', 'missing-trust'].includes(scenario), 'Unknown negative boot scenario');
+  return fixture(suite, { [negativeBootScenario]: scenario });
+}
+
+export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
+  sharedToken, cliFileToken = false, replayCapacity, tempVariable,
+  launcher, [negativeBootScenario]: negativeBoot, standIns } = {}) {
+  requireAdmittedSuite(suite);
+  if (standIns !== undefined) {
+    assert(!native, 'The cmux stand-in requires the Linux container');
+    assert(!offline && !negativeBoot, 'Stand-ins require a live daemon fixture');
+    assert(standIns && typeof standIns === 'object' && !Array.isArray(standIns), 'Invalid stand-ins');
+    assert.deepEqual(Reflect.ownKeys(standIns), ['cmux'], 'Only the cmux stand-in is admitted');
+  }
+  assert([undefined, 'legacy-host', 'host-precedence', 'legacy-port'].includes(launcher), 'Unknown daemon launcher variant');
+  assert(!launcher || (!offline && !preparePrincipal), 'Launcher variants require a live legacy fixture');
+  const configuredHost = launcher === 'legacy-host' ? '127.1' : loopback;
   assert(!(offline && preparePrincipal), 'Strict principal mode requires a live fixture');
   assert(replayCapacity === undefined || (preparePrincipal && Number.isSafeInteger(replayCapacity) &&
     replayCapacity >= 2 && replayCapacity <= 65536), 'Invalid strict fixture replay capacity');
@@ -329,15 +601,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const { registerSecret, registerFields, registerJson } = suite;
   const systemPath = fixtureSearchPath();
   const token = registerSecret(sharedToken ?? randomBytes(32).toString('hex'));
-  const env = {
-    __proto__: null,
-    ...fixtureSystemEnvironment,
-    HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: home,
-    XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: systemPath,
-    LANG: 'C.UTF-8', TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
-    TELEPTY_MACHINE_ID: 'compat-fixture', TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_AUTH_TOKEN: token, TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1',
-    TELEPTY_PORT: '0',
-  };
+  const env = fixtureEnvironment(home, tmp, token);
   const allowedEnvironment = new Set([...Object.keys(env), ...fixtureOverrides]);
   const children = [];
   const brokers = [];
@@ -346,6 +610,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   let peerConfiguration;
   let directory;
   let discoveryScript;
+  let cmuxStandIn;
   const sockets = [];
   const ptys = new Set();
   suite.fixtures.set(root, null);
@@ -435,7 +700,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.equal(run.signalErrors.length, 0, 'Fixture daemon signal delivery failed');
     const pid = windows ? liveWindowsChildPid(run) : run.child.pid;
     if (!windows) assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
-    assert(ownsListener(pid, port), 'Fixture child does not own the listener');
+    assert(ownsListener(pid, port, { singleIPv4: launcher === 'legacy-host' }), 'Fixture child does not own the listener');
   }
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}) {
     checkListener();
@@ -475,7 +740,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const meta = result.json();
     assert.equal(meta.pid, run.child.pid);
     assert.equal(meta.port, port);
-    assert.equal(meta.host, loopback);
+    assert.equal(meta.host, configuredHost);
     assert.equal(meta.version, version);
     assert.match(meta.instance_id, /^[A-Za-z0-9_-]{24}$/);
     if (identity) assert.equal(meta.instance_id, identity.instance_id, 'Daemon instance changed');
@@ -821,6 +1086,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   }
   async function startCli(args, executable) {
     const childEnv = await prepareCli(args, executable);
+    if (cmuxStandIn && ['allow', 'allow-create-v1', 'enable', 'wrap'].includes(args[0])) {
+      cmuxStandIn.check();
+      Object.assign(childEnv, cmuxStandIn.selectors);
+    }
     const child = executable ? (windows ? launch(process.execPath, [executable, ...args], childEnv, cwd)
       : launch(executable, args, childEnv, cwd))
       : launch(process.execPath, [suite.cli, ...args], childEnv, cwd);
@@ -921,11 +1190,42 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const { socket, messages } = await websocket('/api/bus', {}, carrier);
     try { await action(messages); } finally { await closeSocket(socket); }
   }
+  function assertVacantPort(candidate) {
+    assert(Number.isInteger(candidate) && candidate > 0 && candidate <= 65535 && candidate !== defaultPort,
+      'Unsafe reserved fixture port');
+    assert(portIsVacant(candidate),
+      'Reserved fixture port was taken after the reservation was released');
+  }
+  async function reservePort() {
+    const reservation = createHttpServer();
+    const bind = new AbortController();
+    try {
+      reservation.listen({ host: loopback, port: 0, signal: bind.signal });
+      await once(reservation, 'listening', { signal: AbortSignal.timeout(2000) });
+      const { address, port: candidate } = reservation.address();
+      assert(address === loopback && candidate !== defaultPort && ownsListener(process.pid, candidate),
+        'Unsafe fixture port reservation');
+      await closeDirectory(reservation);
+      assertVacantPort(candidate);
+      return candidate;
+    } finally {
+      bind.abort();
+    }
+  }
   try {
     if (cliFileToken) fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ authToken: token }), { mode: 0o600 });
     if (prepare) prepare({ env, home, state, registerSecret });
     if (tempVariable) delete env.TMPDIR;
     if (tempVariable === 'TEMP') delete env.TMP;
+    if (negativeBoot) {
+      env.TELEPTY_PRINCIPAL_MODE = negativeBoot === 'invalid-mode' ? 'compat-invalid-mode' : 'strict';
+      if (negativeBoot === 'missing-trust') {
+        const missing = path.join(state, 'missing-principal-trust.json');
+        assert.equal(fs.realpathSync(path.dirname(missing)), state);
+        assert(!fs.lstatSync(missing, { throwIfNoEntry: false }), 'Negative boot trust file must be absent');
+        env.TELEPTY_PRINCIPAL_TRUST_FILE = missing;
+      }
+    }
     if (preparePrincipal) {
       principal = preparePrincipal({ state });
       trustFile = principal.trustFile;
@@ -946,30 +1246,83 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     checkHome();
     assert.equal(env.TELEPTY_PORT, '0');
     if (offline) {
-      const { createServer } = await import('node:net');
-      const reservation = createServer(socket => socket.destroy());
-      await new Promise((resolve, reject) => {
-        reservation.once('error', reject);
-        reservation.listen(0, loopback, resolve);
-      });
-      port = reservation.address().port;
-      await new Promise(resolve => reservation.close(resolve));
+      port = await reservePort();
       checkPort();
     } else {
+      if (standIns) cmuxStandIn = installCmuxStandIn(home, standIns.cmux);
+      const requestedPort = launcher === 'legacy-port' || negativeBoot ? await reservePort() : 0;
+      const daemonEnv = { __proto__: null, ...env, TELEPTY_PORT: String(requestedPort) };
+      if (launcher === 'legacy-host' || launcher === 'host-precedence') {
+        daemonEnv.HOST = '127.1';
+      }
+      if (launcher === 'legacy-host') delete daemonEnv.TELEPTY_BIND;
+      if (launcher === 'legacy-port') {
+        delete daemonEnv.TELEPTY_PORT;
+        daemonEnv.PORT = String(requestedPort);
+      }
+      checkHome();
+      if (launcher === 'legacy-host') {
+        assert.equal(daemonEnv.TELEPTY_BIND, undefined, 'Unexpected explicit daemon bind');
+        assert.equal(daemonEnv.HOST, '127.1', 'Unsafe legacy daemon bind');
+      } else {
+        assert.equal(daemonEnv.TELEPTY_BIND, loopback, 'Unsafe daemon bind');
+      }
+      assert.equal(daemonEnv.TELEPTY_PORT || daemonEnv.PORT, String(requestedPort), 'Unsafe daemon port');
+      if (requestedPort) assertVacantPort(requestedPort);
       assert.equal(fs.realpathSync(suite.daemon), suite.daemon);
-      run = launch(process.execPath, [suite.daemon], env, cwd);
+      if (cmuxStandIn) {
+        cmuxStandIn.check();
+        daemonEnv.PATH = [cmuxStandIn.directory, systemPath].join(path.delimiter);
+        daemonEnv.CMUX_WORKSPACE_ID = cmuxStandIn.selectors.CMUX_WORKSPACE_ID;
+      }
+      run = launch(process.execPath, [suite.daemon], daemonEnv, cwd);
       children.push(run);
+      if (negativeBoot) {
+        await until(() => {
+          assertVacantPort(requestedPort);
+          return run.closed;
+        }, 'negative boot child to exit');
+        const result = await run.done;
+        assert(!result.error, 'Negative boot child failed to spawn');
+        assert(!run.overflow, 'Negative boot daemon output exceeded 8 MiB');
+        assert.equal(run.signalErrors.length, 0, 'Negative boot daemon signal delivery failed');
+        assert(!run.stdout.includes('daemon listening on'), 'Negative boot daemon announced a listener');
+        assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Negative boot daemon published a state claim');
+        await close();
+        return { ...result, stdout: suite.scrubBytes(run.stdout), stderr: suite.scrubBytes(run.stderr) };
+      }
       port = await until(() => {
         assert(!run.overflow, 'Fixture daemon output exceeded 8 MiB');
-        assert(run.child.exitCode === null && run.child.signalCode === null,
-          `Fixture daemon exited: ${run.stderr.toString('utf8')}`);
-        const match = /daemon listening on http:\/\/127\.0\.0\.1:(\d+)\b/.exec(run.stdout.toString('utf8'));
-        return match && Number(match[1]);
+        if (run.closed) {
+          if (requestedPort !== 0 && (
+            run.stderr.includes(`[DAEMON] Port ${requestedPort} is already in use by another process.`) ||
+            run.stdout.includes(`[DAEMON] telepty daemon already running on port ${requestedPort} (v`) ||
+            /\bEADDRINUSE\b/.test(String(run.stderr))
+          )) throw new Error('Fixture daemon could not bind: the reserved port was taken after release');
+          throw new Error('Fixture daemon exited: ' + suite.scrubText(String(run.stderr)));
+        }
+        if (run.child.exitCode !== null || run.child.signalCode !== null) return false;
+        const match = /^🚀 aigentry-telepty daemon listening on http:\/\/(127\.0\.0\.1|127\.1):(\d+)$/m.exec(String(run.stdout));
+        if (!match) return false;
+        assert.equal(match[1], configuredHost, 'Unexpected advertised daemon host');
+        const announcedPort = Number(match[2]);
+        if (requestedPort && announcedPort === requestedPort) {
+          // A failed bind can run the listen callback before the error handler exits.
+          try {
+            if (!ownsListener(run.child.pid, requestedPort)) return false;
+          } catch (error) {
+            if (error.code === 'ENOENT') return false;
+            throw error;
+          }
+        }
+        return announcedPort;
       }, 'daemon to announce its assigned port');
       checkPort();
+      if (requestedPort) assert.equal(port, requestedPort, 'Daemon did not use the reserved port');
       const claim = JSON.parse(fs.readFileSync(path.join(state, 'daemon-state.json'), 'utf8'));
       assert.equal(claim.pid, run.child.pid);
-      assert.equal(claim.port, 0);
+      assert.equal(claim.host, configuredHost);
+      assert.equal(claim.port, requestedPort);
       assert.equal(claim.version, version);
       if (!windows) tick = startTick(claim.pid);
       identity = await verify();
@@ -1020,6 +1373,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       registerDirectory, configureDiscoveryProvider,
+      ...(cmuxStandIn ? { standIns: Object.freeze({ cmux: cmuxStandIn.handle }) } : {}),
       get stdout() { return run?.stdout ?? Buffer.alloc(0); },
       get stderr() { return suite.scrubBytes(run?.stderr ?? Buffer.alloc(0)); } };
     fixtureOwners.set(handle, { suite, prepareCli, verify, ptys });

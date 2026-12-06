@@ -146,11 +146,11 @@ async function challengeParser(capture, daemon) {
   }
 }
 
-async function strict(suite, capture, id, grants, action) {
+async function strict(suite, capture, id, grants, action, prepare) {
   const signer = key(suite, 'wire-operator', { 'daemon.inspect': ['daemon'],
     'session.register': [id], 'session.inspect': [id], ...grants });
   let challenge;
-  await using(suite, { preparePrincipal({ state }) {
+  await using(suite, { prepare, preparePrincipal({ state }) {
     return {
       trustFile: write(path.join(state, 'wire-trust.json'), trust(suite, [signer])),
       observeChallenge(reply) {
@@ -650,7 +650,40 @@ const cases = {
   async 'CT-W5B-009'({ suite, capture }) {
     const handoff = session + '/handoff';
     const route = '/api/owner/sessions/' + sid;
-    await strict(suite, capture, sid, { 'session.takeover': [sid], 'session.owner': [sid] },
+    const grants = { 'session.takeover': [sid], 'session.owner': [sid] };
+    let lockFile;
+    await strict(suite, capture, sid, grants, async ({ daemon, create, signed, socketProof }) => {
+      assert.match(String(daemon.stderr), /\[LEDGER\] lock_present .*tracked-injections\.lock.*control plane continues/);
+      const issued = await create({ cooperative_handoff: true });
+      const epoch = issued.session_epoch;
+      const bearer = { 'x-telepty-session-token': issued.session_token };
+      await socketProbe(suite, daemon, route, { ...bearer,
+        'x-telepty-principal': socketProof(route, 'session.owner', epoch) }, async ({ upgrade, frames, socket }) => {
+        assert.equal(upgrade.status, 101);
+        const owner = await frame(capture, 'handoff/locked-owner', frames);
+        checkOwnerGreeting(suite, owner, epoch, true);
+        const generation = owner.interaction_binding.owner_generation;
+        const body = { intent_id: '0a65874e-3fa4-4d82-9af9-cea564270b30', expected_epoch: epoch,
+          credential_generation: 1, owner_generation: generation };
+        check(capture, 'handoff/locked-refusal',
+          await signed('POST', handoff, 'session.takeover', { epoch, body, headers: bearer }),
+          409, { ...failure('HANDOFF_PENDING_OR_UNKNOWN'), retryable: false });
+        check(capture, 'handoff/locked-read-back', await signed('GET', handoff, 'session.takeover', { epoch }), 200,
+          { schema: 'telepty.cooperative-handoff/v1', session_id: sid, state: 'absent', session_epoch: epoch,
+            credential_generation: 1, owner_generation: generation, pending_transport: 'unavailable',
+            child_exit: 'incumbent_report_only', process_tree: 'unknown', retryable: false });
+        assert(!frames.some(message => message.type === 'handoff_stop'));
+        assert.equal(socket.readyState, 1);
+        assert.equal(fs.readFileSync(lockFile, 'utf8'), '{}');
+        await daemon.verify();
+      });
+    }, ({ home }) => {
+      const directory = path.join(home, '.config', 'aigentry-telepty');
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      lockFile = write(path.join(directory, 'tracked-injections.lock'), {});
+      captureJson(capture, 'constructed/pre-existing-ledger-lock', {}, 'constructed');
+    });
+    await strict(suite, capture, sid, grants,
       async ({ daemon, create, signed, socketProof }) => {
         const issued = await create({ cooperative_handoff: true });
         const epoch = issued.session_epoch;

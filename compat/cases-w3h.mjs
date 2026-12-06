@@ -255,6 +255,34 @@ export const casesW3H = {
       assert.equal((await daemon.verify()).machine_id, os.hostname());
       record(capture, 'daemon/default-machine', { matchesHostname: true });
     });
+    for (const [launcher, host, hint] of [
+      ['legacy-host', '127.1', [
+        '   bind: 127.1 — reachable from the network (TELEPTY_BIND/HOST opt-in)',
+      ]],
+      ['host-precedence', '127.0.0.1', [
+        '   bind: 127.0.0.1 (loopback only) — LAN peers cannot connect; opt in with TELEPTY_BIND=0.0.0.0',
+        '   cross-machine: zero-config needs Tailscale (auto-binds the tailnet); otherwise set TELEPTY_BIND + TELEPTY_PEER_ALLOWLIST',
+      ]],
+      ['legacy-port', '127.0.0.1', []],
+    ]) {
+      await using(suite, { launcher }, async daemon => {
+        const meta = await daemon.verify();
+        const claim = readJson(path.join(daemon.state, 'daemon-state.json'));
+        const expectedPort = launcher === 'legacy-port' ? daemon.port : 0;
+        assert.deepEqual([claim.host, claim.port, claim.version, claim.pid],
+          [host, expectedPort, version, meta.pid]);
+        assert.equal(meta.host, host);
+        const lines = String(daemon.stdout).split('\n');
+        const bannerIndex = lines.findIndex(line => line.includes('daemon listening on'));
+        const banner = lines[bannerIndex];
+        assert.equal(banner, '🚀 aigentry-telepty daemon listening on http://' + host + ':' + daemon.port);
+        const bindHint = lines.slice(bannerIndex + 1, bannerIndex + 1 + hint.length);
+        assert.deepEqual(bindHint, hint);
+        record(capture, 'daemon/' + launcher, { host: meta.host, claimHost: claim.host, version: meta.version,
+          banner: banner.replace(':' + daemon.port, ':<port>'), bindHint,
+          requestedEphemeral: claim.port === 0, claimMatchesListener: claim.port === meta.port });
+      });
+    }
   },
 
   async 'CT-W3H-008'({ suite, capture }) {
@@ -678,6 +706,38 @@ export const casesW3H = {
         return result.json().screen.includes('marker=') && result;
       }, 'wrapped child environment on screen');
       assert.equal(reply(capture, 'child/env', response).screen, 'marker=true; id=w3-child-env; origin=local');
+    });
+    await using(suite, {}, async peer => {
+      const peerMeta = await peer.verify();
+      let setCredential;
+      await using(suite, { prepare({ env }) {
+        setCredential = (token, origin) => {
+          env.TELEPTY_SESSION_TOKEN = token;
+          if (origin === undefined) delete env.TELEPTY_SESSION_ORIGIN;
+          else env.TELEPTY_SESSION_ORIGIN = origin;
+        };
+      } }, async daemon => {
+        const local = await daemon.verify();
+        assert.notEqual(peerMeta.port, local.port);
+        assert.notEqual(peerMeta.instance_id, local.instance_id);
+        const sid = 'w3-origin-mailbox';
+        const { session_token: bearer } = await poll(daemon, sid);
+        daemon.registerSecret(bearer);
+        const args = ['mailbox', sid, '--json'];
+        for (const [label, origin] of [
+          ['mismatch', 'http://127.0.0.1:' + peerMeta.port],
+          ['absent', undefined],
+        ]) {
+          setCredential(bearer, origin);
+          const out = label === 'mismatch'
+            ? await cli(daemon, capture, 'child/origin-' + label, args, 1, 'Mailbox request failed.\n')
+            : await cli(daemon, capture, 'child/origin-' + label, args);
+          assert.equal(out, label === 'mismatch' ? '' :
+            JSON.stringify({ session_id: sid, pending: [], dead_letter: [] }, null, 2) + '\n');
+        }
+        await daemon.verify();
+        await peer.verify();
+      });
     });
   },
 

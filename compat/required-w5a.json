@@ -55,15 +55,13 @@
       "I1-CONFIG-7",
       "I1-FILE-24"
     ],
-    "asserts": "Strict rejects the host token, authenticates an operator, denies replay, missing grants and default-authority registration, and pins absent legacy challenge routes.",
+    "asserts": "Strict rejects the host token, authenticates an operator, denies replay, missing grants and default-authority registration, and pins absent legacy challenge routes. An invalid mode and a missing strict trust file both exit 1 with PRINCIPAL_TRUST_UNAVAILABLE before publishing a daemon claim or listening.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-ENV-79, I1-ENV-81 — An invalid mode or missing strict trust file aborts startup before listening. These arms need a negative-boot observation interface."
-    ]
+    "gaps": []
   },
   "CT-W5A-005": {
     "rows": [

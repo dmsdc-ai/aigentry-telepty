@@ -54,11 +54,9 @@
   },
   "CT-W5B-009": {
     "rows": ["I1-HTTP-56", "I1-HTTP-57", "I1-WS-3"],
-    "asserts": "A cooperative release requires a bearer, then sends a stop intent to the strict owner. A constructed incumbent exit acknowledgment commits empty custody, rotates the epoch and credential, closes the incumbent with 4004 and exposes the same committed state over signed GET. The public result attributes exit to an incumbent report with process tree unknown.",
+    "asserts": "A pre-existing ledger lock leaves strict registration and the owner connection available, but a signed handoff returns exact 409 HANDOFF_PENDING_OR_UNKNOWN before writing an intent or sending a stop frame. With healthy custody, cooperative release requires a bearer, sends a stop intent to the strict owner and commits on a constructed incumbent exit acknowledgment. It rotates the epoch and credential, closes the incumbent with 4004 and exposes the committed state over signed GET. The public result attributes exit to an incumbent report with process tree unknown.",
     "implementation": "tag-wire",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": [
-      "[fixture] I1-HTTP-57 startup recovery refusal HANDOFF_PENDING_OR_UNKNOWN is handled as a setup condition. There is no fixture control that holds and releases ledger recovery at a predictable point in this case."
-    ]
+    "gaps": []
   }
 }
