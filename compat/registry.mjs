@@ -41,6 +41,7 @@ function verify(bytes, pin) {
 
 // Image build only. The runtime image has no need to contact npmjs.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  assert.equal(process.platform, 'linux', 'Registry preparation requires the Linux lifecycle image build');
   assert.equal(process.argv[2], '--prepare');
   const [lockFile, directory] = process.argv.slice(3);
   fs.mkdirSync(directory);

@@ -166,6 +166,8 @@ jobs:
           printf '%s\n' "$base" > "$RUNNER_TEMP/lifecycle-evidence/base-image.txt"
           timeout --kill-after=10s 900s docker build --build-arg "NODE_BASE=$base" \
             -f compat/Dockerfile.lifecycle -t telepty-lifecycle .
+      - name: Fetch pinned public consumer files
+        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
       - name: Run each class-D case twice in fresh offline containers
         run: |
           set -euo pipefail

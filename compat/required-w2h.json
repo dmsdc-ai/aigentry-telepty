@@ -99,7 +99,7 @@
   },
   "CT-W2H-017": {
     "rows": ["I1-HTTP-44", "I1-HTTP-45", "I1-HTTP-46", "I1-HTTP-47", "I1-HTTP-48", "I1-HTTP-65", "I1-WS-13"],
-    "asserts": "Handoff create, list, read, claim and transitions with exact bodies and refusals, status filter, and the handoff.created/claimed/<status> bus events with their timestamps",
+    "asserts": "Handoff create, list, read, claim and transitions with exact bodies and refusals, status filter, and the handoff.created/claimed/<status> bus events with their timestamps. The new record has ISO timestamps and updated_at is at or after created_at.",
     "implementation": "tag-wire",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },

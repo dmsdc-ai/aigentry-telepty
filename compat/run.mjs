@@ -24,18 +24,24 @@ const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3
 
 const matrix = JSON.parse(fs.readFileSync(new URL('./required.json', import.meta.url)));
 const { assertions, classD, candidateAssertions } = matrix;
-for (const file of new Set([...matrix.packages, 'required-ins.json'])) {
+const lifecycleManifest = 'required-ins.json';
+assert(matrix.packages.includes(lifecycleManifest), 'Missing class-D manifest package');
+const lifecycleIds = new Set([...classD, 'CT-I2-47']);
+for (const file of matrix.packages) {
   const entries = JSON.parse(fs.readFileSync(new URL(file, import.meta.url)));
   for (const [id, spec] of Object.entries(entries)) {
     assert(!Object.hasOwn(assertions, id), 'Duplicate manifest entry: ' + id);
     assertions[id] = spec;
+    if (file === lifecycleManifest) lifecycleIds.add(id);
   }
 }
+const isClassD = id => lifecycleIds.has(id) || /^CT-(?:INS|LC)-/.test(id);
 const implementations = new Map();
-for (const module of [cases, casesB, casesW1, casesW2H, casesW2C, casesW3H, casesW4, casesW5A,
+for (const caseModule of [cases, casesB, casesW1, casesW2H, casesW2C, casesW3H, casesW4, casesW5A,
   casesW5B, casesINS, { 'CT-I2-31': classifySends }]) {
-  for (const [id, run] of Object.entries(module)) {
+  for (const [id, run] of Object.entries(caseModule)) {
     assert(!implementations.has(id), 'Duplicate case implementation: ' + id);
+    assert(isClassD(id) === (caseModule === casesINS), id + ': implementation registered in the wrong isolation class');
     implementations.set(id, run);
   }
 }
@@ -53,6 +59,11 @@ const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
   [id, (spec.gaps ?? []).map((gap, index) => gapEntry(id, spec, gap, index))]));
 for (const [id, spec] of Object.entries(assertions)) {
   if (spec.implementation) assert(typeof implementations.get(id) === 'function', 'Missing case implementation: ' + id);
+  for (const source of Object.keys(spec.sendCapturesFrom ?? {})) {
+    assert(implementations.has(source) && isClassD(source) === isClassD(id),
+      id + ': capture source must be executable in the same isolation class: ' + source);
+    assert(!isClassD(id), id + ': class D requires a separate instance for each case');
+  }
 }
 const holds = JSON.parse(fs.readFileSync(new URL('./holds.json', import.meta.url)));
 const gapCounts = {};
@@ -77,8 +88,6 @@ for (const [tagControl, entries] of gaps) {
     candidateAssertions[id] = { ...gap, tagControl };
   }
 }
-const isClassD = id => classD.includes(id) || Object.hasOwn(casesINS, id) ||
-  id === 'CT-I2-47' || /^CT-(?:INS|LC)-/.test(id);
 if (lifecycle) {
   assert(selected.length === 1 && isClassD(selected[0]), 'Class D requires exactly one lifecycle case');
   assert(consumer === '-', 'Class D does not accept a consumer mount');
@@ -173,7 +182,7 @@ try {
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];
-    if (native && !spec.runtimeCells.includes(runtime)) {
+    if ((native || lifecycle || !selected.length) && !spec.runtimeCells.includes(runtime)) {
       record(id, spec, 'not measured', 'not measured', 'Cell was outside this run');
       recordGaps(id);
       continue;

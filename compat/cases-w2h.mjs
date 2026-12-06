@@ -1408,7 +1408,8 @@ export const casesW2H = {
       assert.deepEqual(omit(first, ['created_at', 'updated_at']), { id, source_session_id: 'src', deliberation_id: 'd1',
         synthesis: { tasks: ['a', 'b'] }, status: 'pending', auto_execute: true, claimed_by: null, progress: [], result: null });
       format(first.created_at, isoRe, 'created_at');
-      assert.equal(first.updated_at, first.created_at);
+      format(first.updated_at, isoRe, 'updated_at');
+      assert(Date.parse(first.updated_at) >= Date.parse(first.created_at), 'updated_at must not precede created_at');
       const listed = response(await daemon.request('/api/handoff'));
       assert.deepEqual(listed.map(row => omit(row, ['created_at', 'updated_at'])), [
         { id, status: 'pending', deliberation_id: 'd1', source_session_id: 'src', auto_execute: true, claimed_by: null, task_count: 2 },

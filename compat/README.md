@@ -66,7 +66,7 @@ Use the workflow’s **Fetch pinned public consumer files** step to prepare the 
 
 The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and supports manual dispatch when the workflow is on the default branch. All three jobs use Node 20 and 26.13.0. The baseline job runs twice in fresh offline Linux containers. The cross job runs twice in fresh private scratch directories on hosted macOS and Windows, after checking runner markers, production exclusions and the ephemeral port range. The Linux-only lifecycle job runs each implemented case twice, each time in its own offline container, and also compares its production-exclusion evidence. Hosted runners have network access. See [WAVE-CROSS.md](WAVE-CROSS.md) for the native checks and their scope.
 
-Each job compares case IDs, runtime cells and results across the two runs. Cells outside a run are recorded as `not measured`. The jobs fetch the same 34 files across four public consumer repositories by full commit SHA. A missing file or hash mismatch fails the job.
+Each job compares case IDs, runtime cells and results across the two runs. All three jobs use the shared fetch script to verify 34 files across four public consumer repositories by full commit SHA and file hash. Class H uses that snapshot for replays. The class-D containers run offline with their lock-pinned local npm registry.
 
 The CI artifact includes the subject tarball, tag commit and digest, and JSONL with case IDs, inventory rows, runtime, and dispositions. The wire directory keeps CLI streams and exit status in separate files, HTTP bodies with status, WebSocket frames, and labelled constructed inputs. Before writing evidence or printing failure details, the runner replaces registered credentials with `<redacted>` and scratch root prefixes with `<scratch>`. Other bytes, including ANSI and OSC, are preserved. Assertions and consumer replays use the original in-memory values.
 
@@ -82,7 +82,7 @@ Each open arm has its own `<case ID>#gap<n>` row with the manifest note and name
 
 Record an unrun operating system in `runtimeCells` alone. Use an `[other-os]` gap only for a distinct arm that exists on another operating system.
 
-Merge the baseline and lifecycle shard results from the same repetition by `(test, runtime_cell)` and require unique keys. Each Linux job owns its matching Node cell. The Node 20 jobs carry the unrun macOS and Windows cells as `not measured` and any candidate-only rows for those cells. The runner emits each candidate-only row with its tag control's class, so the baseline does not duplicate lifecycle rows. The baseline also lists pending cases because they have no executable case to schedule.
+Merge the baseline, cross and lifecycle shard results from the same repetition by `(test, runtime_cell)` and require unique keys. Baseline and cross each own their class-H runtime cell. Lifecycle owns the class-D results for its Node cell and its Node 20 shards record the unrun native class-D cells of executable cases. The class-H jobs list pending cases for their runtime cells because there is no executable case to schedule. Candidate-only rows follow the class of their tag control.
 
 ## Implemented assertions
 

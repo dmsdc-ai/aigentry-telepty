@@ -423,7 +423,7 @@ export async function openLifecycle(archive, digest, dependencies) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--stand-in') {
-  assert.equal(process.platform, 'linux');
+  assert.equal(process.platform, 'linux', 'The lifecycle stand-in requires the Linux container');
   assert.equal(process.ppid, 1);
   assert(fs.existsSync('/.dockerenv'));
   assert.deepEqual(fs.readdirSync('/sys/class/net'), ['lo']);

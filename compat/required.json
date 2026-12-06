@@ -3,20 +3,20 @@
   "tagCommit": "60c5a8be669127977acd74bd1dea618d37882fce",
   "scope": "W0, the named CT-FIX cases, W1, W2, W3 data controls, W4 and W5. A null implementation marks a pending case.",
   "packages": ["required-w1.json", "required-w2h.json", "required-w2c.json",
-    "required-w3h.json", "required-w4.json", "required-w5a.json", "required-w5b.json"],
+    "required-w3h.json", "required-w4.json", "required-w5a.json", "required-w5b.json", "required-ins.json"],
   "counts": {
-    "implemented": 187,
+    "implemented": 208,
     "gaps": {
-      "candidate-only": 7,
-      "class-d": 5,
-      "fixture": 34,
+      "candidate-only": 9,
+      "class-d": 7,
+      "fixture": 8,
       "non-public": 5,
-      "other-os": 6,
+      "other-os": 11,
       "person": 4,
-      "policy": 9,
+      "policy": 13,
       "second-machine": 10
     },
-    "pending": 1,
+    "pending": 6,
     "holds": 121,
     "partialHolds": 4
   },
