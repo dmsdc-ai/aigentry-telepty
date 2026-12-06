@@ -19,8 +19,7 @@
     "asserts": "Default mode, after the tracked ledger reports healthy with an owner, all 45 protected routes: header token admits (exact handler answer; the healthy ledger status shape in full); query token admits except the three header-only guards (interaction 403 authority_required, stop 401 STOP_AUTH_REQUIRED, clear-strand 401 clear_auth_required); none, wrong, shorter and repeated header, wrong, shorter and repeated query, wrong header plus right query, unconfigured JWT, unknown session bearer and unconfigured profile token give exact 401 PERMISSION_DENIED; foreign, null and credential-less foreign Origin give 403 ORIGIN_NOT_ALLOWED. HTTP side of the CT-INT-1/CT-INT-2 carrier controls; I1-HTTP-43 credential aspect beside CT-FIX-05",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
     "gaps": [
-      "[second-machine] Peer allowlist arm (403 PEER_NOT_ALLOWED, src/protocol/http-auth.js:205-208) needs a non-loopback source address; loopback is always allowed (http-auth.js:117) and the container has only lo. Owner: W4. The check runs before every mode branch, so this one deferral covers CT-W1-004/006/007 too.",
-      "[class-d] I1-HTTP-9 accepted stop (202 and shutdown, src/daemon-shutdown.js:72-83) is class D: CT-INS-06. W1 stops at 409 STOP_INSTANCE_MISMATCH after every credential check."
+      "[second-machine] Peer allowlist arm (403 PEER_NOT_ALLOWED, src/protocol/http-auth.js:205-208) needs a non-loopback source address; loopback is always allowed (http-auth.js:117) and the container has only lo. Owner: W4. The check runs before every mode branch, so this one deferral covers CT-W1-004/006/007 too."
     ]
   },
   "CT-W1-004": {

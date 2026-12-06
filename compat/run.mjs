@@ -4,23 +4,27 @@ import path from 'node:path';
 import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
 
 const resolveArg = value => native && value && value !== '-' ? path.resolve(value) : value;
-const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selected] = process.argv.slice(2);
+const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selection] = process.argv.slice(2);
 const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, outputArg, consumerArg].map(resolveArg);
+const lifecycle = selection[0] === '--class-d';
+const selected = lifecycle ? selection.slice(1) : selection;
+assert(!lifecycle || !native, 'Class D requires the Linux lifecycle container');
 const requireConsumer = native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1';
 const scratch = native ? enterNativeScratch() : requireEnvironment();
 const interpreters = prepareConsumerInterpreters(process.cwd());
 const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
 
 const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3H }, { casesW4 },
-  { casesW5A }, { casesW5B }, { consumers, classifySends }, { openSuite }] = await Promise.all([
+  { casesW5A }, { casesW5B }, { consumers, classifySends }, { openSuite }, { openLifecycle }, { casesINS }] = await Promise.all([
   import('./cases.mjs'), import('./cases-b.mjs'), import('./cases-w1.mjs'), import('./cases-w2h.mjs'),
   import('./cases-w2c.mjs'), import('./cases-w3h.mjs'), import('./cases-w4.mjs'), import('./cases-w5a.mjs'),
   import('./cases-w5b.mjs'), import('./consumer.mjs'), import('./isolation.mjs'),
+  import('./lifecycle.mjs'), import('./cases-ins.mjs'),
 ]);
 
 const matrix = JSON.parse(fs.readFileSync(new URL('./required.json', import.meta.url)));
 const { assertions, classD, candidateAssertions } = matrix;
-for (const file of matrix.packages) {
+for (const file of new Set([...matrix.packages, 'required-ins.json'])) {
   const entries = JSON.parse(fs.readFileSync(new URL(file, import.meta.url)));
   for (const [id, spec] of Object.entries(entries)) {
     assert(!Object.hasOwn(assertions, id), 'Duplicate manifest entry: ' + id);
@@ -29,7 +33,7 @@ for (const file of matrix.packages) {
 }
 const implementations = new Map();
 for (const module of [cases, casesB, casesW1, casesW2H, casesW2C, casesW3H, casesW4, casesW5A,
-  casesW5B, { 'CT-I2-31': classifySends }]) {
+  casesW5B, casesINS, { 'CT-I2-31': classifySends }]) {
   for (const [id, run] of Object.entries(module)) {
     assert(!implementations.has(id), 'Duplicate case implementation: ' + id);
     implementations.set(id, run);
@@ -73,20 +77,26 @@ for (const [tagControl, entries] of gaps) {
     candidateAssertions[id] = { ...gap, tagControl };
   }
 }
+const isClassD = id => classD.includes(id) || Object.hasOwn(casesINS, id) ||
+  id === 'CT-I2-47' || /^CT-(?:INS|LC)-/.test(id);
+if (lifecycle) {
+  assert(selected.length === 1 && isClassD(selected[0]), 'Class D requires exactly one lifecycle case');
+  assert(consumer === '-', 'Class D does not accept a consumer mount');
+}
 if (requireConsumer) {
   assert(consumer && consumer !== '-', 'CI requires the pinned consumer snapshot');
 }
-const caseIds = selected.length ? selected : Object.keys(assertions).filter(id => assertions[id].implementation);
+const caseIds = selected.length ? selected : Object.keys(assertions).filter(id => assertions[id].implementation && !isClassD(id));
 for (const id of caseIds) {
-  if (classD.includes(id)) throw new Error(`${id}: disposable OS instance only; class D is disabled in this runner`);
+  assert(lifecycle === isClassD(id), `${id}: disposable OS instance only`);
   assert(assertions[id]?.implementation, `${id}: no executable assertion in this package`);
 }
-const ordered = [...new Set(caseIds.flatMap(id => [
+const ordered = lifecycle ? caseIds : [...new Set(caseIds.flatMap(id => [
   ...Object.keys(assertions[id].sendCapturesFrom ?? {}), id,
 ]))];
 let suite;
 try {
-  suite = openSuite(archive, digest, dependencies, scratch);
+  suite = lifecycle ? await openLifecycle(archive, digest, dependencies) : openSuite(archive, digest, dependencies, scratch);
 } catch (error) {
   console.error(error.message);
   process.exit(1);
@@ -100,10 +110,14 @@ function writeText(file, value) {
 }
 try {
   fs.mkdirSync(destination, { mode: 0o700 }); // Fresh per-run directory. Never overwrite evidence.
-  const parser = consumers(suite, consumer === '-' ? null : consumer);
+  const parser = lifecycle ? {} : consumers(suite, consumer === '-' ? null : consumer);
   function record(id, spec, result, disposition, note) {
     note = scrubText(note ?? '');
-    for (const cell of native ? new Set(spec.runtimeCells) : new Set([...spec.runtimeCells, runtime])) {
+    const ownsCell = cell => cell === runtime || (lifecycle && runtime === 'linux/node20' && !cell.startsWith('linux/'));
+    const cells = !native && !lifecycle && selected.length
+      ? new Set([...spec.runtimeCells, runtime])
+      : spec.runtimeCells.filter(ownsCell);
+    for (const cell of cells) {
       const measuredHere = cell === runtime;
       const applies = measuredHere || result === 'candidate-only';
       const [os, nodeTarget] = cell.split('/');
@@ -121,7 +135,11 @@ try {
   }
   function recordGaps(id, entries = gaps.get(id)) {
     for (const [gapId, gap] of entries) {
-      if (gap.kind !== 'candidate-only') record(gapId, gap, 'not measured', 'not measured', gap.note);
+      if (gap.kind === 'candidate-only') continue;
+      const spec = lifecycle && gap.kind === 'other-os'
+        ? { ...gap, runtimeCells: gap.runtimeCells.filter(cell => !cell.startsWith('linux/')) }
+        : gap;
+      record(gapId, spec, 'not measured', 'not measured', gap.note);
     }
   }
   function capture(label, result, kind = 'captured') {
@@ -143,6 +161,11 @@ try {
       else status.http_status = result.status;
     }
     writeText(path.join(dir, 'status.json'), JSON.stringify(status) + '\n');
+  }
+  if (lifecycle) {
+    capture('class-d/production-exclusion', {
+      transport: 'json', bytes: Buffer.from(JSON.stringify(suite.scan, null, 2) + '\n'),
+    });
   }
   writeText(path.join(destination, 'subject.json'), JSON.stringify({
     commit: matrix.tagCommit, version: matrix.version, sha256: digest,
@@ -196,7 +219,7 @@ try {
     }
   }
   for (const [id, spec] of Object.entries(candidateAssertions)) {
-    if (!selected.length || ordered.includes(spec.tagControl)) {
+    if (lifecycle === isClassD(spec.tagControl) && (!selected.length || ordered.includes(spec.tagControl))) {
       record(id, { ...spec, kind: 'candidate-only' }, 'candidate-only', 'candidate-only', spec.note ?? spec.asserts);
     }
   }
@@ -204,7 +227,7 @@ try {
   failures++;
   console.error(scrubText(error.stack ?? String(error)));
 } finally {
-  try { suite.close(); } catch (error) {
+  try { await suite.close(); } catch (error) {
     failures++;
     console.error(scrubText(error.stack ?? String(error)));
   }

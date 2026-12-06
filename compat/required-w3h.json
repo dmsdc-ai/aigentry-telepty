@@ -119,8 +119,7 @@
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[second-machine] I1-ENV-43 — Automatic tailnet binding requires a tailnet address outside the loopback-only fixture.",
-      "[class-d] I1-FILE-3 — State reuse by restart and upgrade belongs to the lifecycle matrix."
+      "[second-machine] I1-ENV-43 — Automatic tailnet binding requires a tailnet address outside the loopback-only fixture."
     ]
   },
   "CT-W3H-008": {
@@ -396,10 +395,7 @@
       "windows/node20",
       "windows/node26.13.0"
     ],
-    "implementation": "tag-wire",
-    "gaps": [
-      "[class-d] I1-FILE-5 — The daemon restart log requires an actual lifecycle restart or repair branch."
-    ]
+    "implementation": "tag-wire"
   },
   "CT-W3H-024": {
     "rows": [

@@ -1,0 +1,15 @@
+ARG NODE_BASE
+FROM ${NODE_BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends procps python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /usr/bin/systemctl /usr/bin/sudo /usr/bin/lsof \
+    && command -v curl && command -v ps && command -v python3 && command -v make \
+    && test -f /usr/local/include/node/node.h \
+    && mkdir -p /opt/compat-tools \
+    && dpkg-query -W -f='${Package}\t${Version}\n' procps python3 > /opt/compat-tools/system-packages.tsv
+WORKDIR /opt/compat-dependencies
+COPY package.json package-lock.json ./
+COPY compat/registry.mjs /opt/compat-tools/registry.mjs
+RUN npm ci --ignore-scripts --no-audit --no-fund \
+    && node -e "require('node-pty')" \
+    && node /opt/compat-tools/registry.mjs --prepare package-lock.json /opt/compat-tarballs

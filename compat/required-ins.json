@@ -1,0 +1,168 @@
+{
+  "CT-INS-01": {
+    "rows": ["I1-INSTALL-10", "I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "Exact scope and missing-record messages, including unset npm_command, with the running daemon preserved.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-02": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "An incomparable recorded version logs the exact advice and leaves the original daemon and recorded state unchanged with and without the downgrade flag.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-03": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "The real global npm install logs downgrade opt-in advice and leaves the constructed newer daemon unchanged.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-04": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "The downgrade flag lets the hook reach supervision refusal and, with valid preflight, replace a constructed newer daemon on its recorded non-default port.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-05": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "The equal-version hook prints the exact skip and service hint and preserves daemon identity, including when invoked by a same-version global npm reinstall.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-06a": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "An unavailable supervision trust file produces the exact preflight refusal and preserves the case-owned older fixture.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-06b": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": null,
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": ["[class-d] G2 item 5 holds service ownership refusal until a disposable instance has the relevant service manager."]
+  },
+  "CT-INS-06c": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": "tag-wire",
+    "asserts": "A dropped stop response prints the exact recovery advice, starts no replacement and records the observed endpoint and state.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-06d": {
+    "rows": ["I1-INSTALL-11", "I1-INSTALL-19"],
+    "implementation": "tag-wire",
+    "asserts": "The hook confirms replacement by the installed version on the constructed older daemon's recorded non-default port.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-06e": {
+    "rows": ["I1-INSTALL-11"],
+    "implementation": null,
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": ["[class-d] G2 item 5 holds the owned service start until a disposable instance has the relevant service manager."]
+  },
+  "CT-INS-07a": {
+    "rows": ["I1-INSTALL-6", "I1-INSTALL-7", "I1-INSTALL-21", "I1-INSTALL-22"],
+    "implementation": null,
+    "runtimeCells": ["macos/node20", "macos/node26.13.0"],
+    "gaps": ["[other-os] macOS LaunchAgent installer arm requires a native class-D instance with launchd. G2 item 5 holds its service-manager arm."]
+  },
+  "CT-INS-07b": {
+    "rows": ["I1-CLI-24", "I1-INSTALL-6", "I1-INSTALL-8", "I1-INSTALL-21", "I1-INSTALL-22"],
+    "implementation": "tag-wire",
+    "asserts": "Linux JavaScript installer detached fallback installs by name and replaces the prior daemon, stops a second daemon, and writes no unit. Tag control for CT-AC-7 and CT-AC-8.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"],
+    "gaps": ["[class-d] I1-INSTALL-8 system and user systemd arms are held by G2 item 5 until an instance with systemd exists."]
+  },
+  "CT-INS-07c": {
+    "rows": ["I1-INSTALL-6", "I1-INSTALL-9", "I1-INSTALL-21", "I1-INSTALL-22", "I1-INSTALL-25"],
+    "implementation": null,
+    "runtimeCells": ["windows/node20", "windows/node26.13.0"],
+    "gaps": ["[other-os] Windows JavaScript installer requires a native class-D instance with Task Scheduler. G2 item 5 holds its service-manager arm."]
+  },
+  "CT-INS-07d": {
+    "rows": ["I1-CLI-24", "I1-INSTALL-1", "I1-INSTALL-2", "I1-INSTALL-3", "I1-INSTALL-4", "I1-INSTALL-21", "I1-INSTALL-22", "I1-INSTALL-23"],
+    "implementation": "tag-wire",
+    "asserts": "Linux shell installer falls back from unavailable sudo to npm by name. Reinstall stops two daemons and starts a detached replacement without a service. Tag control for CT-AC-7 and CT-AC-8.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0"],
+    "gaps": [
+      "[class-d] I1-INSTALL-2 systemd installation is held by G2 item 5.",
+      "[other-os] I1-INSTALL-3 LaunchAgent installation requires a native macOS class-D instance with launchd. G2 item 5 holds this arm.",
+      "[fixture] I1-INSTALL-1 npm is provisioned by the image. The missing-npm bootstrap paths remain unmeasured."
+    ]
+  },
+  "CT-INS-07e": {
+    "rows": ["I1-INSTALL-5", "I1-INSTALL-22", "I1-INSTALL-23", "I1-INSTALL-24"],
+    "implementation": null,
+    "runtimeCells": ["windows/node20", "windows/node26.13.0"],
+    "gaps": ["[other-os] PowerShell installer requires native Windows class D to verify hidden launch, cleanup, and absence of service registration."]
+  },
+  "CT-INS-08": {
+    "rows": ["I1-CLI-38", "I1-INSTALL-17"],
+    "implementation": "tag-wire",
+    "asserts": "Create-only refuses absent daemon and missing capability. It reaches duplicate registration unchanged for older, equal and newer constructed endpoints advertising both capabilities.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-09": {
+    "rows": ["I1-CLI-35", "I1-INSTALL-17"],
+    "implementation": "tag-wire",
+    "asserts": "Ordinary allow replaces older and equal-with-missing-capability endpoints. Equal, newer, incomparable and restart-off preserve the constructed endpoint. Tag control for CT-AC-6.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-INS-10": {
+    "rows": ["I1-FILE-1", "I1-FILE-3", "I1-FILE-6", "I1-FILE-9", "I1-FILE-12", "I1-FILE-13", "I1-FILE-15", "I1-FILE-16", "I1-FILE-17", "I1-FILE-18", "I1-FILE-19", "I1-FILE-20", "I1-FILE-22", "I1-CONFIG-20"],
+    "implementation": "tag-wire",
+    "asserts": "Read seeded machine identity, authentication, peer and forward data, wrapped bridge bytes, leased mailbox messages, audit and tracked IDs, and licence bytes before and after same-version hook and no-service installer reinstalls using the same comparison readers.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"],
+    "gaps": ["[candidate-only] Upgrade through the hook and compare the seeded values through the same readers.", "[candidate-only] Upgrade through the installer and compare the seeded values through the same readers."]
+  },
+  "CT-INS-11": {
+    "rows": ["I1-FILE-31", "I1-INSTALL-18"],
+    "implementation": "tag-wire",
+    "asserts": "Global archive install runs the hook, all four shims resolve to the packed targets, and the installed CLI reports the tag version. Installed MCP initializes and advertises the same four tools. Tag control for CT-AC-7 and CT-AC-8.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"],
+    "gaps": ["[fixture] Run the complete CT-MCP tool behaviour catalogue through the global shim. CT-W2H-026 exercises those behaviours from the extracted package."]
+  },
+  "CT-LC-1": {
+    "rows": ["I1-CLI-26", "I1-CLI-27", "I1-CLI-28", "I1-FILE-5"],
+    "implementation": "tag-wire",
+    "asserts": "Detached start, replacement, stop and repeated stop report the expected streams and identity transitions. The restart log names the initiator and verdict.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-LC-2": {
+    "rows": ["I1-HTTP-9"],
+    "implementation": "tag-wire",
+    "asserts": "Real daemon returns exact accepted 202 stop JSON, exits and clears the state claim.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-LC-3": {
+    "rows": ["I1-CLI-24", "I1-INSTALL-21", "I1-INSTALL-26"],
+    "implementation": "tag-wire",
+    "asserts": "Machine-wide cleanup reports and stops two case-owned daemons on distinct ports, including the second daemon discovered by the tag's process scan.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-LC-4": {
+    "rows": ["I1-CLI-17", "I1-CLI-103", "I1-CLI-104", "I1-INSTALL-15"],
+    "implementation": "tag-wire",
+    "asserts": "Uninstall dry run preserves the daemon, default uninstall stops it and preserves seeded data, purge removes the data.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
+  "CT-LC-5": {
+    "rows": ["I1-CLI-15", "I1-CLI-16", "I1-CLI-101", "I1-CLI-102", "I1-INSTALL-14"],
+    "implementation": "tag-wire",
+    "asserts": "JSON update plan reports the read-only installed and recorded state. A failing fixed command prints the tag failure with exit 0 and keeps the daemon. Offline registry update replaces it successfully.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "gaps": ["[other-os] I1-INSTALL-14 native Windows refuses in-place update and renders a plan."]
+  },
+  "CT-LC-6": {
+    "rows": ["I1-CLI-18", "I1-CLI-19", "I1-CLI-20", "I1-CLI-105", "I1-CLI-107", "I1-CLI-109", "I1-INSTALL-13", "I1-INSTALL-19"],
+    "implementation": "tag-wire",
+    "asserts": "Absent systemd returns the service status no-manager schema and dry-run refusals without touching service or daemon state.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"],
+    "gaps": ["[class-d] I1-INSTALL-19 native manager plan must name the installed CLI daemon entrypoint."]
+  },
+  "CT-LC-7": {
+    "rows": ["I1-INSTALL-12"],
+    "implementation": "tag-wire",
+    "asserts": "Direct invocation of the packed preuninstall hook with a verified global scope takes the standalone graceful stop path and clears the daemon claim.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  }
+}

@@ -138,3 +138,74 @@ jobs:
         with:
           name: compat-0.11.4-${{ matrix.os }}-node-${{ matrix.node }}
           path: ${{ runner.temp }}/telepty-evidence
+
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '26.13.0']
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare pristine tag and lock-pinned offline registry
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
+          git diff --exit-code v0.11.4 -- . ':!compat' ':!.github/workflows/compat.yml'
+          mkdir -p "$RUNNER_TEMP/lifecycle-input" "$RUNNER_TEMP/lifecycle-evidence"
+          git archive v0.11.4 > "$RUNNER_TEMP/lifecycle-input/tag.tar"
+          base_tag="node:${{ matrix.node }}-bookworm"
+          timeout --kill-after=10s 300s docker pull "$base_tag"
+          base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base_tag")
+          [[ "$base" =~ ^(docker.io/library/)?node@sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$base" > "$RUNNER_TEMP/lifecycle-evidence/base-image.txt"
+          timeout --kill-after=10s 900s docker build --build-arg "NODE_BASE=$base" \
+            -f compat/Dockerfile.lifecycle -t telepty-lifecycle .
+      - name: Run each class-D case twice in fresh offline containers
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/lifecycle-evidence"
+          jq -er --argjson shard '${{ matrix.shard }}' \
+            '[to_entries[] | select(.value.implementation != null) | .key] | sort | to_entries[]
+             | select(.key % 3 == $shard) | .value' compat/required-ins.json > "$root/cases"
+          test "$(wc -l < "$root/cases")" -le 7
+          status=0
+          for repetition in 1 2; do
+            while IFS= read -r case_id; do
+              output="$root/$repetition/$case_id"
+              mkdir -p "$output"
+              container="telepty-lifecycle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$repetition-$case_id"
+              if ! timeout --kill-after=10s 300s docker run --rm --name "$container" \
+                --network none --user "$(id -u):$(id -g)" --cap-drop ALL \
+                --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,exec,mode=1777 \
+                --mount "type=bind,src=$GITHUB_WORKSPACE/compat,dst=/worktree/compat,readonly" \
+                --mount "type=bind,src=$RUNNER_TEMP/lifecycle-input,dst=/input,readonly" \
+                --mount "type=bind,src=$output,dst=/evidence" \
+                telepty-lifecycle /bin/sh /worktree/compat/lifecycle.sh "$case_id"; then
+                status=1
+                timeout --kill-after=5s 15s docker rm -f "$container" || true
+              fi
+              test -s "$output/run/results.jsonl" || status=1
+            done < "$root/cases"
+          done
+          while IFS= read -r case_id; do
+            scan=run/wire/class-d/production-exclusion/body
+            diff -u "$root/1/$case_id/$scan" "$root/2/$case_id/$scan" || status=1
+          done < "$root/cases"
+          for repetition in 1 2; do
+            jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
+              "$root/$repetition"/*/run/results.jsonl > "$root/$repetition/results-sorted.json"
+          done
+          diff -u "$root/1/results-sorted.json" "$root/2/results-sorted.json"
+          exit "$status"
+      - name: Keep class-D tag evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-lifecycle-0.11.4-node-${{ matrix.node }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/lifecycle-evidence
