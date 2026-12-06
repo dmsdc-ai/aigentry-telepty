@@ -2154,24 +2154,33 @@ export const casesW2H = {
       assert.equal(report.identity.session_epoch, target.session_epoch);
       assert.equal(report.identity.instance_id, target.session_epoch);
       assert.deepEqual(project(report), diagnosticsProjection('diag'));
-      const state = response(await diagnose('diag', '?machine_id=compat-fixture&process_state=1')).layers.wrapped_process.scheduler_state;
+      const missingProbe = await diagnose('diag', '?machine_id=compat-fixture&process_state=1');
+      if (process.platform !== 'linux') record('W2H/diagnostics-scheduler-missing', missingProbe);
+      const state = response(missingProbe).layers.wrapped_process.scheduler_state;
+      const unsupported = { status: 'unknown', reason: 'scheduler_state_unavailable_on_platform', source: 'unsupported_platform' };
       format(state.observed_at, isoRe, 'observed_at');
-      assert.deepEqual(omit(state, ['observed_at']), { status: 'unknown', reason: 'pid_unavailable', source: 'linux_proc_stat' });
+      assert.deepEqual(omit(state, ['observed_at']), process.platform === 'linux'
+        ? { status: 'unknown', reason: 'pid_unavailable', source: 'linux_proc_stat' } : unsupported);
 
       // Only the case's own child is registered; the daemon probes it with signal 0 and reads /proc, no signal
       // is delivered. Liveness is checked on the handle immediately before and after the diagnostics call.
       const child = await owned.process('/bin/sleep', ['120']);
       await register(daemon, 'diag-live', { command: 'compat', pty_pid: child.pid });
       assert(child.alive(), 'The registered child is alive (handle) before the probe');
-      const live = response(await diagnose('diag-live', '?machine_id=compat-fixture&process_state=1')).layers.wrapped_process;
+      const liveProbe = await diagnose('diag-live', '?machine_id=compat-fixture&process_state=1');
+      if (process.platform !== 'linux') record('W2H/diagnostics-scheduler-live', liveProbe);
+      const live = response(liveProbe).layers.wrapped_process;
       assert(child.alive(), 'The registered child is still alive (handle) after the probe');
       format(live.scheduler_state.observed_at, isoRe, 'observed_at');
       // The scheduler state is an instantaneous sample: pin its vocabulary, not one value (src/diagnostics/process-state.js:16).
-      assert(['running', 'sleeping', 'uninterruptible_sleep', 'idle'].includes(live.scheduler_state.state), 'A live-process scheduler state');
+      if (process.platform === 'linux') {
+        assert(['running', 'sleeping', 'uninterruptible_sleep', 'idle'].includes(live.scheduler_state.state), 'A live-process scheduler state');
+      }
       assert.deepEqual({ ...live, scheduler_state: omit(live.scheduler_state, ['observed_at', 'state']) }, {
         presence: { status: 'exists', source: 'signal_zero', reason: 'existence_does_not_establish_running_or_responsive' },
-        scheduler_state: { status: 'observed', source: 'linux_proc_stat', identity: 'pid_only_not_process_start_identity',
-          reason: 'scheduler_snapshot_does_not_establish_agent_responsiveness_or_provider_health' },
+        scheduler_state: process.platform === 'linux'
+          ? { status: 'observed', source: 'linux_proc_stat', identity: 'pid_only_not_process_start_identity',
+            reason: 'scheduler_snapshot_does_not_establish_agent_responsiveness_or_provider_health' } : unsupported,
         responsiveness: unknownLayer('no_agent_response_probe') });
 
       assert.deepEqual(response(await diagnose('diag', ''), 409), { error: 'Exact machine_id required', code: 'MACHINE_MISMATCH' });

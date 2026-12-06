@@ -9,11 +9,11 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { evidenceSecrets } from './evidence.mjs';
+import { bridgeCommand, checkSuiteRoot, defaultPort, native, ownsListener, portIsVacant, startTick } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, requestsApprovalFile, strictCliCommands } from './strict-cli.mjs';
 
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
-const defaultPort = 3848;
 const systemPath = '/usr/bin:/bin';
 const fixturePathVariables = [
   'AIGENTRY_MAILBOX_DIR', 'TELEPTY_TRACKED_INJECTIONS_PATH', 'TELEPTY_CLIENT_PROFILES_FILE',
@@ -58,40 +58,6 @@ export async function until(probe, description, timeout = 12000) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
-function requireContainer() {
-  assert(process.platform === 'linux' && process.pid === 1 && fs.existsSync('/.dockerenv'),
-    'Run as PID 1 in a disposable Linux Docker container');
-  assert.deepEqual(fs.readdirSync('/sys/class/net'), ['lo'], 'Docker must use --network none');
-  const [lowPort, highPort] = fs.readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/).map(Number);
-  assert(Number.isInteger(lowPort) && Number.isInteger(highPort) && (defaultPort < lowPort || defaultPort > highPort),
-    'The default port must be outside the ephemeral allocation range');
-  const mounts = fs.readFileSync('/proc/self/mountinfo', 'utf8');
-  // Mountinfo field 5 is the mount point. Require private scratch storage and no nested mounts.
-  const scratch = mounts.split('\n').map(line => line.split(' ')).filter(fields => /^\/tmp(?:\/|$)/.test(fields[4] || ''));
-  assert(scratch.length === 1 && scratch[0][4] === '/tmp' &&
-    scratch[0][scratch[0].indexOf('-') + 1] === 'tmpfs', 'Mount /tmp as a private tmpfs with no nested mounts');
-}
-
-function startTick(pid) {
-  const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-  return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-}
-
-function listenersOnPort(table, port) {
-  const hex = port.toString(16).padStart(4, '0').toUpperCase();
-  return fs.readFileSync(table, 'utf8').trim().split('\n').slice(1)
-    .map(line => line.trim().split(/\s+/)).filter(row => row[1].endsWith(':' + hex) && row[3] === '0A');
-}
-
-function ownsListener(pid, port) {
-  const listeners = listenersOnPort('/proc/net/tcp', port).filter(row => row[1].startsWith('0100007F:'));
-  if (listeners.length !== 1) return false;
-  const fds = `/proc/${pid}/fd`;
-  return fs.readdirSync(fds).some(fd => {
-    try { return fs.readlinkSync(path.join(fds, fd)) === `socket:[${listeners[0][9]}]`; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
-  });
-}
 
 export function assertBrokerListener(run, port) {
   const owner = brokerRuns.get(run);
@@ -168,12 +134,20 @@ async function stop(run) {
       run.signalErrors.map(error => error.message).join(' | ') : ''));
 }
 
-export function openSuite(archive, digest, dependencyRoot) {
-  requireContainer();
+const admittedSuites = new WeakSet();
+
+function requireAdmittedSuite(suite) {
+  if (native) assert(admittedSuites.has(suite), 'Native fixture requires an admitted suite');
+  else checkSuiteRoot();
+}
+
+export function openSuite(archive, digest, dependencyRoot, scratch) {
+  checkSuiteRoot(scratch);
   assert.match(digest || '', /^[0-9a-f]{64}$/);
   const buildRoot = path.dirname(path.resolve(archive));
-  const root = fs.mkdtempSync('/tmp/telepty-compat-');
-  const evidence = evidenceSecrets(root, ...(/^\/tmp\/compat-build\.[^/]+$/.test(buildRoot) ? [buildRoot] : []));
+  const root = fs.mkdtempSync(native ? path.join(scratch, 'suite-') : '/tmp/telepty-compat-');
+  const evidence = evidenceSecrets(root, ...(native ? [scratch] : []),
+    ...(/^\/tmp\/compat-build\.[^/]+$/.test(buildRoot) ? [buildRoot] : []));
   try {
     assert.equal(fs.realpathSync(root), root);
     const bytes = fs.readFileSync(archive);
@@ -191,11 +165,13 @@ export function openSuite(archive, digest, dependencyRoot) {
     fs.symlinkSync(fs.realpathSync(dependencyRoot), path.join(subject, 'node_modules'), 'dir');
     const dependency = createRequire(path.join(subject, 'package.json'));
     const fixtures = new Map();
-    return { root, cli, daemon, dependency, digest, ...evidence, fixtures,
+    const suite = { root, cli, daemon, dependency, digest, ...evidence, fixtures,
       close() {
         assert.equal(fixtures.size, 0, 'Retaining scratch for fixture children without a confirmed close');
         fs.rmSync(root, { recursive: true, force: true });
       } };
+    admittedSuites.add(suite);
+    return suite;
   } catch (error) {
     fs.rmSync(root, { recursive: true, force: true });
     throw new Error(evidence.scrubText(error.message));
@@ -272,7 +248,7 @@ async function closeDirectory(server) {
 }
 
 export async function usingCliPty(suite, daemon, args, use) {
-  requireContainer();
+  requireAdmittedSuite(suite);
   const owner = fixtureOwners.get(daemon);
   assert(owner?.suite === suite && suite.fixtures.has(daemon.root), 'PTY fixture containment');
   const promptRecovery = args.length === 0;
@@ -319,7 +295,7 @@ export async function usingCliPty(suite, daemon, args, use) {
 
 export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
   sharedToken, cliFileToken = false, replayCapacity, tempVariable } = {}) {
-  requireContainer();
+  requireAdmittedSuite(suite);
   assert(!(offline && preparePrincipal), 'Strict principal mode requires a live fixture');
   assert(replayCapacity === undefined || (preparePrincipal && Number.isSafeInteger(replayCapacity) &&
     replayCapacity >= 2 && replayCapacity <= 65536), 'Invalid strict fixture replay capacity');
@@ -800,10 +776,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     if (!offline) await verify();
     if (offline && ['allow-create-v1', 'inject-bound-v1'].includes(args[0])) {
-      const ipv6 = '/proc/net/tcp6';
-      assert(listenersOnPort('/proc/net/tcp', port).length === 0 &&
-        (!fs.existsSync(ipv6) || listenersOnPort(ipv6, port).length === 0),
-        'Unexpected listener on the offline fixture port');
+      assert(portIsVacant(port), 'Unexpected listener on the offline fixture port');
     }
     if (executable) childEnv.PATH = path.dirname(executable) + ':' + childEnv.PATH;
     if (command === 'discover') childEnv.PATH = discoveryBin;
@@ -864,7 +837,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         return row.ownerPid === bridge.child.pid && row.ready && row.transport?.bootstrap?.ready;
       }, 'named bridge ' + id + ' to own its registered session');
       const pid = bridge.child.pid;
-      return { bytes: fs.readFileSync('/proc/' + pid + '/cmdline'), argv, pid };
+      return { bytes: bridgeCommand(pid), argv, pid };
     } finally {
       await stop(bridge);
       children.splice(children.indexOf(bridge), 1);

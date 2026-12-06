@@ -182,6 +182,18 @@ async function credentialChannel(suite, capture, label, value, tempVariable) {
         ['allow-check', '--input-policy', 'user-supervised'], 1),
       line({ schema: 'telepty.allow-admission/v1', ok: false, code: 'ALLOW_CHECK_CREDENTIAL_REFRESH_UNSUPPORTED' }),
       'allow-check refuses credential refresh');
+      if (process.platform !== 'linux') {
+        await refused(daemon, capture, 'credential/' + label + '/unsupported',
+          ['allow', '--id', target, '--', process.execPath, '-e', credentialWitness(tempVariable)],
+          '❌ Credential refresh refused (UNSUPPORTED).');
+        assert.deepEqual(fs.readdirSync(path.join(daemon.root, 'tmp'))
+          .filter(name => name.startsWith('telepty-credential-')), [], 'No credential directory after platform refusal');
+        const absent = await daemon.request('/api/sessions/' + target);
+        capture('w5a/credential/' + label + '/unregistered', absent);
+        assert.equal(absent.status, 404, 'No wrapped session after platform refusal');
+        await daemon.verify();
+        return;
+      }
     }
     const tmp = path.join(daemon.root, 'tmp');
     const child = credentialWitness(tempVariable);

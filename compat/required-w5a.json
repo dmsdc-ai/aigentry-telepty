@@ -182,10 +182,12 @@
       "I1-FILE-23",
       "I1-FILE-38"
     ],
-    "asserts": "Exact 1 opt-in and its allow-check refusal. Measure initial child credential publication, TMPDIR layout, binding, and owned exit cleanup.",
+    "asserts": "Exact 1 opt-in and its allow-check refusal. Measure initial child credential publication, TMPDIR layout, binding, and owned exit cleanup on Linux. The hosted cells marked not built in the inventory are refusal controls: exact CLI exit and streams, the allow-check code, and no credential directory or session. A later implementation needs its own approved change record.",
     "runtimeCells": [
       "linux/node20",
-      "linux/node26.13.0"
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0"
     ],
     "implementation": "tag-wire",
     "gaps": [

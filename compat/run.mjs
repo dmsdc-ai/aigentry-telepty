@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cases } from './cases.mjs';
-import { casesB } from './cases-b.mjs';
-import { casesW1 } from './cases-w1.mjs';
-import { casesW2H } from './cases-w2h.mjs';
-import { casesW2C } from './cases-w2c.mjs';
-import { casesW3H } from './cases-w3h.mjs';
-import { casesW4 } from './cases-w4.mjs';
-import { casesW5A } from './cases-w5a.mjs';
-import { casesW5B } from './cases-w5b.mjs';
-import { consumers, classifySends } from './consumer.mjs';
-import { openSuite } from './isolation.mjs';
+import { enterNativeScratch, native, requireEnvironment, runtimeOS } from './platform.mjs';
+
+const resolveArg = value => native && value && value !== '-' ? path.resolve(value) : value;
+const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selected] = process.argv.slice(2);
+const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, outputArg, consumerArg].map(resolveArg);
+const requireConsumer = native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1';
+const scratch = native ? enterNativeScratch() : requireEnvironment();
+const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
+
+const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3H }, { casesW4 },
+  { casesW5A }, { casesW5B }, { consumers, classifySends }, { openSuite }] = await Promise.all([
+  import('./cases.mjs'), import('./cases-b.mjs'), import('./cases-w1.mjs'), import('./cases-w2h.mjs'),
+  import('./cases-w2c.mjs'), import('./cases-w3h.mjs'), import('./cases-w4.mjs'), import('./cases-w5a.mjs'),
+  import('./cases-w5b.mjs'), import('./consumer.mjs'), import('./isolation.mjs'),
+]);
 
 const matrix = JSON.parse(fs.readFileSync(new URL('./required.json', import.meta.url)));
 const { assertions, classD, candidateAssertions } = matrix;
@@ -68,8 +72,7 @@ for (const [tagControl, entries] of gaps) {
     candidateAssertions[id] = { ...gap, tagControl };
   }
 }
-const [archive, digest, dependencies, output, consumer, ...selected] = process.argv.slice(2);
-if (process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1') {
+if (requireConsumer) {
   assert(consumer && consumer !== '-', 'CI requires the pinned consumer snapshot');
 }
 const caseIds = selected.length ? selected : Object.keys(assertions).filter(id => assertions[id].implementation);
@@ -80,10 +83,9 @@ for (const id of caseIds) {
 const ordered = [...new Set(caseIds.flatMap(id => [
   ...Object.keys(assertions[id].sendCapturesFrom ?? {}), id,
 ]))];
-const runtime = `linux/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
 let suite;
 try {
-  suite = openSuite(archive, digest, dependencies);
+  suite = openSuite(archive, digest, dependencies, scratch);
 } catch (error) {
   console.error(error.message);
   process.exit(1);
@@ -100,7 +102,7 @@ try {
   const parser = consumers(suite, consumer === '-' ? null : consumer);
   function record(id, spec, result, disposition, note) {
     note = scrubText(note ?? '');
-    for (const cell of new Set([...spec.runtimeCells, runtime])) {
+    for (const cell of native ? new Set(spec.runtimeCells) : new Set([...spec.runtimeCells, runtime])) {
       const measuredHere = cell === runtime;
       const applies = measuredHere || result === 'candidate-only';
       const [os, nodeTarget] = cell.split('/');
@@ -146,6 +148,11 @@ try {
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];
+    if (native && !spec.runtimeCells.includes(runtime)) {
+      record(id, spec, 'not measured', 'not measured', 'Cell was outside this run');
+      recordGaps(id);
+      continue;
+    }
     const sources = Object.entries(spec.sendCapturesFrom ?? {});
     const captured = sources.flatMap(([source, labels]) =>
       (sends.get(source) ?? []).filter(entry => labels.includes(entry.label)));

@@ -861,5 +861,17 @@ async function broker(suite, capture, use) {
         captureJson(capture, 'constructed/broker-' + ++inputIndex, { method, route, body }, 'constructed');
         return read(await open(method, route, body));
       }, stream });
+    if (process.platform === 'darwin') {
+      assertBrokerListener(run, port);
+      run.signal('SIGTERM');
+      await until(() => run.closed, 'broker to flush audit and close', 7000);
+      const exit = await run.done;
+      capture('hub/native-exit', { ...exit, stdout: run.stdout, stderr: run.stderr });
+      assert.equal(exit.rc, 0, 'Clean broker shutdown after native controls');
+      assert.equal(exit.signal, null);
+      const exists = fs.lstatSync(path.join(daemon.state, 'logs', 'broker.jsonl'), { throwIfNoEntry: false }) !== undefined;
+      captureJson(capture, 'hub/native-audit-file', { exists });
+      assert.equal(exists, false, 'Darwin broker audit backend wrote no file');
+    }
   });
 }

@@ -399,8 +399,10 @@ export const casesB = {
       const executable = daemon.linkPackedBin();
       for (const [verb, id] of [['allow', 'legacy-fixture'], ['allow-create-v1', 'versioned-fixture']]) {
         const { bytes, argv, pid } = await daemon.captureBridgeCommand(executable, verb, id);
-        capture('I2-24/' + verb + '-cmdline', { bytes, transport: 'process-argv' });
-        const [node, ...command] = text(bytes).split('\0');
+        const flattened = process.platform === 'darwin';
+        capture('I2-24/' + verb + '-cmdline', { bytes, transport: flattened ? 'process-table' : 'process-argv' });
+        if (flattened) assert([executable, ...argv].every(word => !/\s/.test(word)), 'Expected unambiguous ps words');
+        const [node, ...command] = flattened ? [...text(bytes).split(/ +/), ''] : text(bytes).split('\0');
         assert.equal(path.basename(node), 'node');
         assert.deepEqual(command, [executable, ...argv, '']);
         if (w0) {

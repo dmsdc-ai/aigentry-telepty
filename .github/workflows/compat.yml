@@ -28,61 +28,7 @@ jobs:
           git archive v0.11.4 > "$RUNNER_TEMP/telepty-input/tag.tar"
           docker build --build-arg NODE_VERSION=${{ matrix.node }} -f compat/Dockerfile -t telepty-compat .
       - name: Fetch pinned public consumer files
-        run: |
-          snapshot="$RUNNER_TEMP/telepty-consumer"
-          base=https://raw.githubusercontent.com/dmsdc-ai
-          fetch_files() {
-            repository="$1"
-            revision="$2"
-            shift 2
-            for file in "$@"; do
-              url="$base/$repository/$revision/$file"
-              printf 'Fetching %s\n' "$url"
-              mkdir -p "$snapshot/$repository/$(dirname "$file")"
-              curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-                "$url" --output "$snapshot/$repository/$file"
-              test -s "$snapshot/$repository/$file"
-            done
-          }
-          fetch_files aigentry-orchestrator da54fed55fea1cbf454637e08133522a838a813a \
-            bin/lib/telepty-auth.sh \
-            bin/lib/telepty-listing.sh \
-            bin/current_screen.py \
-            bin/session-layout.py \
-            src/dispatch/inject-id.ts \
-            src/report/turn-hook.ts \
-            bin/session-probe.py \
-            src/bus-bridge/cli.ts \
-            src/cleanup/cli.ts \
-            src/tracker/cli.ts \
-            src/orchestrator-boot/plan.ts \
-            src/session/worker-sandbox.ts \
-            src/reconciler/cli.ts \
-            bin/init/cli.mjs \
-            src/hitl/cli.ts \
-            src/report-target/cli.ts \
-            bin/context-compact.sh \
-            bin/lib/platform-unix.sh \
-            src/bridge-auditor/cli.ts \
-            src/comms-auditor/cli.ts \
-            bin/ask.sh
-          fetch_files aigentry-orchestrator 2c3e8c0e078f8db8827a23f20487c0903eb17d2b \
-            src/report/pump.ts \
-            src/controller-link/send.ts \
-            src/orchestrator-boot/cli.ts \
-            src/controller-link/pump.ts \
-            src/controller-link/cli.ts \
-            src/dispatch/cli.ts
-          fetch_files aigentry-devkit 1952ae548c03d5d2e3116d7014187054f2fadfed \
-            skills/telepty-deliberate/scripts/telepty_deliberation_helper.py \
-            bin/open-session.sh \
-            install.ps1 \
-            templates/scaffold/hooks/claude/context-ref.sh
-          fetch_files aigentry-deliberation 943a28fe7e8a1d9a5214c31609aa6a6452f84bb7 \
-            lib/telepty.js
-          fetch_files aterm 9dfbb8ec4129a809124aff1bd31291e22975c6a4 \
-            macos/Sources/AppDelegate.swift \
-            bin/aterm
+        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
       - name: Run baseline controls twice in separate offline containers
         run: |
           status=0
@@ -109,4 +55,75 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compat-0.11.4-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/telepty-evidence
+
+  cross:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        node: ['20', '26.13.0']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Prepare pristine tag and dependencies
+        shell: bash
+        run: |
+          test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
+          git diff --exit-code v0.11.4 -- . ':!compat' ':!.github/workflows/compat.yml'
+          umask 077
+          input="$RUNNER_TEMP/telepty-input"
+          evidence="$RUNNER_TEMP/telepty-evidence"
+          mkdir -p "$input/tag" "$input/dependencies" "$input/home" "$input/tmp" "$evidence"
+          git archive v0.11.4 > "$input/tag.tar"
+          tar -xf "$input/tag.tar" -C "$input/tag"
+          export HOME="$input/home" USERPROFILE="$input/home" TMPDIR="$input/tmp" TMP="$input/tmp" TEMP="$input/tmp"
+          cp "$input/tag/package.json" "$input/tag/package-lock.json" "$input/dependencies/"
+          (
+            cd "$input/dependencies"
+            npm ci --ignore-scripts --no-audit --no-fund
+            node -e "require('node-pty')"
+          )
+          (
+            cd "$input/tag"
+            npm pack --ignore-scripts --offline --pack-destination "$input" --json
+          ) > "$input/pack.json"
+          archive=$(jq -er '.[0].filename | select(test("^[A-Za-z0-9._-]+[.]tgz$"))' "$input/pack.json")
+          cp "$input/$archive" "$evidence/subject.tgz"
+          shasum -a 256 "$evidence/subject.tgz" | cut -d ' ' -f 1 > "$input/subject.sha256"
+      - name: Fetch pinned public consumer files
+        shell: bash
+        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
+      - name: Run hosted controls twice
+        shell: bash
+        env:
+          COMPAT_NATIVE_RUNNER: hosted-disposable
+        run: |
+          evidence="$RUNNER_TEMP/telepty-evidence"
+          input="$RUNNER_TEMP/telepty-input"
+          digest=$(cat "$input/subject.sha256")
+          status=0
+          for n in 1 2; do
+            mkdir "$evidence/$n"
+            node compat/run.mjs "$evidence/subject.tgz" "$digest" "$input/dependencies/node_modules" \
+              "$evidence/$n/run" "$RUNNER_TEMP/telepty-consumer" || status=1
+          done
+          for n in 1 2; do
+            jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
+              "$evidence/$n/run/results.jsonl" > "$evidence/$n/results-sorted.json"
+          done
+          diff -u "$evidence/1/results-sorted.json" "$evidence/2/results-sorted.json"
+          exit "$status"
+      - name: Keep tag evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-0.11.4-${{ matrix.os }}-node-${{ matrix.node }}
           path: ${{ runner.temp }}/telepty-evidence

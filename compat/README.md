@@ -64,7 +64,9 @@ Use the workflow’s **Fetch pinned public consumer files** step to prepare the 
 
 ## Run in CI
 
-The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and supports manual dispatch when the workflow is on the default branch. Its Linux jobs use Node 20 and 26.13.0. Each job runs two fresh offline containers and compares the case IDs, runtime cells, and results. Each run emits every required cell. Cells outside that run, including macOS and Windows, are recorded as `not measured`. The online step fetches 34 files across four public consumer repositories by full commit SHA. A missing file or hash mismatch fails the job.
+The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and supports manual dispatch when the workflow is on the default branch. Both jobs use Node 20 and 26.13.0. The baseline job runs twice in fresh offline Linux containers. The cross job runs twice in fresh private scratch directories on hosted macOS, after checking runner markers, production exclusions and the ephemeral port range. Hosted runners have network access. See [WAVE-CROSS.md](WAVE-CROSS.md) for the native checks and their scope.
+
+Each job compares case IDs, runtime cells and results across the two runs. Cells outside a run are recorded as `not measured`. Both jobs fetch the same 34 files across four public consumer repositories by full commit SHA. A missing file or hash mismatch fails the job.
 
 The CI artifact includes the subject tarball, tag commit and digest, and JSONL with case IDs, inventory rows, runtime, and dispositions. The wire directory keeps CLI streams and exit status in separate files, HTTP bodies with status, WebSocket frames, and labelled constructed inputs. Before writing evidence or printing failure details, the runner replaces registered credentials with `<redacted>` and scratch root prefixes with `<scratch>`. Other bytes, including ANSI and OSC, are preserved. Assertions and consumer replays use the original in-memory values.
 

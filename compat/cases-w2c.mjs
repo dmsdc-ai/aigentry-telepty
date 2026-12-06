@@ -535,6 +535,7 @@ export const casesW2C = {
   },
 
   async 'CT-W2C-009'({ suite, capture }) {
+    const unsupported = { status: 'unknown', reason: 'scheduler_state_unavailable_on_platform', source: 'unsupported_platform' };
     await using(suite, async daemon => {
       const sid = 'diagnosed';
       const host = '127.0.0.1';
@@ -564,7 +565,8 @@ export const casesW2C = {
         agent_responsiveness: 'unknown', endpoint: { host, port: daemon.port } });
       const { observed_at: schedulerSample, ...scheduler } = report.layers.wrapped_process.scheduler_state;
       assert.match(schedulerSample, iso);
-      assert.deepEqual(scheduler, { status: 'unknown', reason: 'pid_unavailable', source: 'linux_proc_stat' });
+      assert.deepEqual(scheduler, process.platform === 'linux'
+        ? { status: 'unknown', reason: 'pid_unavailable', source: 'linux_proc_stat' } : unsupported);
       assert.equal(report.messaging.completion_fact, null);
       assert.equal(Object.hasOwn(report, 'completion_fact'), false);
       for (const [label, args, status, phase] of [
@@ -614,6 +616,11 @@ export const casesW2C = {
         ['diagnose', 'diagnose-live@127.0.0.1', '--json', '--process-state']));
       const { state, observed_at, ...fact } = live.layers.wrapped_process.scheduler_state;
       assert.match(observed_at, iso);
+      if (process.platform !== 'linux') {
+        assert.equal(state, undefined);
+        assert.deepEqual(fact, unsupported);
+        return;
+      }
       assert(['running', 'sleeping', 'uninterruptible_sleep', 'idle'].includes(state), 'Live scheduler state');
       assert.deepEqual(fact, { status: 'observed', source: 'linux_proc_stat', identity: 'pid_only_not_process_start_identity',
         reason: 'scheduler_snapshot_does_not_establish_agent_responsiveness_or_provider_health' });
