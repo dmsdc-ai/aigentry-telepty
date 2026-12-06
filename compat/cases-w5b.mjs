@@ -756,10 +756,10 @@ async function broker(suite, capture, use) {
       return match && Number(match[1]);
     }, 'broker hub to announce its loopback port', 5000);
     assert.notEqual(port, daemon.port);
-    const open = (method, route, body, headers, signal = AbortSignal.timeout(6000)) => {
+    const open = (method, route, body, headers) => {
       assertBrokerListener(run, port);
       assert.match(route, /^\/v1\/[A-Za-z0-9/_-]+$/);
-      return fetch('http://127.0.0.1:' + port + route, { method, headers, signal, redirect: 'error',
+      return fetch('http://127.0.0.1:' + port + route, { method, headers, signal: AbortSignal.timeout(6000), redirect: 'error',
         body: body === undefined ? undefined : JSON.stringify(body) });
     };
     async function read(response) {
@@ -774,30 +774,51 @@ async function broker(suite, capture, use) {
     check(capture, 'hub/challenge', challengeReply, 200,
       { schema: 'telepty.broker-challenge/v1', audience: hubAudience, challenge });
     let inputIndex = 0;
-    function signed(node, method, route, action, body, epoch, signal) {
+    function signedHeaders(node, method, route, action, body, epoch) {
       captureJson(capture, 'constructed/broker-' + ++inputIndex, { node, method, route, body }, 'constructed');
       const assertion = proof(suite, nodes[node], challenge, method, route, action,
         { body: method === 'GET' ? {} : body, epoch, targetAudience: hubAudience });
-      return open(method, route, body, { 'x-telepty-assertion': assertion }, signal);
+      return { 'x-telepty-assertion': assertion };
+    }
+    function signed(node, method, route, action, body, epoch) {
+      return open(method, route, body, signedHeaders(node, method, route, action, body, epoch));
     }
     async function stream(node, action) {
       const streamChallenge = suite.registerSecret(randomBytes(24).toString('base64url'));
       const route = '/v1/nodes/' + node + '/stream';
       const body = { challenge: streamChallenge };
-      const controller = new AbortController();
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+      const headers = signedHeaders(node, 'POST', route, 'broker.stream', body);
+      assertBrokerListener(run, port);
+      assert.match(route, /^\/v1\/nodes\/[A-Za-z0-9_-]+\/stream$/);
+      const payload = JSON.stringify(body);
+      let request, socket, socketClosed;
+      const opened = new Promise((resolve, reject) => {
+        request = httpRequest({ host: '127.0.0.1', port, path: route, method: 'POST', agent: false,
+          signal: AbortSignal.timeout(30000),
+          headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } });
+        request.once('socket', connection => {
+          socket = connection;
+          socket.once('close', () => { socketClosed = true; });
+        });
+        request.once('error', reject);
+        request.once('response', response => {
+          response.on('error', () => {});
+          resolve(response);
+        });
+      });
       try {
-        const response = await signed(node, 'POST', route, 'broker.stream', body, undefined, signal);
-        assert.equal(response.status, 200, `Broker SSE open: HTTP ${response.status}, expected 200`);
-        const headers = Object.fromEntries(['content-type', 'cache-control', 'x-accel-buffering'].map(name =>
-          [name, response.headers.get(name)]));
-        assert.deepEqual(headers, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-        const reader = response.body.getReader();
+        request.end(payload);
+        const response = await opened;
+        assert.equal(response.statusCode, 200, 'Broker SSE open status');
+        const streamHeaders = Object.fromEntries(['content-type', 'cache-control', 'x-accel-buffering'].map(name =>
+          [name, response.headers[name]]));
+        assert.deepEqual(streamHeaders, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+        const reader = response[Symbol.asyncIterator]();
         const decoder = new TextDecoder();
         let pending = '';
         async function next() {
           while (!pending.includes('\n\n')) {
-            const chunk = await reader.read();
+            const chunk = await reader.next();
             assert(!chunk.done, 'Broker SSE closed before the next record');
             pending += decoder.decode(chunk.value, { stream: true });
             assert(pending.length <= 256 * 1024, 'Broker SSE exceeded the fixture buffer');
@@ -808,7 +829,7 @@ async function broker(suite, capture, use) {
           return record;
         }
         const comment = await next();
-        capture(node + '/sse-open', { status: response.status, bytes: Buffer.from(comment) });
+        capture(node + '/sse-open', { status: response.statusCode, bytes: Buffer.from(comment) });
         assert.equal(comment, ': connected\n\n');
         check(capture, node + '/sse-duplicate', await read(await signed(node, 'POST', route, 'broker.stream', body)),
           409, failure('BROKER_NODE_ALREADY_CONNECTED'));
@@ -830,7 +851,9 @@ async function broker(suite, capture, use) {
             foreign_session_identity_verified: false, ...(expected.in_reply_to ? { in_reply_to: expected.in_reply_to } : {}) });
         } });
       } finally {
-        controller.abort();
+        // Close the one-shot TCP connection so the hub observes the SSE response close.
+        request?.destroy();
+        if (socket) await until(() => socketClosed, 'broker stream socket to close', 2000);
       }
     }
     await use({ call: async (...args) => read(await signed(...args)),

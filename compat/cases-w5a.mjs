@@ -625,9 +625,14 @@ export const casesW5A = {
       ['claude', 'claude-2.1.220-captured-color-v1', '2.1.220'],
       ['codex', 'codex-0.144.1-captured-update-v1', '0.144.1'],
     ]) {
-      await using(suite, { prepare({ env }) { if (profile) env.TELEPTY_INTERACTION_PROFILE = profile; } }, async daemon => {
+      await using(suite, { prepare({ env }) {
+        // Match the piped bridge's spawn size when its initial resize reads the terminal fallback.
+        env.COLUMNS = '80';
+        env.LINES = '30';
+        if (profile) env.TELEPTY_INTERACTION_PROFILE = profile;
+      } }, async daemon => {
         const child = interactionWitness;
-        constructed(capture, 'interaction/' + label + '/input', { profile, output: 'update available' });
+        constructed(capture, 'interaction/' + label + '/input', { profile, cols: 80, rows: 30, output: 'update available' });
         const bridge = await wrap(daemon, target, 'allow', ['--', process.execPath, '-e', child]);
         await until(() => String(bridge.stdout).includes('update available'), 'constructed PTY frame emitted');
         const route = '/api/sessions/' + target + '/interaction';
@@ -663,8 +668,8 @@ export const casesW5A = {
   },
 
   async 'CT-W5A-012'({ suite, capture }) {
-    const source = authority(suite);
-    const hub = authority(suite);
+    const source = authority(suite, 'fixture-node', 'fixture-node-key');
+    const hub = authority(suite, 'fixture-hub', 'fixture-hub-key');
     const node = source.identity.principal_id;
     const audience = 'w5a-broker';
     const receipt = 'a'.repeat(64);
