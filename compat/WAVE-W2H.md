@@ -124,8 +124,6 @@ The delayed-escalation arm itself is not provoked (004 `[policy]` gap).
 
 ## Tag defects pinned as controls
 
-All three were derived by reading and **not run**. If CI shows otherwise, the expectation is corrected from the captured output.
-
 1. **`submit-all` with a poll session** (006).
    - `submitViaPty` writes to the null `ptyProcess` of a mailbox record (`src/mailbox/delivery-runtime.js:2358-2361`; record created at `src/routes/session-records.js:353-357`; route at `src/routes/session-inspection.js:238-251`).
    - Pinned: status 500; the body is not JSON and starts with `<!DOCTYPE html>`; `daemon.verify()` passes afterwards (same PID, start tick and `instance_id`); the record is still listed.
@@ -135,6 +133,9 @@ All three were derived by reading and **not run**. If CI shows otherwise, the ex
    - The rename moves the record and credential but never the mailbox directory (`src/routes/session-records.js:478-503`).
    - Reads and acks resolve the new ID and look in its directory (`src/routes/mailbox.js:5-35`); `peek` returns `[]` for a missing directory (`src/mailbox/index.js:428-430`).
    - Pinned: under the new ID, the mailbox is empty and the ack returns 404; the old ID is 404; the message is still in `~/.aigentry/mailbox/<old>/inbox.jsonl`; no directory exists for the new ID.
+4. **A wrapped registration accepts and discards a valid mailbox lease** (001, CI run 47662913528).
+   - The tag validates an explicitly supplied `lease_seconds` for either delivery type. It sets `leaseExpiresAt` and returns `lease_expires_at` only for mailbox sessions (`src/routes/session-records.js:157–168,355–369,446`).
+   - Pinned: `lease_seconds: 60` returns 201 with the normal wrapped registration and publishes its registration event. The session read-back shows a wrapped session with no lease fields (`src/routes/session-inspection.js:33–36`).
 
 ## Evidence: what is recorded and what is compared
 

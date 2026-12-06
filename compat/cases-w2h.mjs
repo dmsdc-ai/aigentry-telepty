@@ -7,6 +7,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { fixture, sha256, until, version } from './isolation.mjs';
 
 const api = '/api/sessions';
@@ -70,13 +71,36 @@ function bindEvidence(suite, capture) {
   };
 }
 
+function firstDifference(actual, expected, at = '$') {
+  if (actual === null || expected === null || typeof actual !== 'object' || typeof expected !== 'object') return at;
+  const prototype = Object.getPrototypeOf(expected);
+  if (Object.getPrototypeOf(actual) !== prototype || ![Object.prototype, Array.prototype, null].includes(prototype)) return at;
+  for (const key of Object.keys(expected)) {
+    const present = Object.hasOwn(actual, key);
+    if (present && isDeepStrictEqual(actual[key], expected[key])) continue;
+    // Report expected schema keys. Unexpected keys and non-identifier keys can carry data.
+    const segment = Array.isArray(expected) && /^\d+$/.test(key) ? `[${key}]`
+      : /^[A-Za-z_]\w{0,31}$/.test(key) ? `.${key}` : '.*';
+    const child = at + segment;
+    return present ? firstDifference(actual[key], expected[key], child) : child;
+  }
+  if (Array.isArray(expected) && actual.length !== expected.length) return at + '.length';
+  return Object.keys(actual).some(key => !Object.hasOwn(expected, key)) ? at + '.*' : at;
+}
+
 // Case boundary: a failure leaves with the case ID, the failing site in this file and a value-free reason.
 // Raw actual/expected values, causes and stacks stay behind; the case still fails.
 function sanitized(id, error) {
   const site = /cases-w2h\.mjs:(\d+)/.exec(String(error?.stack ?? ''))?.[1];
   let reason;
-  if (error instanceof assert.AssertionError) reason = error.generatedMessage ? `${error.operator} assertion failed` : error.message;
-  else if (/^Timed out/.test(String(error?.message))) reason = error.message;
+  if (error instanceof assert.AssertionError) {
+    const operator = error.operator;
+    if (operator === 'deepStrictEqual') {
+      reason = `deepStrictEqual assertion failed at ${firstDifference(error.actual, error.expected)}`;
+    } else {
+      reason = error.generatedMessage ? `${operator} assertion failed` : error.message;
+    }
+  } else if (/^Timed out/.test(String(error?.message))) reason = error.message;
   else reason = `${error?.name ?? 'Error'} thrown`;
   const failure = new Error(`${id}: ${reason}${site ? ` (cases-w2h.mjs:${site})` : ''}${error?.teardown ? ` | teardown: ${error.teardown}` : ''}`);
   failure.stack = failure.message;
@@ -463,11 +487,30 @@ export const casesW2H = {
       record('W2H/register-create-only-exists', createOnly);
       assert.deepEqual(response(createOnly, 409), { success: false, code: 'SESSION_EXISTS',
         error: 'Session already exists; create_only refused it unchanged.', session_id: 'reg-plain' });
+
+      const wrappedLeaseResult = await post(daemon, `${api}/register`, { session_id: 'reg-lease', cwd: daemon.cwd, lease_seconds: 60 });
+      const wrappedLease = response(wrappedLeaseResult, 201);
+      record('W2H/register-wrapped-lease', wrappedLeaseResult, 'projected',
+        ['session_id', 'type', 'command', 'credential_generation', 'provenance_capable']);
+      assert.deepEqual(Object.keys(wrappedLease), Object.keys(plain));
+      assert.deepEqual(omit(wrappedLease, ['session_token', 'session_epoch', 'session_nonce']), {
+        session_id: 'reg-lease', type: 'wrapped', command: 'wrapped', cwd: daemon.cwd, credential_generation: 1, provenance_capable: false });
+      format(wrappedLease.session_epoch, b64url(22), 'session_epoch');
+      format(wrappedLease.session_nonce, b64url(24), 'session_nonce');
+      assert(wrappedLease.session_token.startsWith(wrappedLease.session_epoch + '.') && b64url(43).test(wrappedLease.session_token.slice(23)),
+        'session_token has an unexpected format');
+      const wrappedReadback = await daemon.request(session('reg-lease'));
+      const wrappedRow = response(wrappedReadback);
+      record('W2H/register-wrapped-lease-readback', wrappedReadback, 'projected', ['id', 'type', 'command']);
+      assert.deepEqual(pick(wrappedRow, ['id', 'type', 'command', 'session_epoch']),
+        { id: 'reg-lease', type: 'wrapped', command: 'wrapped', session_epoch: wrappedLease.session_epoch });
+      for (const field of ['lease_seconds', 'lease_expires_at', 'leaseExpiresAt']) {
+        assert.equal(Object.hasOwn(wrappedRow, field), false, `Wrapped session has no ${field}`);
+      }
+
       for (const [body, status, expected] of [
         [{}, 400, { error: 'session_id is required' }],
         [{ session_id: 5 }, 400, { error: 'Invalid session_id' }],
-        [{ session_id: 'reg-lease', lease_seconds: 60 }, 400,
-          { code: 'INVALID_LEASE', error: 'lease_seconds must be an integer between 1 and 3600.' }],
         [{ session_id: 'reg-poll-zero', delivery_type: 'mailbox', lease_seconds: 0 }, 400,
           { code: 'INVALID_LEASE', error: 'lease_seconds must be an integer between 1 and 3600.' }],
         [{ session_id: 'reg/poll', delivery_type: 'mailbox' }, 400,
@@ -491,7 +534,7 @@ export const casesW2H = {
       const registered = (id) => ({ type: 'session_register', sender: 'daemon', session_id: id, command: 'fixture', cwd: daemon.cwd });
       assert.deepEqual(events.map(event => omit(event, ['timestamp'])), [
         registered('reg-plain'), registered('reg-poll'), registered('reg-delivery'), registered('reg-ttl'), registered('reg-protected'),
-        registered('rep-1'),
+        { ...registered('reg-lease'), command: 'wrapped' }, registered('rep-1'),
         { type: 'session.replaced', sender: 'daemon', old_id: 'rep-1', new_id: 'rep-2', alias: 'rep' },
         registered('rep-2'),
       ], 'One session_register per new instance; session.replaced precedes it; re-registration and refusals emit none');
@@ -1899,7 +1942,13 @@ export const casesW2H = {
       record('W2H/mcp-diagnose', { value: report });
       const clientProbe = { source: 'authenticated_http_requests', observed_at: '<string>', elapsed_ms: '<number>', timeout_ms_per_request: 2000,
         requests: 2, host_network: 'http_path_responded', authentication: 'accepted', mcp_transport: 'not_measured', agent_responsiveness: 'unknown' };
-      assert.deepEqual(project(report), { ...diagnosticsProjection('mcp-a1'), network_probe: unknownLayer('tcp_probe_not_requested'),
+      const expectedReport = diagnosticsProjection('mcp-a1');
+      // src/diagnostics/session.js:8-11,49-50 uses a 15-second freshness window for lastActivityAt.
+      expectedReport.layers.pty.last_activity.freshness = 'stale';
+      const lastActivity = report.layers.pty.last_activity;
+      assert.equal(lastActivity.observed_at, pinned.last_activity_at);
+      assert.equal(lastActivity.age_ms, Date.parse(report.observed_at) - Date.parse(pinned.last_activity_at));
+      assert.deepEqual(project(report), { ...expectedReport, network_probe: unknownLayer('tcp_probe_not_requested'),
         target: { host: '127.0.0.1', session_id: 'mcp-a1' }, client_probe: clientProbe, mcp_transport: mcpTransport });
       const failureReport = (id, status, phase, httpStatus) => ({ schema_version: 1, observed_at: '<string>', read_only: true,
         target: { session_id: id, host: '127.0.0.1' }, identity: null,

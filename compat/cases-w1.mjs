@@ -214,10 +214,14 @@ function protectedRoutes(home) {
     // src/routes/shared-reference.js:7-12; src/shared-reference-transfer.js:12-24
     { row: 'I1-HTTP-41', method: 'POST', path: '/api/shared', body: {}, strict: ACTION,
       expect: { status: 400, body: { success: false, code: 'SHARED_REF_INVALID' } } },
+    // The profile gate classifies both as inject before rejecting their reserved target segments
+    // (src/protocol/client-profiles.js:40,277-291,324-328,363-366).
     // src/routes/fanout.js:67-69,147-149
     { row: 'I1-HTTP-42', method: 'POST', path: '/api/sessions/multicast/inject', body: {}, strict: ACTION,
+      profileWithSession: 'PROFILE_ACTION_DENIED',
       expect: { status: 400, body: { success: false, code: 'INVALID_REQUEST', error: 'prompt is required' } } },
     { row: 'I1-HTTP-43', method: 'POST', path: '/api/sessions/broadcast/inject', body: {}, strict: ACTION,
+      profileWithSession: 'PROFILE_ACTION_DENIED',
       expect: { status: 400, body: { success: false, code: 'INVALID_REQUEST', error: 'prompt is required' } } },
     // src/routes/coordination.js:27-29,66-83,86-96,120-123
     { row: 'I1-HTTP-44', method: 'POST', path: '/api/handoff', body: {}, strict: ACTION,
@@ -953,16 +957,18 @@ export const casesW1 = {
         () => ({ status: 401, body: profileRefusal('PROFILE_CREDENTIAL_INVALID') }));
       await sweepWith('client-token-malformed', { headers: { 'x-telepty-client-token': 'w1-not-a-profile-token' } },
         () => ({ status: 401, body: profileRefusal('PROFILE_CREDENTIAL_INVALID') }));
-      // A profile request carries exactly one credential carrier (client-profiles.js:322-328). The one exception, a
-      // single session bearer on the inject or owned-delete shapes (client-profiles.js:326,363-380,403-409), names no
-      // route in this table.
+      // One session bearer passes the carrier check on inject and delete shapes. The route table
+      // marks the matching requests and their subsequent profile refusals.
       for (const [label, carrier] of [
         ['client-token-plus-host', { headers: { ...profile, 'x-telepty-token': daemon.token } }],
         ['client-token-plus-query', { headers: profile, query: `token=${daemon.token}` }],
         ['client-token-plus-jwt', { headers: { ...profile, authorization: `Bearer ${jwt(secret(), { sub: 'w1' })}` } }],
-        ['client-token-plus-session', { headers: { ...profile, 'x-telepty-session-token': secret() } }],
         ['client-token-repeated', { headers: { 'x-telepty-client-token': [token, token] } }],
       ]) await sweepWith(label, carrier, () => ({ status: 400, body: profileRefusal('CREDENTIAL_AMBIGUOUS') }));
+      await sweepWith('client-token-plus-session', { headers: { ...profile, 'x-telepty-session-token': secret() } },
+        (route) => route.profileWithSession
+          ? { status: 403, body: profileRefusal(route.profileWithSession) }
+          : { status: 400, body: profileRefusal('CREDENTIAL_AMBIGUOUS') });
       await sweepWith('client-token-foreign-origin', { headers: { ...profile, origin: foreignOrigin } }, origin);
 
       // Permitted on the two W1 rows the profile allow table names (client-profiles.js:284-296,349-362,382-401).
