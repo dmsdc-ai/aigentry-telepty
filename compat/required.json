@@ -3,9 +3,9 @@
   "tagCommit": "60c5a8be669127977acd74bd1dea618d37882fce",
   "scope": "W0 and specifically named CT-FIX cases. A null implementation is pending, not a hold.",
   "counts": {
-    "implemented": 31,
-    "partial": 20,
-    "pending": 23,
+    "implemented": 53,
+    "partial": 29,
+    "pending": 1,
     "holds": 121,
     "partialHolds": 4
   },
@@ -25,10 +25,9 @@
         "I1-CLI-270"
       ],
       "implementation": "tag-wire",
-      "asserts": "Ready and parked sends, unknown local ID, file-token unregistered-peer refusal, one coded refusal, and unsupported legacy flag",
+      "asserts": "Ready and parked sends, missing local ID, file-token and environment-token refusal paths, and blocked peer lane",
       "gaps": [
-        "WX-5 capture discovery is incomplete. PEER_INJECT_BLOCKED is the only coded refusal wired here.",
-        "The unregistered-peer refusal covers the file-backed local credential. Environment-token routing for an unregistered host is pending."
+        "WX-5 now includes isolated lock and persistence refusals. A deterministic queue timeout and other independently reachable refusal paths are pending. The SSH shape remains a constructed control."
       ],
       "runtimeCells": [
         "linux/node20",
@@ -69,10 +68,7 @@
         "I2-18"
       ],
       "implementation": "tag-wire",
-      "asserts": "Local CLI and HTTP list shapes, idle filter, remote row with a valid stored credential, and HTTP 401 banner with an invalid stored credential",
-      "gaps": [
-        "Profile list is exercised by CT-FIX-07. No Windows path fixture."
-      ],
+      "asserts": "Separate CLI and HTTP lists, idle filter, valid and refused peer, profile list via CT-FIX-07, and literal Windows-style cwd on Linux",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -107,10 +103,7 @@
         "I1-HTTP-74"
       ],
       "implementation": "tag-wire",
-      "asserts": "HTTP bus and mailbox evidence plus receiver-side CLI broadcast checks",
-      "gaps": [
-        "Tag recipients only. Upgrade comparison belongs to a candidate run."
-      ],
+      "asserts": "Exact broadcast receiver, mailbox and bus observations on the tag",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -207,7 +200,8 @@
         "I1-HTTP-62"
       ],
       "implementation": "tag-wire",
-      "asserts": "Session info JSON through exact ID and CLI prefix resolution, plus unknown ID",
+      "asserts": "Exact ID and CLI prefix resolution, plus the bound session probe's CLI kind and rejection decisions",
+      "consumer": true,
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -215,9 +209,6 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
-      ],
-      "gaps": [
-        "CLI resolves the prefix before HTTP and returns alias: null. WX-4 direct HTTP alias behavior is covered by CT-I2-19. The bound consumer parser replay remains pending."
       ]
     },
     "CT-I2-4": {
@@ -247,8 +238,7 @@
         "I1-CLI-247",
         "I1-CLI-258"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-02",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -256,6 +246,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "the daemon-free capability line byte for byte and the usage streams and exit 2 for help, extra argv, and the separator.",
+      "gaps": [
+        "Bound boot, init, and dispatch parser decisions for accepted and malformed capability lines are pending."
       ]
     },
     "CT-I2-6": {
@@ -266,10 +260,7 @@
         "I1-CLI-278"
       ],
       "implementation": "tag-wire",
-      "asserts": "Local allow-check usage and absent-supervision refusal",
-      "gaps": [
-        "Successful supervision configuration is pending."
-      ],
+      "asserts": "Exact offline supervision admission with generated key, missing configuration refusal, and usage",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -289,10 +280,7 @@
         "I1-INSTALL-17"
       ],
       "implementation": "tag-wire",
-      "asserts": "Create-only allow creates once and preserves the original instance on duplicate",
-      "gaps": [
-        "Missing daemon, supervised allow, and --auto-restart controls are pending."
-      ],
+      "asserts": "Create-only no-daemon refusal, duplicate protection, --auto-restart invocation, and verified supervision",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -311,10 +299,8 @@
         "I1-INSTALL-17"
       ],
       "implementation": "tag-wire",
-      "asserts": "Ordinary allow publishes a wrapped row",
-      "gaps": [
-        "--auto-restart and the consumer process scan are pending."
-      ],
+      "asserts": "Ordinary allow publishes a wrapped row and --auto-restart restarts a failed fixture child",
+      "gaps": ["The workspace-host consumer process scan is outside the pinned snapshot."],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -360,11 +346,9 @@
         "I1-HTTP-41"
       ],
       "implementation": "tag-wire",
-      "asserts": "Live submit call forms and forced immediate handoff on an unblocked wrapped child",
+      "asserts": "Live submit flags and retry forwarding, receiver output, modal park/refusal, immediate 503, and bound inject-ID parsing",
+      "gaps": ["The legacy strategy-failed 503 needs a live fixture. CT-I2-30 covers bootstrap readiness timeout."],
       "consumer": true,
-      "gaps": [
-        "Retry counts and readiness outcomes are pending. The forced fixture covers the unblocked immediate handoff. Modal park, modal rejection, and the immediate and legacy 503 outcomes are pending."
-      ],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -387,8 +371,7 @@
         "I1-HTTP-33",
         "I1-HTTP-32"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-I2-10",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -396,7 +379,12 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
-      ]
+      ],
+      "asserts": "The retry-2 argv yields one stdout ID joined to its audit row, an exact immediate bridge-submit line, and exit 0. Bound `submitOutcome` returns `unknown` when supplied. The missing target uses exit 1 and exact stderr.",
+      "gaps": [
+        "Direct replay of `parseInjectId`, legacy retry and timeout paths, and the report/controller pump decisions are pending."
+      ],
+      "consumer": true
     },
     "CT-I2-12": {
       "rows": [
@@ -406,8 +394,7 @@
         "I1-CLI-158",
         "I1-CLI-246"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-I2-10",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -415,6 +402,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins successful self-target and missing-target streams and exit statuses for `--submit-force --from` without `--submit`.",
+      "gaps": [
+        "The HITL/reconciler call sites and the downstream effect on a native recipient UI are pending."
       ]
     },
     "CT-I2-13": {
@@ -429,9 +420,9 @@
         "I1-HTTP-34"
       ],
       "implementation": "tag-wire",
-      "asserts": "Bound-inject usage and exact missing-target refusal",
+      "asserts": "Bound send usage, live missing/stale refusals, acceptance at matching identity, and no-response classification",
       "gaps": [
-        "All other bound request and transport outcome branches are pending."
+        "Unsupported and malformed responses require an alternate or fault-injected responder; the live tag exposes the route."
       ],
       "runtimeCells": [
         "linux/node20",
@@ -448,10 +439,7 @@
         "I1-CLI-51"
       ],
       "implementation": "tag-wire",
-      "asserts": "Manual Enter acknowledgment with the tag punctuation",
-      "gaps": [
-        "Checks acknowledgment. Receiver-side Enter evidence and the consumer decision are pending."
-      ],
+      "asserts": "Exact Enter acknowledgment and CR byte at a raw PTY receiver",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -475,8 +463,7 @@
         "I1-HTTP-25",
         "I1-HTTP-63"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-06",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -484,6 +471,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Exercises the report and controller argv on two queued deliveries. Checks the ID, target, claimed and verified sender, hash, cross-host claim, delivery result, and empty object envelope.",
+      "gaps": [
+        "Bound audit reader rejection for top-level arrays, nonzero status, and truncated output is pending. Wave 1 covers the independent pagination and spoof controls."
       ]
     },
     "CT-I2-16": {
@@ -495,9 +486,10 @@
         "I1-WS-11"
       ],
       "implementation": "tag-wire",
-      "asserts": "Live listen JSON host and event projection",
+      "asserts": "Live listen output and disconnect plus the bound bus subscriber's ordered projection on constructed surface events",
+      "consumer": true,
       "gaps": [
-        "Live registration event only. Surface orphaned and mismatched, raw frames, disconnect, and actual consumer reader are pending."
+        "Native cmux orphan and mismatch events and a non-JSON bus origin remain pending. The bound reader's rejection of malformed lines is exercised with constructed inputs."
       ],
       "runtimeCells": [
         "linux/node20",
@@ -515,8 +507,7 @@
         "I1-HTTP-72",
         "I1-HTTP-73"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-07",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -524,6 +515,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins both required capabilities in authenticated meta and the exact 401 body in an unauthenticated loopback probe.",
+      "gaps": [
+        "Bound boot status decisions, report-target curl's silent branch, and reachability against a remote host are pending."
       ]
     },
     "CT-I2-18": {
@@ -532,8 +527,7 @@
         "I1-HTTP-26",
         "I1-CLI-248"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-03",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -541,6 +535,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins the empty array bytes, distinct exact-ID `cwd` rows for two prefix-sharing IDs, and the bad-header refusal envelope.",
+      "gaps": [
+        "Bound shell extraction and HTTP-versus-CLI disagreement are pending. The wave 1 list-trust replay uses a supplied HTTP status."
       ]
     },
     "CT-I2-19": {
@@ -567,10 +565,8 @@
         "I1-HTTP-71"
       ],
       "implementation": "tag-wire",
-      "asserts": "Plain DELETE success and unknown ID",
-      "gaps": [
-        "Plain route only. Consumer and guarded owner carriers are pending."
-      ],
+      "asserts": "Plain and owned DELETE, auth and alias refusals, mixed owner carriers, preserved state, and bound cleanup disposition",
+      "consumer": true,
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -585,8 +581,7 @@
         "I2-21",
         "I1-HTTP-11"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-01",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -594,6 +589,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Joins a CLI inject ID to its parked v2 observation. Pins the unknown ID's v2 envelope and named reason, plus a separate authentication refusal.",
+      "gaps": [
+        "Bound tracker decisions, observed consumption on a qualified native UI, and unavailable store faults are pending."
       ]
     },
     "CT-I2-22": {
@@ -618,10 +617,7 @@
         "windows/node26.13.0"
       ],
       "consumerOnly": true,
-      "asserts": "Bound report and controller environment scrubbers and wrapped child identity",
-      "gaps": [
-        "Supervision and the remaining environment controls are pending."
-      ]
+      "asserts": "Bound report and controller environment scrubbers, tracker caller identity, boot target and supervision admission, wrapped child identity, and anonymous host-send audit"
     },
     "CT-I2-23": {
       "rows": [
@@ -650,7 +646,7 @@
         "I1-CLI-123",
         "I1-INSTALL-18"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -658,6 +654,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Launches both bridge verbs through the packaged `telepty` bin symlink. Reads each owned bridge's NUL-delimited Linux argv and checks the executable basename, verb, `--id` position, ID, and child argv after the bridge owns the ready session.",
+      "gaps": [
+        "Bound process-table matcher replays, including rejection controls, are pending. Missing or older daemon cases belong to the separate install matrix."
       ]
     },
     "CT-I2-25": {
@@ -665,8 +665,7 @@
         "I2-25",
         "I1-CLI-249"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-04",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -674,7 +673,12 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
-      ]
+      ],
+      "asserts": "Pins the complete local OSC 0 frame. When bound, the real layout parser receives the title extracted from that frame and two constructed titles that exercise pattern priority and fallback.",
+      "gaps": [
+        "The local runtime capture repeats CT-FIX-04. Only the two constructed parser arms for priority and fallback add evidence. Wave 1 has the peer-title control. Native window enumeration is outside this case."
+      ],
+      "consumer": true
     },
     "CT-I2-26": {
       "rows": [
@@ -700,8 +704,7 @@
         "I1-CLI-154",
         "I1-CLI-246"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-I2-10",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -709,6 +712,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins the exact ready bridge handoff and missing-target refusal for `inject --submit` without a sender.",
+      "gaps": [
+        "The bridge/comms auditor call sites and a sender inherited from an already wrapped environment are pending."
       ]
     },
     "CT-I2-28": {
@@ -719,8 +726,7 @@
         "I1-CLI-158",
         "I1-CLI-246"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-I2-10",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -728,6 +734,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins success and missing-target refusal for the ask flag order and for context-compact's submit-first self-send.",
+      "gaps": [
+        "Bound shell call sites and their error-handling decisions are pending."
       ]
     },
     "CT-I2-29": {
@@ -737,8 +747,7 @@
         "I1-CLI-158",
         "I1-CLI-246"
       ],
-      "implementation": null,
-      "partialCoverage": "CT-FIX-01",
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -746,6 +755,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins the tracker-style named-sender success line, inject ID, and missing-target refusal without an explicit submit flag.",
+      "gaps": [
+        "The bound tracker call site and receiver-side Enter timing are pending."
       ]
     },
     "CT-I2-30": {
@@ -760,10 +773,10 @@
         "I1-CLI-265"
       ],
       "implementation": "consumer",
-      "asserts": "Bound submit classifier with labelled constructed inputs",
+      "asserts": "Bound classifier sees live immediate, bootstrap timeout, failed submit, and lost connection plus labelled constructed branches",
       "consumerOnly": true,
       "gaps": [
-        "Constructed parser inputs only. Live submit marker captures remain pending."
+        "Legacy queued/consumed/unobservable wording and the typed HTTP submit refusal still need live captures."
       ],
       "runtimeCells": [
         "linux/node20",
@@ -772,7 +785,12 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
-      ]
+      ],
+      "sendCapturesFrom": {
+        "CT-I2-10": [
+          "force"
+        ]
+      }
     },
     "CT-I2-31": {
       "rows": [
@@ -785,11 +803,9 @@
         "I1-CLI-270"
       ],
       "implementation": "consumer",
-      "asserts": "Bound send classifier with live captures and labelled constructed inputs",
+      "asserts": "Bound send classifier with named live captures, documented SSH construction, and parser edge cases",
+      "coverageNote": "The classifier replays the named live captures and constructed parser controls. CT-FIX-01 tracks additional live refusal producers, including queue timeout.",
       "consumerOnly": true,
-      "gaps": [
-        "Only the exercised refusal codes and captures. Candidate one-way comparisons remain pending."
-      ],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -804,7 +820,10 @@
           "missing",
           "unregistered-peer-file-token",
           "parked",
-          "PEER_INJECT_BLOCKED"
+          "PEER_INJECT_BLOCKED",
+          "unregistered-loopback-env-token",
+          "tracking-locked",
+          "tracking-unwritable"
         ],
         "CT-I2-10": [
           "dispatch",
@@ -812,6 +831,40 @@
           "force",
           "unnamed",
           "self"
+        ],
+        "CT-I2-11": [
+          "I2-11/sent",
+          "I2-11/missing"
+        ],
+        "CT-I2-12": [
+          "I2-12/sent",
+          "I2-12/missing"
+        ],
+        "CT-I2-21": [
+          "I2-21/sent",
+          "I2-21/missing"
+        ],
+        "CT-I2-27": [
+          "I2-27/sent",
+          "I2-27/missing"
+        ],
+        "CT-I2-28": [
+          "I2-28/ask/sent",
+          "I2-28/ask/missing",
+          "I2-28/self/sent",
+          "I2-28/self/missing"
+        ],
+        "CT-I2-29": [
+          "I2-29/sent",
+          "I2-29/missing"
+        ],
+        "CT-I2-41": [
+          "I2-41/inject/sent",
+          "I2-41/inject/missing"
+        ],
+        "CT-I2-44": [
+          "I2-44/sent",
+          "I2-44/missing"
         ]
       }
     },
@@ -832,10 +885,7 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Bound list-trust reader with live stdout/status and constructed corrupt or unreachable inputs",
-      "gaps": [
-        "Other orchestrator readers remain pending."
-      ],
+      "asserts": "Bound shell, cleanup and reconciler list-trust decisions with real listing/auth/peer responses and labelled corrupt/unreachable inputs",
       "consumerOnly": true
     },
     "CT-I2-33": {
@@ -844,7 +894,7 @@
         "I1-CLI-30",
         "I1-CLI-248"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -852,6 +902,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "The live wrapper's CLI row names the fixture child as `ownerPid` and reports `owner_alive: true`. A non-owner row exposes both as null.",
+      "gaps": [
+        "The bound cleanup veto, supervisor parent relation, duplicate rows, and malformed or missing owner fields are pending."
       ]
     },
     "CT-I2-34": {
@@ -870,9 +924,9 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Bound Python binding parser checks live session identity and constructed refusals",
+      "asserts": "Bound screen identity on live PTY rows and rejection by the current-screen consumer's unsupported adapter",
       "gaps": [
-        "Terminal backend adapters and the full current-screen reader remain pending."
+        "Positive current-viewport read and changed-binding check through the native adapter need a real cmux surface."
       ],
       "consumerOnly": true
     },
@@ -882,11 +936,8 @@
         "I1-FILE-13"
       ],
       "implementation": "consumer",
-      "asserts": "Bound reference parser for a staged file and three rejected prompt forms",
+      "asserts": "Bound worker staging and prompt/hash reader with live receiver evidence, file reuse, and altered-file rejection",
       "consumerOnly": true,
-      "gaps": [
-        "Parser replay only. The consumer dispatch staging producer and bindPrompt hash check remain pending."
-      ],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -903,11 +954,8 @@
         "I1-CLI-152"
       ],
       "implementation": "tag-wire",
-      "asserts": "Generated local reference prompt and stored bytes, plus bound consumer rejection of tilde form",
+      "asserts": "Live bare and suffixed reference prompts, staged file bytes, and bound consumer rejection of both tilde paths",
       "consumer": true,
-      "gaps": [
-        "Live receiver shows the generated reference path. Consumer parser takes the documented complete prompt."
-      ],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -928,7 +976,7 @@
         "I1-CLI-62",
         "I1-CLI-284"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -936,6 +984,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins exact `inject --help`, top-level feature markers and Handoff block, and `deliberate --help` matching global help. Exercises live allow, spawn, thread creation, multicast targets, and reply to the recorded locator.",
+      "gaps": [
+        "Bound devkit feature detection and selected argv generation are pending."
       ]
     },
     "CT-I2-38": {
@@ -946,7 +998,7 @@
         "I1-CLI-25",
         "I1-INSTALL-10"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -954,6 +1006,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins the daemon-free tag version line with empty stderr and exit 0.",
+      "gaps": [
+        "Bound hook advice and install argv, update, postinstall, and foreground CLI daemon launch are pending. Lifecycle execution is class D."
       ]
     },
     "CT-I2-39": {
@@ -963,7 +1019,7 @@
         "I1-HTTP-38",
         "I1-ENV-60"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -971,6 +1027,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "A query-only loopback subscriber receives the exact text frame from an authenticated `/api/bus/publish` request. A request without a credential gets the exact 401 body.",
+      "gaps": [
+        "Bound deliberation URL/port resolution and event decoding are pending. A configured non-loopback host is outside this fixture."
       ]
     },
     "CT-I2-40": {
@@ -982,7 +1042,7 @@
         "I1-HTTP-63",
         "I1-ENV-1"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -990,6 +1050,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Exercises addressed mailbox send and matching message ID, a reply into the inbox and its inbound audit correlation, refusal for a foreign session bearer, and owned deletion with the current bearer and host token.",
+      "gaps": [
+        "The consumer source is non-public and bound replay is unavailable."
       ]
     },
     "CT-I2-41": {
@@ -1000,7 +1064,7 @@
         "I1-CLI-53",
         "I1-WS-2"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -1008,6 +1072,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins the selected session in the attach title and banner, exercises the constructed inject and status fallback shapes, and verifies header-authenticated bus delivery.",
+      "gaps": [
+        "Bound native aterm selection and shell fallback generation are pending."
       ]
     },
     "CT-I2-42": {
@@ -1025,10 +1093,8 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Tag returns HTTP 400 because the legacy message-only broadcast body lacks prompt",
-      "gaps": [
-        "Bound dustcraw request generation and bus publication are pending. The tag handler does not examine message."
-      ]
+      "asserts": "Missing-credential refusal for three constructed JSON POST requests",
+      "coverageNote": "The consumer source is non-public. Constructed requests cover the tag response."
     },
     "CT-I2-43": {
       "rows": [
@@ -1036,7 +1102,7 @@
         "I1-HTTP-26",
         "I1-HTTP-60"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -1044,6 +1110,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins the 401 body for an unauthenticated session-list request, the local authenticated row, and exclusion by a high idle threshold.",
+      "gaps": [
+        "Bound replay is unavailable because the consumer source is non-public. Inclusion of an older idle row remains unmeasured."
       ]
     },
     "CT-I2-44": {
@@ -1051,7 +1121,7 @@
         "I2-44",
         "I1-CLI-43"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -1059,6 +1129,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins send/refusal for constructed inject arguments and checks audit correlation by sender, target, and payload hash.",
+      "gaps": [
+        "Bound replay is unavailable because the consumer source is non-public. The fixture confirms queued delivery from a claimed sender with null verified SID. Delivery with a verified sender to a live target remains unmeasured."
       ]
     },
     "CT-I2-45": {
@@ -1067,7 +1141,7 @@
         "I1-CLI-25",
         "I1-CLI-29"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -1075,6 +1149,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Pins empty human-list stdout and exit 0 and the populated list's ANSI header and ID line.",
+      "gaps": [
+        "Bound replay is unavailable because the consumer sources are non-public. Daemon launch remains pending in class D."
       ]
     },
     "CT-I2-46": {
@@ -1082,7 +1160,7 @@
         "I2-46",
         "I1-INSTALL-18"
       ],
-      "implementation": null,
+      "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -1090,6 +1168,10 @@
         "macos/node26.13.0",
         "windows/node20",
         "windows/node26.13.0"
+      ],
+      "asserts": "Uses real package resolution and `command -v` in a temporary prefix. Independently checks the package-only, bin-only, and combined shapes, pins manifest identity and bin mapping, and captures the separate CLI version.",
+      "gaps": [
+        "The consumer source is non-public and bound replay is unavailable."
       ]
     },
     "CT-I2-47": {
@@ -1597,5 +1679,68 @@
     "install.js",
     "install.sh",
     "install.ps1"
-  ]
+  ],
+  "candidateAssertions": {
+    "CT-FIX-05-UPGRADE": {
+      "tagControl": "CT-FIX-05",
+      "rows": [
+        "I1-CLI-56",
+        "I1-CLI-285",
+        "I1-HTTP-43",
+        "I1-HTTP-74"
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ],
+      "asserts": "After upgrade preserve the tag control's named receiver set and receiver-side evidence. Approved changes have separate assertions."
+    },
+    "CT-I2-30-ONE-WAY": {
+      "tagControl": "CT-I2-30",
+      "rows": [
+        "I2-30",
+        "I1-CLI-259",
+        "I1-CLI-260",
+        "I1-CLI-261",
+        "I1-CLI-262",
+        "I1-CLI-263",
+        "I1-CLI-264",
+        "I1-CLI-265"
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ],
+      "asserts": "Replay tag submit fixtures on the candidate. Preserve decisions and every tag unknown must remain unknown."
+    },
+    "CT-I2-31-ONE-WAY": {
+      "tagControl": "CT-I2-31",
+      "rows": [
+        "I2-31",
+        "I1-CLI-245",
+        "I1-CLI-266",
+        "I1-CLI-267",
+        "I1-CLI-268",
+        "I1-CLI-269",
+        "I1-CLI-270"
+      ],
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ],
+      "asserts": "Replay tag send fixtures on the candidate. Never turn an unknown or handed-over tag fixture into a definite refusal. Preserve decisions subject to an approved change."
+    }
+  }
 }

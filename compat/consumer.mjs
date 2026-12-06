@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import vm from 'node:vm';
 import { sha256 } from './isolation.mjs';
 
-// Exact file bytes at aigentry-orchestrator acd4c84c5ea2db0f3e68261fb0204ff708a2ac51.
+// Exact orchestrator file bytes. pump.ts, send.ts and orchestrator-boot/cli.ts are pinned at
+// 2c3e8c0e078f8db8827a23f20487c0903eb17d2b. The other files are pinned at
+// da54fed55fea1cbf454637e08133522a838a813a.
 const sources = {
   'bin/lib/telepty-auth.sh': '41fa64d72e947b7134d955ea461b48770665deec8f4926c9018dee870d527a2d',
   'bin/lib/telepty-listing.sh': 'a74247e13412512860ac1125b4058c4528bf813ed98750702b46bf5e3e2546c7',
@@ -15,6 +20,15 @@ const sources = {
   'src/controller-link/send.ts': 'e9d0ed5a857dcea3e5b7a90fc3b7b0c7c88c601435d36aef4bf0c9119c94c176',
   'src/dispatch/inject-id.ts': '3055de64ab0ac6d2681ff01394f2359e5e1d45f27cee7a475fcdab8c58c645cd',
   'src/report/turn-hook.ts': 'acbcd83691846c5d79910ad1e711562f86cde8592aac763b3e505261c79376eb',
+  'bin/session-probe.py': 'cb7761e977a1a5c2aca5f4ab98d12252828e38c7b063da6258de25771c8d9a17',
+  'src/bus-bridge/cli.ts': 'b12a06c0317c7f671d8f1776ae2936c8933dfe69952c11c1745edbf812f0975e',
+  'src/cleanup/cli.ts': '4d6822a3545496d4ffedbfb51b8014ba4df49ace65cca1c618463662b153da13',
+  'src/tracker/cli.ts': 'd2b392c16f335ab941b626c305843f3f3bfc1c75a5c356554d2bad565f997051',
+  'src/orchestrator-boot/plan.ts': '98b7d810bd5454d95db842c7715134c2f0cfb6a60a68e1b92b7ca87f3b59cb19',
+  'src/session/worker-sandbox.ts': 'f5dab4a2418affec7b652bc972adfff88ac79d68a1edb3ab297be571f1db4a9e',
+  // Only the listing-trust declarations outside main and the differing import are shared with the operating line.
+  'src/reconciler/cli.ts': '9ddeb77de97e1c47dd2a99ccd9b1869387543b985224e2a5be6dbaa1b65c3abf',
+  'src/orchestrator-boot/cli.ts': 'c0756247c5d810264e801117d3af0d1190869aa770c48b3b4ca1c84f635c4fc1',
 };
 
 const layoutAdapter = String.raw`
@@ -50,7 +64,7 @@ export function consumers(suite, root) {
 
   // Transpile the unmodified declarations and their constants. This avoids executing the
   // orchestrator entry points and loading their services or filesystem-dependent imports.
-  function declarations(file, names, imports = {}) {
+  function declarations(file, names, imports = {}, localExports = []) {
     const source = ts.createSourceFile(file, verified[file], ts.ScriptTarget.Latest, true);
     const selected = source.statements.filter(node =>
       (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
@@ -60,29 +74,100 @@ export function consumers(suite, root) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     const exports = {};
-    return vm.runInNewContext(code + '\nexports', { exports, ...imports }, { filename: file, timeout: 1000 });
+    return vm.runInNewContext(code + '\nObject.assign(exports, {' + localExports.join(', ') + '})',
+      { exports, ...imports }, { filename: file, timeout: 1000 });
   }
 
   const { parseInjectId } = declarations('src/dispatch/inject-id.ts', ['parseInjectId']);
-  const { submitOutcome, teleptyChildEnv } = declarations('src/report/pump.ts', [
-    'submitOutcome', 'TELEPTY_IDENTITY_ENV', 'teleptyChildEnv',
+  const { submitOutcome, teleptyChildEnv, SID_RE } = declarations('src/report/pump.ts', [
+    'submitOutcome', 'TELEPTY_IDENTITY_ENV', 'teleptyChildEnv', 'SID_RE',
   ]);
   const { classifySend, sendChildEnv } = declarations('src/controller-link/send.ts', [
     'DEFINITE_REFUSAL_CODES', 'RESOLVER_REFUSALS', 'SSH_SUCCESS_RE', 'ANSI_RE', 'INJECT_ID_LINE_RE',
     'stripAnsi', 'classifySend', 'sendChildEnv',
   ], { parseInjectId, submitOutcome, teleptyChildEnv });
-  const { matchRefPrompt } = declarations('src/report/turn-hook.ts', [
-    'REF_PROMPT_HEAD', 'REF_PROMPT_TAIL', 'matchRefPrompt',
-  ], { path });
-  function python(file, adapter, input) {
+  const { matchRefPrompt, bindPrompt } = declarations('src/report/turn-hook.ts', [
+    'REF_PROMPT_HEAD', 'REF_PROMPT_TAIL', 'matchRefPrompt', 'bindPrompt', 'readBounded', 'REF_MAX_BYTES',
+    'sha256Hex', 'parseTrailer', 'TRAILER_MARKER', 'TRAILER_RE', 'UUID_RE',
+    'formalNames', 'FORMAL_RE', 'FORMAL_LIST_MAX',
+  ], { path, createHash, Buffer }, ['bindPrompt']);
+  const { stageWorkerRef } = declarations('src/session/worker-sandbox.ts', [
+    'stageWorkerRef', 'assertConfinedTarget', 'identity', 'digest', 'writePrivate',
+  ], { fs, path, createHash, process: { kill(pid, signal) {
+    // The synthetic manifest names only the runner. No consumer may signal a process.
+    assert.equal(pid, process.pid);
+    assert.equal(signal, 0);
+  } } });
+  const { INPUT_POLICY_CLIENT_ENV } = declarations('src/orchestrator-boot/plan.ts', ['INPUT_POLICY_CLIENT_ENV']);
+
+  function trackerCaller(env) {
+    let claimed;
+    const { cmdReportAck } = declarations('src/tracker/cli.ts', ['cmdReportAck'], {
+      env, SID_RE, reportPumpDeps: () => ({}),
+      reportAck: args => { claimed = args.byClaimed; return { stdout: '', status: 0 }; },
+      process: { stdout: { write() {} }, stderr: { write() {} } },
+    }, ['cmdReportAck']);
+    cmdReportAck(['--dispatch-id', 'fixture', '--item', 'fixture', '--sha256', 'fixture', '--verdict', 'fixture']);
+    return claimed;
+  }
+
+  function bootTarget(env) {
+    const { preflightTarget } = declarations('src/orchestrator-boot/cli.ts', [
+      'TELEPTY_PORT', 'preflightTarget', 'shown',
+    ], { env }, ['preflightTarget']);
+    return { ...preflightTarget() };
+  }
+
+  function bootInputPolicy(env, result) {
+    const { INPUT_POLICY } = declarations('src/orchestrator-boot/cli.ts', [
+      'INPUT_POLICY', 'inputPolicyRefusal', 'hasControlChar', 'refuseUnlessAdmitted',
+      'allowCheckRefusal', 'allowCheckRelay', 'ALLOW_CHECK_ARGV', 'ALLOW_CHECK_SCHEMA',
+      'ALLOW_CHECK_TIMEOUT_MS', 'ALLOW_CHECK_RELAY_BYTES',
+    ], { env, INPUT_POLICY_CLIENT_ENV, MODE: 'boot', path, Buffer, spawnSync(cmd, args) {
+      assert.equal(cmd, 'telepty');
+      assert.deepEqual(Array.from(args), ['allow-check', '--input-policy', 'user-supervised']);
+      assert(result, 'Unexpected allow-check call');
+      return { status: result.rc, signal: result.signal, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+    } }, ['INPUT_POLICY']);
+    return INPUT_POLICY;
+  }
+
+  function python(file, adapter, input, extraFiles = []) {
     const verifiedCopy = path.join(suite.root, path.basename(file));
     fs.writeFileSync(verifiedCopy, verified[file]);
-    const result = execFileSync('/usr/bin/python3', ['-I', '-B', '-c', adapter, verifiedCopy], {
+    const extraCopies = extraFiles.map(name => {
+      const copy = path.join(suite.root, path.basename(name));
+      fs.writeFileSync(copy, verified[name]);
+      return copy;
+    });
+    const result = execFileSync('/usr/bin/python3', ['-I', '-B', '-c', adapter, verifiedCopy, ...extraCopies], {
       input: JSON.stringify(input), env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
       cwd: suite.root, timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'],
     });
     return JSON.parse(result.toString('utf8'));
   }
+  const probeKind = (result) => python('bin/session-probe.py', String.raw`
+import ast, json, os, re, runpy, subprocess, sys
+from types import SimpleNamespace
+from typing import Any
+
+output, rc = json.load(sys.stdin)
+adapter = runpy.run_path(sys.argv[2])
+subprocess.run = lambda *args, **kwargs: SimpleNamespace(stdout=output.encode(), returncode=rc)
+try:
+    row = adapter['capture_object'](['telepty', 'session', 'info', 'fixture', '--json'])
+except adapter['ScreenUnavailable'] as error:
+    print(json.dumps({'error': str(error)}))
+else:
+    with open(sys.argv[1], encoding='utf-8') as source:
+        tree = ast.parse(source.read())
+    names = {'field', 'cli_kind_of', 'cli_from_info_or_screen'}
+    tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert len(tree.body) == len(names)
+    scope = {'os': os, 're': re, 'Any': Any}
+    exec(compile(tree, sys.argv[1], 'exec'), scope)
+    print(json.dumps({'kind': scope['cli_from_info_or_screen'](row, '')}))
+`, [result.stdout.toString(), result.rc], ['bin/current_screen.py']);
   const layout = (mode, output, rc = 0) => python('bin/session-layout.py', layoutAdapter, { mode, output, rc });
   const bindScreen = (row, id) => python('bin/current_screen.py', String.raw`
 import json, runpy, sys
@@ -93,11 +178,23 @@ try:
 except module['ScreenUnavailable']:
     print('null')
 `, [row, id]);
+  const readViewport = (row, id) => python('bin/current_screen.py', String.raw`
+import json, runpy, sys
+module = runpy.run_path(sys.argv[1])
+row, sid = json.load(sys.stdin)
+try:
+    print(json.dumps(module['read_current_screen'](sid, row, lambda: row)))
+except module['ScreenUnavailable'] as error:
+    print(json.dumps(str(error)))
+`, [row, id]);
 
-  const listTrust = (id, result, httpStatus) => {
+  function listingScript() {
     for (const name of ['telepty-auth.sh', 'telepty-listing.sh']) {
       fs.writeFileSync(path.join(suite.root, name), verified['bin/lib/' + name]);
     }
+    return path.join(suite.root, 'telepty-listing.sh');
+  }
+  const listTrust = (id, result, httpStatus) => {
     const verdict = execFileSync('/bin/bash', ['--noprofile', '--norc', '-c', String.raw`
       . "$1"
       replay_telepty() { printf '%s' "$COMPAT_STDOUT"; return "$COMPAT_EXIT"; }
@@ -106,7 +203,7 @@ except module['ScreenUnavailable']:
       CURL=replay_curl
       telepty_sid_live "$2"
       printf '%s' "$?"
-    `, 'compat-listing', path.join(suite.root, 'telepty-listing.sh'), id], {
+    `, 'compat-listing', listingScript(), id], {
       cwd: suite.root, timeout: 6000, env: {
         PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1',
         COMPAT_STDOUT: result.stdout.toString('utf8'), COMPAT_EXIT: String(result.rc),
@@ -115,7 +212,94 @@ except module['ScreenUnavailable']:
     });
     return Number(verdict);
   };
-  return { classifySend, submitOutcome, matchRef: matchRefPrompt, layout, bindScreen, listTrust, teleptyChildEnv, sendChildEnv };
+  function registryList(reader, result, httpStatus) {
+    const script = listingScript();
+    function replay(cmd, args) {
+      if (cmd === 'telepty') {
+        assert.deepEqual(Array.from(args), ['list', '--json']);
+        return { status: result.rc, stdout: result.stdout.toString() };
+      }
+      assert.equal(cmd, 'bash');
+      assert.deepEqual(Array.from(args).slice(0, 4), ['-c', '. "$1"; telepty_listing_trusted "$2"', '_', script]);
+      const run = spawnSync('/bin/bash', ['--noprofile', '--norc', '-c', String.raw`
+        . "$1"
+        replay_curl() { printf '%s' "$COMPAT_HTTP_STATUS"; }
+        CURL=replay_curl
+        telepty_listing_trusted "$2"
+      `, '_', script, args[4]], {
+        cwd: suite.root, timeout: 6000, encoding: 'utf8',
+        env: { PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1', COMPAT_HTTP_STATUS: String(httpStatus) },
+      });
+      if (run.error) throw run.error;
+      assert([0, 1].includes(run.status), 'Unexpected listing adapter status');
+      return run;
+    }
+    const exit = new Error('cleanup replay exited');
+    const diagnostics = [];
+    const log = line => diagnostics.push(line);
+    const processStub = { exit(code) { assert.equal(code, 3); throw exit; }, stderr: { write() {} } };
+    const common = { TELEPTY: 'telepty', TELEPTY_LISTING_SH: script, log };
+    const cleanup = reader === 'cleanup';
+    const { teleptyListJson } = declarations('src/' + reader + '/cli.ts', [
+      'teleptyListJson', 'listingTrusted', 'chomp',
+      ...(cleanup ? ['isJson', 'capture'] : ['jqTruthyJson']),
+    ], cleanup ? {
+      ...common, spawnSync: replay, err: log, process: processStub, Buffer,
+      env: {}, whichTelepty: () => 'fixture-telepty',
+    } : { ...common, run: replay }, ['teleptyListJson']);
+    try {
+      return { listing: teleptyListJson(), diagnostics };
+    } catch (error) {
+      if (error !== exit) throw error;
+      return { listing: null, diagnostics };
+    }
+  }
+
+  function cleanupDelete(sid, port, httpStatus) {
+    const logs = [], errors = [];
+    const { deleteSessionRegistry } = declarations('src/cleanup/cli.ts', [
+      'deleteSessionRegistry', 'capture', 'chomp',
+    ], {
+      env: { TELEPTY_PORT: String(port) }, teleptyAuthToken: () => 'fixture-token',
+      log: line => logs.push(line), err: line => errors.push(line),
+      spawnSync(cmd, args) {
+        assert.equal(cmd, 'curl');
+        assert.deepEqual(Array.from(args), ['-s', '-o', '/dev/null', '-w', '%{http_code}',
+          '-H', 'x-telepty-token: fixture-token', '-X', 'DELETE', 'http://127.0.0.1:' + port + '/api/sessions/' + sid]);
+        return { stdout: String(httpStatus), status: httpStatus === '000' ? 7 : 0 };
+      },
+    }, ['deleteSessionRegistry']);
+    deleteSessionRegistry(sid);
+    return { logs, errors };
+  }
+
+  async function bridgeListen(output) {
+    const events = [];
+    const { subscribe } = declarations('src/bus-bridge/cli.ts', [
+      'PROJECTION', 'bridgeLine', 'subscribe', 'SURFACE_ORPHANED_SRC', 'SURFACE_MISMATCHED_SRC',
+    ], {
+      env: {}, STATE_DIR: suite.root, path, TELEPTY: 'telepty', ERRLOG: 'fixture-error-log',
+      exists: () => false, fs: { openSync: () => 3, closeSync() {} },
+      spawn(cmd, args, opts) {
+        assert.equal(cmd, 'telepty');
+        assert.deepEqual(Array.from(args), ['listen']);
+        assert.deepEqual(Array.from(opts.stdio), ['ignore', 'pipe', 3]);
+        const child = new EventEmitter();
+        child.stdout = Readable.from([output]);
+        child.stdout.once('end', () => child.emit('exit', 0));
+        return child;
+      },
+      listenChild: null, READ_TIMEOUT: 1, setTimeout, clearTimeout,
+      healthUpdate() {}, nowIso: () => 'fixture', bridgeTick() {},
+      spoolAppend: (file, payload) => events.push({ file: path.basename(file), payload }),
+    }, ['subscribe']);
+    await subscribe();
+    return events;
+  }
+
+  return { classifySend, submitOutcome, parseInjectId, matchRef: matchRefPrompt, bindPrompt: (args, prompt) => bindPrompt(fs, args, prompt),
+    layout, bindScreen, readViewport, listTrust, teleptyChildEnv, sendChildEnv,
+    probeKind, stageWorkerRef, trackerCaller, bootTarget, bootInputPolicy, bridgeListen, registryList, cleanupDelete };
 }
 
 export function classifySubmit({ submitOutcome, capture }) {

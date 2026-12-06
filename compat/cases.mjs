@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixture, sha256, until, version } from './isolation.mjs';
+import { register, sha256, until, using, version, wrap } from './isolation.mjs';
+import { classifySubmit } from './consumer.mjs';
 
 const api = '/api/sessions';
 const session = (id, suffix = '') => `${api}/${id}${suffix}`;
@@ -10,6 +11,7 @@ const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const text = (bytes) => bytes.toString('utf8');
 const clean = (bytes) => text(bytes).replace(/\x1b\[[0-9;]*m/g, '');
 const echo = ['--', '/bin/cat'];
+const deniedCredential = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
 
 function check(result, status = 0) {
   assert.equal(result.rc, status, text(result.stderr));
@@ -22,29 +24,39 @@ function response(result, status = 200) {
   return result.json();
 }
 
-async function using(suite, options, action) {
-  const daemon = await fixture(suite, options);
-  try { await action(daemon); } finally { await daemon.close(); }
+function supervision(sid) {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const identity = { principal_id: 'compat-operator', key_id: 'compat-key' };
+  const audience = 'compat-fixture';
+  function write(state, name, data) {
+    const file = path.join(state, name);
+    fs.writeFileSync(file, data, { mode: 0o600 });
+    return file;
+  }
+  return {
+    prepare({ env, state, registerSecret }) {
+      env.TELEPTY_SUPERVISION_TRUST_FILE = write(state, 'supervision.json', JSON.stringify({
+        schema: 'telepty.principals/v1', audience, keys: [{
+          ...identity, authority: 'operator', public_key_spki: registerSecret(publicKey.export({ type: 'spki', format: 'pem' })),
+          grants: [{ action: 'session.register', targets: [sid] }],
+        }],
+      }));
+    },
+    prepareClient({ state, port, registerSecret }) {
+      const key = write(state, 'operator.pem', registerSecret(privateKey.export({ type: 'pkcs8', format: 'pem' })));
+      return write(state, 'operator.json', JSON.stringify({
+        schema: 'telepty.principal-client/v1', daemon_url: 'http://127.0.0.1:' + port,
+        ...identity, audience, private_key_path: key,
+      }));
+    },
+  };
 }
 
-async function register(daemon, id, options = {}) {
-  const result = await daemon.request(`${api}/register`, { method: 'POST',
-    body: { session_id: id, cwd: daemon.cwd, command: 'fixture', ...options } });
-  assert.equal(result.status, 201, 'Fixture session registration');
-  return result.json();
-}
-
-async function wrap(daemon, id, verb = 'allow', command = echo) {
-  const commandRun = await daemon.cliStart([verb, '--id', id, ...command]);
-  await until(() => {
-    assert.equal(commandRun.child.exitCode, null, text(commandRun.stderr));
-    return text(commandRun.stdout).includes(`\x1b]0;⚡ telepty :: ${id}\x07`);
-  }, `${verb} terminal title for ${id}`);
-  await until(async () => {
-    const row = response(await daemon.request(session(id)));
-    return row.healthStatus === 'CONNECTED' && row.transport?.bootstrap?.ready && row.ready;
-  }, `ready wrapped session ${id}`);
-  return commandRun;
+async function screenContains(daemon, id, marker) {
+  return until(async () => {
+    const result = await daemon.cli(['read-screen', id, '--lines', '30']);
+    return check(result).includes(marker) && result;
+  }, id + ' receiver output for ' + marker);
 }
 
 function injected(result, id) {
@@ -173,6 +185,41 @@ export const cases = {
       assert(!text(refusal.stderr).includes('inject_id:'), 'Peer-lane refusal printed an inject_id');
       observeSend('PEER_INJECT_BLOCKED', refusal, 'refused_definite');
     });
+    await using(suite, {}, async daemon => {
+      // Explicitly qualify the verified loopback endpoint without registering a peer.
+      const result = await daemon.cli(['inject', '--from', 'orchestrator',
+        'missing@127.0.0.1:' + daemon.port, 'compat-unregistered-env-token']);
+      capture('WX-5/unregistered-loopback-env-token', result);
+      assert.equal(check(result, 1), '');
+      assert.equal(text(result.stderr), '❌ [SESSION_NOT_FOUND] Session not found\n');
+      assert(!text(result.stderr).includes('inject_id:'));
+      observeSend('unregistered-loopback-env-token', result, 'refused_definite');
+    });
+    for (const [label, code, message] of [
+      ['locked', 'TRACKING_CAPACITY', 'Observation tracking capacity is not available; no task bytes were delivered.'],
+      ['unwritable', 'TRACKING_PERSISTENCE_FAILED', 'Observation tracking could not be persisted; no task bytes were delivered.'],
+    ]) {
+      await using(suite, { prepare({ env, state, registerSecret }) {
+        if (label === 'locked') {
+          env.TELEPTY_TRACKED_INJECTIONS_PATH = path.join(state, 'ledger');
+          fs.writeFileSync(path.join(state, 'tracked-injections.lock'), registerSecret('pre-existing fixture lock') + '\n');
+        } else {
+          const blocker = path.join(state, 'blocked-directory');
+          fs.writeFileSync(blocker, 'file obstructing fixture directory\n');
+          env.TELEPTY_TRACKED_INJECTIONS_PATH = path.join(blocker, 'ledger');
+        }
+      } }, async daemon => {
+        await wrap(daemon, 'tracking-refusal');
+        const result = await daemon.cli(['inject', '--from', 'orchestrator', 'tracking-refusal', 'compat-must-not-arrive']);
+        capture('WX-5/' + code, result);
+        assert.equal(check(result, 1), '');
+        assert.equal(text(result.stderr), '❌ [' + code + '] ' + message + '\n');
+        const screen = await daemon.cli(['read-screen', 'tracking-refusal', '--lines', '30']);
+        capture('consumer/no-receiver-output-' + label, screen);
+        assert(!check(screen).includes('compat-must-not-arrive'), 'Tracking refusal still delivered text');
+        observeSend('tracking-' + label, result, 'refused_definite');
+      });
+    }
   },
 
   async 'CT-FIX-02'({ suite, capture }) {
@@ -229,6 +276,19 @@ export const cases = {
         local.usePeer('fixturepeer', peer, 'invalid-fixture-peer-token');
         await listing('peer-refusal-stored-token', ['wrapped', 'poll'], ['wrapped', 'poll'], true);
       });
+    });
+    await using(suite, {}, async daemon => {
+      const cwd = 'C:\\fixture\\worktree';
+      await register(daemon, 'path-shape', { cwd });
+      const http = await daemon.request(api);
+      const cli = await daemon.cli(['list', '--json']);
+      capture('WX-2/registered-windows-path-string', http);
+      capture('WX-1/registered-windows-path-string', cli);
+      for (const rows of [response(http), JSON.parse(check(cli))]) {
+        assert.equal(rows[0].id, 'path-shape');
+        assert.equal(rows[0].cwd, cwd);
+        assert.equal(rows[0].locator.project_id, cwd);
+      }
     });
   },
 
@@ -369,7 +429,7 @@ export const cases = {
       capture('WX-6/default-no-credential', denied);
       assert.equal(denied.status, 401);
     });
-    const token = 'tpc1.1.' + randomBytes(32).toString('base64url');
+    const token = suite.registerSecret('tpc1.1.' + randomBytes(32).toString('base64url'));
     const prepare = ({ env, state }) => {
       const file = path.join(state, 'profiles.json');
       fs.writeFileSync(file, JSON.stringify({ schema: 'telepty.client-profiles/v1', profiles: [{
@@ -420,22 +480,34 @@ Object.assign(cases, {
     });
   },
 
-  async 'CT-I2-3'({ suite, capture }) {
+  async 'CT-I2-3'({ suite, capture, probeKind }) {
     await using(suite, {}, async daemon => {
-      await register(daemon, 'worker-001', { command: 'fixture' });
+      await register(daemon, 'worker-001', { command: 'codex' });
       for (const [id, label] of [['worker-001', 'exact'], ['worker', 'prefix']]) {
         const result = await daemon.cli(['session', 'info', id, '--json']);
         capture(`WX-4/${label}-cli`, result);
         const row = JSON.parse(check(result));
         assert.equal(row.id, 'worker-001');
         assert.equal(row.host, '127.0.0.1');
-        assert.equal(row.command, 'fixture');
+        assert.equal(row.command, 'codex');
         assert.equal(row.alias, null);
+        if (probeKind) assert.deepEqual(probeKind(result), { kind: 'codex' });
       }
       const unknown = await daemon.cli(['session', 'info', 'missing', '--json']);
       capture('WX-4/missing-cli', unknown);
       assert.equal(check(unknown, 1), '');
       assert.match(text(unknown.stderr), /Session 'missing' was not found on any discovered host\./);
+      if (probeKind) {
+        assert.deepEqual(probeKind(unknown), { error: 'current-screen command failed' });
+        for (const [label, stdout, error] of [
+          ['empty', '', 'current-screen response is not JSON'],
+          ['array', '[]\n', 'current-screen response is not an object'],
+        ]) {
+          const constructed = { stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), rc: 0 };
+          capture('consumer/session-info-' + label, constructed, 'constructed');
+          assert.deepEqual(probeKind(constructed), { error });
+        }
+      }
     });
   },
 
@@ -465,11 +537,30 @@ Object.assign(cases, {
       assert.equal(check(usage, 2), '');
       assert.equal(text(usage.stderr), 'Usage: telepty allow-check --input-policy user-supervised\n');
     });
+    const { prepareClient } = supervision('unused');
+    await using(suite, { offline: true, prepareClient }, async daemon => {
+      const accepted = await daemon.cli(['allow-check', '--input-policy', 'user-supervised']);
+      capture('consumer/allow-check-supervision-loaded', accepted);
+      assert.equal(check(accepted), JSON.stringify({
+        schema: 'telepty.allow-admission/v1', ok: true, telepty_version: version,
+        input_policy: 'user-supervised', supervision_client: 'loaded', daemon_origin: 'http://127.0.0.1:' + daemon.port,
+      }) + '\n');
+      assert.equal(text(accepted.stderr), '');
+    });
   },
 
   async 'CT-I2-7'({ suite, capture }) {
+    await using(suite, { offline: true, cliFileToken: true }, async daemon => {
+      const result = await daemon.cli(['allow-create-v1', '--id', 'absent', '--auto-restart',
+        '--', '/bin/sh', '-c', 'touch launched']);
+      capture('consumer/create-no-daemon', result);
+      assert.equal(check(result, 1), '');
+      assert.equal(text(result.stderr), 'allow-create-v1 requires a running local daemon advertising wrapped-sessions and register-create-only (unreachable or unreadable). It was not started, restarted or repaired; no registration or application was started.\n');
+      assert(!fs.existsSync(path.join(daemon.cwd, 'launched')), 'Create-only command started its child without a daemon');
+      assert(!fs.existsSync(path.join(daemon.state, 'daemon-state.json')), 'Create-only command started a daemon');
+    });
     await using(suite, {}, async daemon => {
-      await wrap(daemon, 'create', 'allow-create-v1');
+      await wrap(daemon, 'create', 'allow-create-v1', ['--auto-restart', ...echo]);
       const before = response(await daemon.request(session('create')));
       const duplicate = await daemon.cli(['allow-create-v1', '--id', 'create', ...echo]);
       capture('consumer/create-duplicate', duplicate);
@@ -479,13 +570,34 @@ Object.assign(cases, {
       assert.equal(after.session_epoch, before.session_epoch);
       assert.equal(after.ownerPid, before.ownerPid);
     });
+    await using(suite, supervision('supervised'), async daemon => {
+      const unsigned = await daemon.request(api + '/register', { method: 'POST',
+        body: { session_id: 'unsigned-control', cwd: daemon.cwd, command: 'fixture', input_policy: 'user-supervised' } });
+      assert.equal(response(unsigned, 201).input_policy_refused, 'INPUT_POLICY_OPERATOR_REQUIRED');
+      const unsignedView = await daemon.request(session('unsigned-control'));
+      capture('consumer/create-supervised-unsigned', unsignedView);
+      assert.equal(response(unsignedView).transport.input_policy, 'guarded');
+      assert.equal(response(unsignedView).transport.input_policy_source, null);
+      await wrap(daemon, 'supervised', 'allow-create-v1', ['--auto-restart', '--input-policy', 'user-supervised', ...echo]);
+      const inspection = await daemon.request(session('supervised'));
+      capture('consumer/create-supervised', inspection);
+      const { transport } = response(inspection);
+      assert.equal(transport.input_policy, 'user-supervised');
+      assert.equal(transport.input_policy_source, 'operator_principal_registration');
+    });
   },
 
-  async 'CT-I2-8'({ suite }) {
+  async 'CT-I2-8'({ suite, capture }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'ordinary');
       const rows = JSON.parse(check(await daemon.cli(['list', '--json'])));
       assert.equal(rows.find(row => row.id === 'ordinary')?.type, 'wrapped');
+      const bridge = await wrap(daemon, 'restart-child', 'allow', ['--auto-restart', '--', '/bin/sh', '-c',
+        'if ! test -f restarted; then touch restarted; exit 17; fi; printf "compat-child-restarted\\n"; exec /bin/cat']);
+      const screen = await screenContains(daemon, 'restart-child', 'compat-child-restarted');
+      capture('consumer/allow-restarted-child-screen', screen);
+      await until(() => /Session 'restart-child' restarted \(attempt 1\)\./.test(clean(bridge.stdout)),
+        'bridge restart diagnostic');
     });
   },
 
@@ -502,6 +614,13 @@ Object.assign(cases, {
   },
 
   async 'CT-I2-13'({ suite, capture }) {
+    const argv = (id, epoch, generation) => ['inject-bound-v1', '--from', 'orchestrator',
+      '--expected-epoch', epoch, '--expected-owner-generation', generation, '--', id, 'compat-bound-body'];
+    function envelope(result, rc) {
+      const out = check(result, rc);
+      assert.match(out, /^[^\n]+\n$/);
+      return JSON.parse(out);
+    }
     await using(suite, {}, async daemon => {
       const bad = await daemon.cli(['inject-bound-v1']);
       capture('consumer/bound-usage', bad);
@@ -517,22 +636,68 @@ Object.assign(cases, {
       assert.equal(body.http_status, 404);
       assert.equal(body.result.stage, 'refused');
       assert.equal(body.result.reason, 'session_not_found');
+
+      await wrap(daemon, 'bound-live');
+      const row = response(await daemon.request(session('bound-live')));
+      const epoch = row.session_epoch;
+      const generation = row.transport.owner_generation;
+      assert.equal(typeof epoch, 'string');
+      assert.equal(typeof generation, 'string');
+      for (const [expectedEpoch, expectedGeneration, reason] of [
+        ['fixture-stale-epoch', generation, 'epoch_mismatch'],
+        [epoch, 'fixture-stale-owner', 'owner_generation_mismatch'],
+      ]) {
+        const rejected = await daemon.cli(argv('bound-live', expectedEpoch, expectedGeneration));
+        capture('consumer/bound-' + reason, rejected);
+        assert.deepEqual(envelope(rejected, 1), {
+          transport: 'refused', reason, http_status: 409, result: {
+            schema: 'telepty.bound-inject-result/v1', stage: 'refused', reason, session_id: 'bound-live',
+            session_epoch: epoch, owner_generation: generation, inject_id: null,
+            body_stage: 'not_sent', submit_stage: 'not_sent', bytes_written: 0, consumption: 'unknown',
+          },
+        });
+      }
+      const before = await daemon.cli(['read-screen', 'bound-live', '--lines', '30']);
+      capture('consumer/bound-after-refusals', before);
+      assert(!check(before).includes('compat-bound-body'), 'A refused bound input reached the receiver');
+      const accepted = await daemon.cli(argv('bound-live', epoch, generation));
+      capture('consumer/bound-accepted', accepted);
+      const answer = envelope(accepted, 0);
+      assert.match(answer.result.inject_id, new RegExp('^' + uuid + '$'));
+      assert.deepEqual(answer, {
+        transport: 'accepted', reason: null, http_status: 200, result: {
+          schema: 'telepty.bound-inject-result/v1', stage: 'accepted', reason: null, session_id: 'bound-live',
+          session_epoch: epoch, owner_generation: generation, inject_id: answer.result.inject_id,
+          body_stage: 'sent_to_bridge', submit_stage: 'sent_to_bridge', bytes_written: null, consumption: 'unknown',
+        },
+      });
+      capture('consumer/bound-receiver', await screenContains(daemon, 'bound-live', 'compat-bound-body'));
+    });
+    await using(suite, { offline: true }, async daemon => {
+      const lost = await daemon.cli(argv('no-listener', 'fixture-epoch', 'fixture-owner'));
+      capture('consumer/bound-response-unavailable', lost);
+      assert.equal(check(lost, 3), '{"transport":"outcome_unknown","reason":"response_unavailable","result":null}\n');
+      assert.equal(text(lost.stderr), '');
     });
   },
 
   async 'CT-I2-14'({ suite, capture }) {
     await using(suite, {}, async daemon => {
-      await wrap(daemon, 'keyboard');
+      await wrap(daemon, 'keyboard', 'allow', ['--', process.execPath, '-e',
+        "process.stdin.setRawMode(true); process.stdout.write('compat-key-ready\\n'); process.stdin.on('data', bytes => { if (bytes.equals(Buffer.from([13]))) process.stdout.write('compat-key-cr\\n'); });"]);
+      await screenContains(daemon, 'keyboard', 'compat-key-ready');
       const result = await daemon.cli(['send-key', 'keyboard', 'enter']);
       capture('consumer/send-key', result);
       check(result);
-      assert.match(clean(result.stdout), /^✅ Key 'enter' sent to 'keyboard'\. \(strategy: [^)]+\)$/m);
+      assert.equal(text(result.stdout), "✅ Key 'enter' sent to '\x1b[36mkeyboard\x1b[0m'. (strategy: pty_cr)\n");
+      assert.equal(text(result.stderr), '');
+      capture('consumer/send-key-receiver', await screenContains(daemon, 'keyboard', 'compat-key-cr'));
     });
   },
 
-  async 'CT-I2-16'({ suite, capture }) {
+  async 'CT-I2-16'({ suite, capture, bridgeListen }) {
     await using(suite, {}, async daemon => {
-      const listener = await daemon.cliStart(['listen', '--json']);
+      const listener = await daemon.cliStart(['listen']);
       await until(() => {
         assert.equal(listener.child.exitCode, null, text(listener.stderr));
         return text(daemon.stdout).includes('[BUS] New agent connected to event bus\n');
@@ -543,11 +708,40 @@ Object.assign(cases, {
       const event = await until(() => {
         assert.equal(listener.child.exitCode, null, text(listener.stderr));
         // The last split item is the unterminated suffix, even when the final chunk is empty.
-        return text(listener.stdout).split('\n').slice(0, -1).map(line => JSON.parse(line))
+        return text(listener.stdout).split('\n').slice(0, -1).filter(line => line.startsWith('{')).map(line => JSON.parse(line))
           .find(row => row.type === 'session_register' && row.session_id === sid);
       }, `CLI bus event for ${sid}`);
       assert.equal(event.host, '127.0.0.1');
       capture('consumer/listen', { stdout: listener.stdout, stderr: listener.stderr, rc: null, signal: null, running: true });
+      if (bridgeListen) {
+        const timestamp = '2026-01-01T00:00:00.000Z';
+        const projections = [
+          ['surface_orphaned', 'surface-orphaned.jsonl', {
+            sid, backend: 'cmux', cmuxWorkspaceId: 'fixture-workspace', surfaceGoneSeconds: 60, livenessVerdict: 'alive', timestamp,
+          }],
+          ['surface_mismatched', 'surface-mismatched.jsonl', {
+            sid, backend: 'cmux', cmuxWorkspaceId: 'fixture-workspace', expectedPtyPid: 123,
+            observedSurface: 'fixture-surface', mismatchSeconds: 60, timestamp,
+          }],
+        ];
+        assert.deepEqual(await bridgeListen(text(listener.stdout)), []);
+        const lines = projections.map(([type, , fields]) =>
+          JSON.stringify({ host: event.host, type, ...fields, extra: 'discarded' }));
+        const stdout = 'unparseable\n{broken\n' + lines.join('\n') + '\n';
+        capture('consumer/listen-projection-input', { stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), rc: 0 }, 'constructed');
+        assert.deepEqual(await bridgeListen(stdout), projections.map(([, file, fields]) =>
+          ({ file, payload: JSON.stringify(fields) })));
+      }
+      await daemon.stopDaemon();
+      const disconnected = await until(() => listener.child.exitCode !== null && listener.done, 'listen disconnect');
+      const result = { ...disconnected, stdout: listener.stdout, stderr: listener.stderr };
+      capture('consumer/listen-disconnect', result);
+      check(result, 1);
+      const lines = text(listener.stderr).split('\n');
+      assert.equal(lines.pop(), '');
+      assert.equal(lines.pop(), '\x1b[31m❌ Disconnected from event bus.\x1b[0m');
+      assert(lines.length <= 1);
+      for (const line of lines) assert.match(line, /^\x1b\[31m❌ WebSocket error \(Local\):\x1b\[0m .+$/);
     });
   },
 
@@ -567,14 +761,80 @@ Object.assign(cases, {
     });
   },
 
-  async 'CT-I2-20'({ suite, capture }) {
+  async 'CT-I2-20'({ suite, capture, cleanupDelete }) {
     await using(suite, {}, async daemon => {
       await register(daemon, 'delete');
       const removed = await daemon.request(session('delete'), { method: 'DELETE' });
       capture('consumer/delete', removed);
       response(removed);
       const again = await daemon.request(session('delete'), { method: 'DELETE' });
-      assert.equal(again.status, 404);
+      capture('consumer/delete-already-absent', again);
+      assert.deepEqual(response(again, 404), { error: 'Session not found', requested: 'delete' });
+      const owner = await register(daemon, 'owned-001', { require_owner_proof: true });
+      const own = { 'x-telepty-session-token': owner.session_token };
+      for (const [label, id, options, status] of [
+        ['no-host-token', 'owned-001', { auth: false }, 401],
+        ['no-session-bearer', 'owned-001', {}, 403],
+        ['alias', 'owned', { headers: own }, 404],
+      ]) {
+        const refusal = await daemon.request(session(id, '?owned=true'), { method: 'DELETE', ...options });
+        capture('consumer/delete-owned-' + label, refusal);
+        const body = response(refusal, status);
+        if (status === 401) assert.deepEqual(body, deniedCredential);
+        if (status === 403) assert.equal(body.code, 'OWNED_DELETE_FORBIDDEN');
+        if (status === 404) assert.deepEqual(body, { error: 'Session not found', requested: id });
+        if (cleanupDelete && (status === 401 || status === 403)) {
+          const { logs, errors } = cleanupDelete(id, daemon.port, refusal.status);
+          assert.deepEqual(logs, []);
+          assert.equal(errors.length, 1);
+          assert(errors[0].includes(status + ' (daemon refused the credential — the entry STAYS'));
+        }
+        assert.equal(response(await daemon.request(session('owned-001'))).session_epoch, owner.session_epoch);
+      }
+      const mixed = await daemon.request(session('owned-001', '?owned=true&owner_token=fixture-query'), {
+        method: 'DELETE', headers: { ...own, 'x-telepty-owner-token': 'fixture-header' },
+      });
+      capture('consumer/delete-owned-mixed-carriers', mixed);
+      assert.equal(response(mixed, 400).code, 'OWNER_TOKEN_HEADER_INVALID');
+      if (cleanupDelete) {
+        for (const [id, reply, suffix] of [
+          ['delete', removed, '200 (removed from registry)'],
+          ['delete', again, '404 (already gone — parent kill propagated)'],
+          ['owned-001', mixed, '400 (unexpected; manual verify)'],
+        ]) {
+          assert.deepEqual(cleanupDelete(id, daemon.port, reply.status),
+            { logs: ['DELETE /api/sessions/' + id + ' → ' + suffix], errors: [] });
+        }
+        const unavailable = { rc: 7, stdout: Buffer.from('000'), stderr: Buffer.alloc(0) };
+        capture('consumer/delete-no-answer', unavailable, 'constructed');
+        const { logs, errors } = cleanupDelete('delete', daemon.port, text(unavailable.stdout));
+        assert.deepEqual(logs, []);
+        assert.equal(errors.length, 1);
+        assert(errors[0].startsWith('DELETE /api/sessions/delete → no answer from the daemon'));
+      }
+      assert.equal(response(await daemon.request(session('owned-001'))).session_epoch, owner.session_epoch);
+      const deleted = await daemon.request(session('owned-001', '?owned=true'), { method: 'DELETE', headers: own });
+      capture('consumer/delete-owned-exact', deleted);
+      assert.equal(response(deleted).success, true);
+      assert.equal((await daemon.request(session('owned-001'))).status, 404);
+
+      const active = await register(daemon, 'owned-active', { require_owner_proof: true });
+      const bearer = { 'x-telepty-session-token': active.session_token };
+      const socket = await daemon.websocket(session('owned-active', '?owner=1'), bearer);
+      const claim = await until(() => socket.frames.find(frame => frame.type === 'owner_token'), 'active owner claim');
+      assert.equal(typeof claim.token, 'string');
+      const detached = await daemon.request(session('owned-active', '?owned=true'), {
+        method: 'DELETE', headers: { ...bearer, 'x-telepty-owner-token': 'stale-fixture-owner' },
+      });
+      capture('consumer/delete-stale-owner', detached);
+      assert.deepEqual(response(detached), { success: true, status: 'stale-detached' });
+      assert.equal(response(await daemon.request(session('owned-active'))).session_epoch, active.session_epoch);
+      const closed = await daemon.request(session('owned-active', '?owned=true&owner_token=' + encodeURIComponent(claim.token)), {
+        method: 'DELETE', headers: bearer,
+      });
+      capture('consumer/delete-current-owner-query', closed);
+      assert.deepEqual(response(closed), { success: true, status: 'closing' });
+      assert.equal((await daemon.request(session('owned-active'))).status, 404);
     });
   },
 
@@ -598,38 +858,71 @@ Object.assign(cases, {
       const file = path.join(daemon.cwd, 'reference.md');
       const bytes = Buffer.from('compat reference bytes\n');
       fs.writeFileSync(file, bytes);
-      const result = await daemon.cli(['inject', '--ref', file, '--from', 'orchestrator', 'ref']);
-      capture('WX-5/ref', result);
-      injected(result, 'ref');
       const hash = sha256(bytes);
-      assert.deepEqual(fs.readFileSync(path.join(daemon.state, 'shared', `${hash}.md`)), bytes);
-      const prompt = `[context-ref] Read ~/.telepty/shared/${hash}.md and use it as the source of truth for this task.`;
-      await until(async () => {
-        const screen = await daemon.request(session('ref', '/screen?raw=true&lines=30'));
-        return response(screen).screen.includes(`~/.telepty/shared/${hash}.md`);
-      }, 'tag-produced reference path at receiver');
-      if (matchRef) assert.equal(matchRef(prompt, path.join(daemon.state, 'shared')), null);
+      const shared = path.join(daemon.state, 'shared');
+      for (const [label, extra] of [['bare', []], ['suffix', ['compat-suffix']]]) {
+        const result = await daemon.cli(['inject', '--ref', file, '--from', 'orchestrator', 'ref', ...extra]);
+        capture('WX-5/ref-' + label, result);
+        injected(result, 'ref');
+        assert.deepEqual(fs.readFileSync(path.join(shared, hash + '.md')), bytes);
+        const expected = `[context-ref] Read ~/.telepty/shared/${hash}.md and use it as the source of truth for this task.` +
+          (extra.length ? ' ' + extra[0] : '');
+        const screen = await until(async () => {
+          const observed = await daemon.request(session('ref', '/screen?raw=true&lines=30'));
+          return response(observed).screen.includes(expected) && observed;
+        }, 'tag-produced reference prompt ' + label);
+        capture('consumer/reference-screen-' + label, screen);
+        const actual = response(screen).screen.match(/\[context-ref\] Read ~\/\.telepty\/shared\/[^\r\n]+/g)
+          ?.find(line => line === expected);
+        assert.equal(actual, expected);
+        if (matchRef) assert.equal(matchRef(actual, shared), null);
+      }
     });
   },
 });
 
 Object.assign(cases, {
-  async 'CT-I2-10'({ suite, capture, observeSend, submitOutcome }) {
+  async 'CT-I2-10'({ suite, capture, observeSend, submitOutcome, parseInjectId }) {
     await using(suite, {}, async daemon => {
-      await wrap(daemon, 'controller');
+      const sends = [];
       for (const [label, options] of [
+        ['force', ['--submit', '--submit-force', '--from', 'orchestrator']],
         ['dispatch', ['--submit', '--no-submit-force', '--submit-retry', '0', '--from', 'orchestrator']],
         ['report', ['--submit', '--no-submit-force', '--submit-retry', '2', '--from', 'orchestrator']],
-        ['force', ['--submit', '--submit-force', '--from', 'orchestrator']],
         ['unnamed', ['--submit']],
         ['self', ['--submit', '--from', 'orchestrator']],
       ]) {
-        if (label === 'self') await wrap(daemon, 'orchestrator');
-        const target = label === 'self' ? 'orchestrator' : 'controller';
+        const target = { self: 'orchestrator', force: 'controller-force' }[label] ?? 'controller';
+        if (['force', 'dispatch', 'self'].includes(label)) await wrap(daemon, target);
+        const logOffset = daemon.stdout.length;
         const result = await daemon.cli(['inject', ...options, target, `compat-${label}`]);
         capture(`WX-5/submit-${label}`, result);
-        injected(result, target);
+        const id = injected(result, target);
         observeSend(label, result, 'handed_over');
+        sends.push({ label, target, id, result, log: text(daemon.stdout.subarray(logOffset)) });
+      }
+      // The classifiers consume the validated wire above. The remaining checks belong to CT-I2-10.
+      for (const { label, target, id, result, log } of sends) {
+        if (parseInjectId && label === 'dispatch') {
+          assert.equal(parseInjectId(text(result.stdout)), id);
+          const marker = '   inject_id: ' + id + '\n';
+          for (const [shape, stdout, expected] of [
+            ['duplicate', marker.repeat(2), id],
+            ['different', marker + '   inject_id: ' + randomUUID() + '\n', ''],
+            ['absent', 'no transport id\n', ''],
+          ]) {
+            capture('consumer/dispatch-id-' + shape, { stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), rc: 0 }, 'constructed');
+            assert.equal(parseInjectId(stdout), expected);
+          }
+        }
+        if (label === 'dispatch' || label === 'report') {
+          const lines = log.split('\n');
+          const submit = lines.filter(line => line.startsWith('[SUBMIT] Session controller ('));
+          assert.equal(submit.length, 1, 'An immediate submit must make one submit request');
+          if (label === 'report') assert.match(submit[0], /, retries: 2, pre_delay: 0ms$/);
+          else assert(!submit[0].includes('retries:'), 'Dispatch with retry budget 0 reported retries');
+          capture('consumer/submit-receiver-' + label, await screenContains(daemon, target, 'compat-' + label));
+        }
         if (label === 'force') {
           assert.match(text(result.stdout),
             /^✅ Enter sent to the session bridge \(stage: sent_to_bridge\) \[forced\].*consumption=unknown\.$/m);
@@ -638,53 +931,218 @@ Object.assign(cases, {
           }), 'unknown', 'Forced immediate submit does not establish consumption');
         }
       }
+      const unavailable = await daemon.request(session('controller', '/submit'), { method: 'POST',
+        body: { force: true, inject_id: '043d3bf5-8591-4290-b645-e7285bedc045' } });
+      capture('consumer/submit-immediate-no-pair', unavailable);
+      const body = response(unavailable, 503);
+      assert.equal(body.submit_stage, 'not_written');
+      assert.equal(body.reason, 'submit_pair_unavailable');
+      assert.equal(body.immediate_submit, true);
     });
+    await using(suite, { prepare({ env }) { env.TELEPTY_SUBMIT_GATE = 'off'; } }, async daemon => {
+      const record = await register(daemon, 'legacy-submit');
+      const owner = await daemon.websocket(session('legacy-submit', '?owner=1'), {
+        'x-telepty-session-token': record.session_token,
+      });
+      await until(() => owner.frames.some(frame => frame.type === 'owner_token'), 'legacy submit owner');
+      for (const [retries, total] of [['0', 1], ['2', 3]]) {
+        const offset = owner.frames.length;
+        const result = await daemon.cli(['inject', '--submit', '--no-submit-force', '--submit-retry', retries,
+          '--from', 'orchestrator', 'legacy-submit', 'compat-legacy-retry-' + retries]);
+        capture('WX-5/submit-legacy-retry-' + retries, result);
+        const id = injected(result, 'legacy-submit');
+        const attempts = total === 1 ? '' : ' (3 attempts)';
+        assert.equal(text(result.stdout).replace('   inject_id: ' + id + '\n', ''),
+          "✅ Context injected successfully into '\x1b[36mlegacy-submit\x1b[0m'.\n" +
+          '✅ Submitted via pty_cr' + attempts +
+          ' (handed to the session transport; PTY write and consumption unconfirmed by this response).\n');
+        const frames = await until(() => {
+          const writes = owner.frames.slice(offset).filter(frame => frame.type === 'inject' && frame.data === '\r');
+          return writes.length >= total && writes;
+        }, 'legacy receiver Enter frames for retry budget ' + retries);
+        assert.equal(frames.length, total);
+        for (const [index, frame] of frames.entries()) {
+          const wireIndex = owner.frames.indexOf(frame);
+          capture('consumer/submit-legacy-cr-' + retries + '-' + index, { frame: owner.wire[wireIndex] });
+        }
+      }
+    });
+    for (const remedy of ['park', 'reject']) {
+      await using(suite, { prepare({ env }) { env.TELEPTY_MODAL_REMEDY = remedy; } }, async daemon => {
+        // A protocol owner publishes a modal marker. The daemon decides whether to forward Enter.
+        const record = await register(daemon, 'submit-modal', { command: 'codex' });
+        const owner = await daemon.websocket(session('submit-modal', '?owner=1'), {
+          'x-telepty-session-token': record.session_token,
+          'x-telepty-bridge-capabilities': 'immediate-submit-v1',
+        });
+        await until(() => owner.frames.find(frame => frame.type === 'owner_token'), 'fixture modal owner claim');
+        owner.socket.send(JSON.stringify({ type: 'ready' }));
+        owner.socket.send(JSON.stringify({ type: 'output', data: 'Press enter to continue\r\n' }));
+        capture('consumer/submit-modal-screen-' + remedy, await screenContains(daemon, 'submit-modal', 'Press enter to continue'));
+        const submitted = await daemon.request(session('submit-modal', '/submit'), {
+          method: 'POST', body: { force: true },
+        });
+        capture('consumer/submit-modal-' + remedy, submitted);
+        const body = response(submitted, remedy === 'park' ? 200 : 409);
+        assert.equal(body.reason, 'codex_modal_ui');
+        assert.equal(body.forced, true);
+        assert(!('immediate_submit' in body) && !('submit_stage' in body));
+        assert(!owner.frames.some(frame => frame.data === '\r'), 'Modal owner received an Enter frame');
+      });
+    }
   },
 
-  async 'CT-I2-35'({ suite, matchRef }) {
+  async 'CT-I2-35'({ suite, matchRef, bindPrompt, stageWorkerRef, capture }) {
     await using(suite, {}, async daemon => {
       const shared = path.join(daemon.state, 'shared');
-      const bytes = Buffer.from('staged fixture\n');
-      fs.mkdirSync(shared, { mode: 0o700, recursive: true });
+      const request = 'a2175da6-ef29-43e0-b2f1-000000000035';
+      const challenge = daemon.registerSecret('A'.repeat(43));
+      const bytes = Buffer.from('staged fixture\n<!-- aigentry-report v1 -->\nREPORT_ENVELOPE request_id=' + request +
+        ' challenge=' + challenge + ' dispatch_task=1324 sid=staged attempt=1 dir=$AIGENTRY_REPORT_OUTBOX/' + request + '\n');
+      const input = path.join(daemon.cwd, 'source.md');
+      const manifest = path.join(daemon.cwd, 'manifest.json');
+      const receipt = path.join(daemon.cwd, 'receipt.json');
+      const manifestBytes = JSON.stringify({ sid: 'staged', task: '1324', attempt: '1', receipt, env: { HOME: daemon.home } });
+      const manifestHash = sha256(manifestBytes);
+      fs.writeFileSync(input, bytes);
+      fs.writeFileSync(manifest, manifestBytes);
+      fs.writeFileSync(receipt, JSON.stringify({
+        hash: manifestHash, attempt: '1', state: 'running', supervisorPid: process.pid, childPid: process.pid,
+      }));
+      fs.writeFileSync(path.join(daemon.cwd, 'sandbox-current.json'), JSON.stringify({ manifest, hash: manifestHash }));
+      const stage = () => stageWorkerRef(daemon.cwd, 'staged', '1324', input);
       const hash = sha256(bytes);
-      const file = path.join(shared, hash + '.md');
-      fs.writeFileSync(file, bytes);
+      const file = stage();
+      assert.equal(file, path.join(shared, hash + '.md'));
+      assert.equal(stage(), file);
       const makePrompt = (entry) => `[context-ref] Read ${entry} and use it as the source of truth for this task.`;
       assert.equal(matchRef(makePrompt(file), shared), file);
       assert.equal(matchRef(makePrompt(file.replace(hash, hash.toUpperCase())), shared), null);
       assert.equal(matchRef(makePrompt(path.join(daemon.cwd, hash + '.md')), shared), null);
       assert.equal(matchRef(makePrompt(file) + ' extra', shared), null);
+      await wrap(daemon, 'staged');
+      const sent = await daemon.cli(['inject', '--from', 'orchestrator', 'staged', makePrompt(file)]);
+      capture('consumer/staged-ref-send', sent);
+      injected(sent, 'staged');
+      const screen = await until(async () => {
+        const reply = await daemon.request(session('staged', '/screen?raw=true&lines=30'));
+        return response(reply).screen.includes(makePrompt(file)) && reply;
+      }, 'inline staged reference on the fixture receiver');
+      capture('consumer/staged-ref-screen', screen);
+      const observed = response(screen).screen.split(/[\r\n]+/).find(line => line === makePrompt(file));
+      assert.equal(observed, makePrompt(file));
       assert.deepEqual(fs.readFileSync(file), bytes);
+      const args = { sharedDir: shared, outbox: path.join(daemon.cwd, 'outbox'), sid: 'staged', attempt: '1' };
+      const bound = bindPrompt(args, observed);
+      assert.deepEqual(JSON.parse(JSON.stringify(bound)), { r: request, c: challenge, before: [] });
+      capture('consumer/staged-ref-binding', { bytes: Buffer.from(JSON.stringify(bound)) }, 'constructed');
+      fs.appendFileSync(file, 'changed after staging\n');
+      assert.throws(stage, /SANDBOX_REF_CHANGED/);
+      assert.equal(bindPrompt(args, makePrompt(file)), null);
+    });
+  },
+
+  async 'CT-I2-30'({ suite, submitOutcome, sends, capture }) {
+    classifySubmit({ submitOutcome, capture });
+    const force = sends.find(entry => entry.label === 'force').result;
+    const decision = (result) => submitOutcome({ rc: result.rc, stdout: text(result.stdout), stderr: text(result.stderr) });
+    assert.equal(decision(force), 'unknown');
+    await using(suite, {}, async daemon => {
+      await register(daemon, 'submit-timeout', { command: 'claude' });
+      const timeout = await daemon.cli(['inject', '--submit', '--submit-retry', '0',
+        '--from', 'orchestrator', 'submit-timeout', 'compat-submit-timeout']);
+      capture('WX-5/submit-live-bootstrap-timeout', timeout);
+      injected(timeout, 'submit-timeout');
+      assert.match(text(timeout.stdout),
+        /^⚠️  Submit gated-timeout \(bootstrap_not_ready, last_state=[^)]+\)\. Try /m);
+      assert.equal(text(timeout.stderr), '');
+      assert.equal(decision(timeout), 'gate_timeout');
+
+      await register(daemon, 'submit-poll', { delivery_type: 'mailbox', lease_seconds: 300 });
+      const refused = await daemon.cli(['inject', '--submit', '--submit-force',
+        '--from', 'orchestrator', 'submit-poll', 'compat-submit-poll']);
+      const idLines = check(refused, 1).split('\n').filter(line => line.includes('inject_id:'));
+      assert.equal(idLines.length, 1);
+      assert.match(idLines[0], new RegExp('^   inject_id: ' + uuid + '$'));
+      const prefix = '⚠️  Submit failed: ';
+      assert(text(refused.stderr).startsWith(prefix));
+      const outcome = decision(refused);
+      assert.equal(outcome, 'failed');
+      const failedSubmit = await daemon.request(session('submit-poll', '/submit'), {
+        method: 'POST', body: { force: true },
+      });
+      assert.equal(failedSubmit.status, 500);
+      const meta = await daemon.verify();
+      assert.equal(meta.instance_id, daemon.identity.instance_id);
+      // The tag's error body and the CLI's parse diagnostic contain runtime-dependent detail.
+      capture('WX-5/submit-live-poll-500-summary', { status: failedSubmit.status, bytes: Buffer.from(JSON.stringify({
+        http_status: failedSubmit.status, exit: refused.rc, stderr_prefix: prefix,
+        decision: outcome, same_instance: true,
+      })) }, 'captured-summary');
+    });
+    await using(suite, {}, async daemon => {
+      await register(daemon, 'submit-connection', { command: 'claude' });
+      const child = await daemon.cliStart(['inject', '--submit', '--submit-retry', '0',
+        '--from', 'orchestrator', 'submit-connection', 'compat-submit-connection']);
+      await until(() => text(daemon.stdout).includes('[SUBMIT] Session submit-connection (claude)\n'),
+        'parked submit request to reach the owned daemon');
+      await daemon.stopDaemon();
+      const ended = await until(() => child.child.exitCode !== null && child.done, 'submit after the owned listener exits');
+      const result = { ...ended, stdout: child.stdout, stderr: child.stderr };
+      capture('WX-5/submit-live-connection-lost', result);
+      assert.match(check(result, 1), /^   inject_id: /m);
+      assert.match(text(result.stderr), /^⚠️  Submit failed: Could not reach http:\/\/127\.0\.0\.1:\d+ — [^\n]+\n$/);
+      assert.equal(decision(result), 'failed');
     });
   },
 });
 
 Object.assign(cases, {
-  async 'CT-I2-32'({ suite, capture, listTrust }) {
+  async 'CT-I2-32'({ suite, capture, listTrust, registryList }) {
     await using(suite, {}, async local => {
       const empty = await local.cli(['list', '--json']);
       const http = await local.request(api);
+      const denied = await local.request(api, { auth: false });
       capture('consumer/trust-empty', empty);
+      capture('consumer/trust-empty-http-auth-refused', denied);
       assert.equal(listTrust('worker', empty, http.status), 1);
+      assert.equal(denied.status, 401);
+      assert.equal(listTrust('worker', empty, denied.status), 2);
       assert.equal(listTrust('worker', empty, '000'), 2);
+      const replay = (result, status, expected, diagnostic) => {
+        for (const reader of ['cleanup', 'reconciler']) {
+          const { listing, diagnostics } = registryList(reader, result, status);
+          assert.equal(listing, expected, reader);
+          if (diagnostic) assert(diagnostics.some(line => line.includes(diagnostic)), reader);
+          else assert.deepEqual(diagnostics, []);
+        }
+      };
+      replay(empty, http.status, '[]');
+      replay(empty, denied.status, null, 'unauthorized');
+      const unreachable = { rc: 7, stdout: Buffer.from('000'), stderr: Buffer.alloc(0) };
+      capture('consumer/trust-unreachable-http', unreachable, 'constructed');
+      replay(empty, text(unreachable.stdout), null, 'unreachable');
       await register(local, 'worker');
       const found = await local.cli(['list', '--json']);
       capture('consumer/trust-found', found);
       assert.equal(listTrust('worker', found, '000'), 0);
+      replay(found, '000', text(found.stdout).trimEnd());
       await using(suite, {}, async peer => {
         local.usePeer('fixturepeer', peer);
         const incomplete = await local.cli(['list', '--json']);
         capture('consumer/trust-incomplete', incomplete);
         assert.equal(incomplete.rc, 1);
         assert.equal(listTrust('worker', incomplete, http.status), 2);
+        replay(incomplete, http.status, null, 'non-zero');
       });
       const malformed = { stdout: Buffer.from('invalid JSON'), stderr: Buffer.alloc(0), rc: 0 };
       capture('consumer/trust-malformed', malformed, 'constructed');
       assert.equal(listTrust('worker', malformed, 200), 2);
+      replay(malformed, 200, null, 'non-JSON');
     });
   },
 
-  async 'CT-I2-34'({ suite, capture, bindScreen }) {
+  async 'CT-I2-34'({ suite, capture, bindScreen, readViewport }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'binding');
       const read = async (label) => {
@@ -697,6 +1155,7 @@ Object.assign(cases, {
       const tuple = bindScreen(first, 'binding');
       assert(Array.isArray(tuple), 'Live session-info row did not produce a screen binding');
       assert.deepEqual(bindScreen(second, 'binding'), tuple);
+      assert.equal(readViewport(first, 'binding'), 'current-screen adapter unsupported');
       const noBootstrap = { ...first, transport: { ...first.transport, bootstrap: null } };
       assert(Array.isArray(bindScreen(noBootstrap, 'binding')), 'Null bootstrap must preserve the screen binding');
       for (const row of [
@@ -709,18 +1168,33 @@ Object.assign(cases, {
 
   async 'CT-I2-42'({ suite, capture }) {
     await using(suite, {}, async daemon => {
-      const result = await daemon.request(`${api}/broadcast/inject`, {
-        method: 'POST', body: { message: 'legacy dustcraw body' },
-      });
-      capture('consumer/dustcraw-broadcast-missing-prompt', result);
-      const refusal = response(result, 400);
-      assert.equal(refusal.code, 'INVALID_REQUEST');
-      assert.equal(refusal.error, 'prompt is required');
+      // Exercise the tag's credential check for constructed JSON requests.
+      const message = { message: 'fixture message' };
+      const event = { type: 'compat.fixture', data: message };
+      for (const [label, route, body] of [
+        ['publish', '/api/bus/publish', event],
+        ['events', '/api/events', message],
+        ['broadcast', api + '/broadcast/inject', message],
+      ]) {
+        const reply = await daemon.request(route, { method: 'POST', body, auth: false });
+        capture('consumer/dustcraw-' + label, reply, 'constructed');
+        assert.deepEqual(response(reply, 401), deniedCredential);
+      }
+      const subscriber = await daemon.websocket('/api/bus');
+      const publication = await daemon.request('/api/bus/publish', { method: 'POST', body: event });
+      capture('consumer/dustcraw-publish-with-fixture-auth', publication, 'constructed');
+      assert.deepEqual(response(publication), { success: true, delivered: 1 });
+      const frame = await until(() => subscriber.wire[0], 'publication on the fixture bus');
+      capture('consumer/dustcraw-bus-frame', { frame }, 'constructed');
+      assert.equal(text(frame), JSON.stringify(event));
+      const missingPrompt = await daemon.request(api + '/broadcast/inject', { method: 'POST', body: message });
+      capture('consumer/dustcraw-broadcast-with-fixture-auth', missingPrompt, 'constructed');
+      assert.deepEqual(response(missingPrompt, 400), { success: false, code: 'INVALID_REQUEST', error: 'prompt is required' });
     });
   },
 });
 
-cases['CT-I2-22'] = async ({ suite, teleptyChildEnv, sendChildEnv, capture }) => {
+cases['CT-I2-22'] = async ({ suite, teleptyChildEnv, sendChildEnv, trackerCaller, bootTarget, bootInputPolicy, capture }) => {
   await using(suite, {}, async daemon => {
     const base = {
       TELEPTY_PORT: String(daemon.port), TELEPTY_HOST: '127.0.0.1',
@@ -732,6 +1206,13 @@ cases['CT-I2-22'] = async ({ suite, teleptyChildEnv, sendChildEnv, capture }) =>
     assert.deepEqual({ ...teleptyChildEnv(base) },
       { ...endpoint, telepty_session_other: 'fixture-other', TELEPTY_SESSION_ORIGIN: 'fixture-origin' });
     assert.deepEqual({ ...sendChildEnv(base) }, endpoint);
+    assert.deepEqual(bootTarget({}), { port: '3848' });
+    assert.deepEqual(bootTarget(endpoint), { port: String(daemon.port) });
+    assert.equal(bootTarget({ ...endpoint, TELEPTY_HOST: 'localhost' }).verdict, 'TARGET_REFUSED');
+    assert.equal(bootTarget({ ...endpoint, TELEPTY_PORT: '65536' }).verdict, 'TARGET_REFUSED');
+    assert.equal(trackerCaller(base), 'inherited-sender');
+    assert.equal(trackerCaller(sendChildEnv(base)), null);
+    assert.equal(trackerCaller({ TELEPTY_SESSION_ID: 'invalid sid' }), null);
     await wrap(daemon, 'env-child', 'allow', ['--', '/bin/sh', '-c',
       'printf "compat-env:%s:%s:%s\n" "$TELEPTY_SESSION_ID" "$TELEPTY_AVAILABLE" "$TELEPTY_PORT"; exec /bin/cat']);
     const result = await until(async () => {
@@ -739,5 +1220,29 @@ cases['CT-I2-22'] = async ({ suite, teleptyChildEnv, sendChildEnv, capture }) =>
       return check(screen).includes(`compat-env:env-child:true:${daemon.port}`) && screen;
     }, 'wrapped child environment');
     capture('consumer/wrapped-env', result);
+    const childSid = check(result).match(/compat-env:([^:]+):true:/)?.[1];
+    assert.equal(trackerCaller({ TELEPTY_SESSION_ID: childSid }), 'env-child');
+    const sent = await daemon.cli(['inject', 'env-child', 'compat-unattributed']);
+    capture('consumer/host-launch-send', sent);
+    const id = injected(sent, 'env-child');
+    const audit = await until(async () => {
+      const reply = await daemon.request('/api/injects?to=env-child');
+      return response(reply).injects.some(row => row.inject_id === id) && reply;
+    }, 'host launch audit row');
+    capture('consumer/host-launch-audit', audit);
+    const row = response(audit).injects.find(entry => entry.inject_id === id);
+    assert.equal(row.claimed_from, null);
+    assert.equal(row.verified_sender_sid, null);
+  });
+  assert.equal(bootInputPolicy({}), undefined);
+  const { prepareClient } = supervision('unused');
+  let clientFile;
+  await using(suite, { offline: true, prepareClient(fixture) {
+    clientFile = prepareClient(fixture);
+    return clientFile;
+  } }, async daemon => {
+    const admitted = await daemon.cli(['allow-check', '--input-policy', 'user-supervised']);
+    capture('consumer/boot-supervised-admission', admitted);
+    assert.equal(bootInputPolicy({ TELEPTY_SUPERVISION_CLIENT_FILE: clientFile }, admitted), 'user-supervised');
   });
 };

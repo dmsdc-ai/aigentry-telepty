@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { evidenceSecrets } from './evidence.mjs';
 
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
@@ -41,10 +43,14 @@ function startTick(pid) {
   return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
 }
 
+function listenersOnPort(table, port) {
+  const hex = port.toString(16).padStart(4, '0').toUpperCase();
+  return fs.readFileSync(table, 'utf8').trim().split('\n').slice(1)
+    .map(line => line.trim().split(/\s+/)).filter(row => row[1].endsWith(':' + hex) && row[3] === '0A');
+}
+
 function ownsListener(pid, port) {
-  const address = '0100007F:' + port.toString(16).padStart(4, '0').toUpperCase();
-  const listeners = fs.readFileSync('/proc/net/tcp', 'utf8').trim().split('\n').slice(1)
-    .map(line => line.trim().split(/\s+/)).filter(row => row[1] === address && row[3] === '0A');
+  const listeners = listenersOnPort('/proc/net/tcp', port).filter(row => row[1].startsWith('0100007F:'));
   if (listeners.length !== 1) return false;
   const fds = `/proc/${pid}/fd`;
   return fs.readdirSync(fds).some(fd => {
@@ -94,11 +100,13 @@ async function stop(run) {
 export function openSuite(archive, digest, dependencyRoot) {
   requireContainer();
   assert.match(digest || '', /^[0-9a-f]{64}$/);
-  const bytes = fs.readFileSync(archive);
-  assert.equal(sha256(bytes), digest, 'Subject archive digest');
+  const buildRoot = path.dirname(path.resolve(archive));
   const root = fs.mkdtempSync('/tmp/telepty-compat-');
-  assert.equal(fs.realpathSync(root), root);
+  const evidence = evidenceSecrets(root, ...(/^\/tmp\/compat-build\.[^/]+$/.test(buildRoot) ? [buildRoot] : []));
   try {
+    assert.equal(fs.realpathSync(root), root);
+    const bytes = fs.readFileSync(archive);
+    assert.equal(sha256(bytes), digest, 'Subject archive digest');
     const copy = path.join(root, 'subject.tgz');
     fs.writeFileSync(copy, bytes, { mode: 0o600 });
     execFileSync('/usr/bin/tar', ['-xzf', copy, '-C', root]);
@@ -111,18 +119,59 @@ export function openSuite(archive, digest, dependencyRoot) {
     assert.equal(manifest.bin.telepty, 'cli.js');
     fs.symlinkSync(fs.realpathSync(dependencyRoot), path.join(subject, 'node_modules'), 'dir');
     const dependency = createRequire(path.join(subject, 'package.json'));
-    return { root, cli, daemon, dependency, digest, close: () => fs.rmSync(root, { recursive: true, force: true }) };
+    return { root, cli, daemon, dependency, digest, ...evidence,
+      close: () => fs.rmSync(root, { recursive: true, force: true }) };
   } catch (error) {
     fs.rmSync(root, { recursive: true, force: true });
-    throw error;
+    throw new Error(evidence.scrubText(error.message));
   }
 }
 
 const commands = new Set(['boot-capabilities', '--version', '--help', 'allow-check', 'allow-create-v1', 'allow',
   'attach', 'spawn', 'list', 'session', 'read-screen', 'inject', 'inject-bound-v1', 'injects',
-  'broadcast', 'send-key', 'listen']);
+  'broadcast', 'send-key', 'listen',
+  'deliberate', // cli.js:5193–5422 manages threads and delivers fixture prompts through HTTP.
+  'multicast', // cli.js:4816–4866 resolves recipients before posting grouped fixture injects.
+  'reply', // cli.js:4619–4651 reads a return locator, then posts a fixture inject.
+  'status', // cli.js:4654–4727 reads and prints session state.
+]);
 
-export async function fixture(suite, { offline = false, prepare, sharedToken, cliFileToken = false } = {}) {
+export async function using(suite, options, action) {
+  const daemon = await fixture(suite, options);
+  try { await action(daemon); } finally { await daemon.close(); }
+}
+
+export async function register(daemon, id, options = {}) {
+  const result = await daemon.request('/api/sessions/register', { method: 'POST',
+    body: { session_id: id, cwd: daemon.cwd, command: 'fixture', ...options } });
+  assert.equal(result.status, 201, 'Fixture session registration');
+  return result.json();
+}
+
+export async function wrap(daemon, id, verb = 'allow', command = ['--', '/bin/cat']) {
+  const run = await daemon.cliStart([verb, '--id', id, ...command]);
+  await until(() => {
+    assert.equal(run.child.exitCode, null, run.stderr.toString('utf8'));
+    assert.equal(run.child.signalCode, null, 'Fixture bridge was signalled');
+    return run.stdout.includes('\x1b]0;⚡ telepty :: ' + id + '\x07');
+  }, verb + ' terminal title for ' + id);
+  await until(async () => {
+    const result = await daemon.request('/api/sessions/' + id);
+    assert.equal(result.status, 200, result.bytes.toString('utf8'));
+    const row = result.json();
+    return row.healthStatus === 'CONNECTED' && row.ready && row.transport?.bootstrap?.ready;
+  }, 'ready wrapped session ' + id);
+  return run;
+}
+
+async function closeSocket(socket) {
+  if (socket.readyState === socket.CLOSED) return;
+  const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) });
+  socket.terminate();
+  await closed;
+}
+
+export async function fixture(suite, { offline = false, prepare, prepareClient, sharedToken, cliFileToken = false } = {}) {
   requireContainer();
   const root = fs.mkdtempSync(path.join(suite.root, 'fixture-'));
   const home = path.join(root, 'home');
@@ -130,7 +179,8 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   const cwd = path.join(root, 'work');
   const tmp = path.join(root, 'tmp');
   for (const directory of [home, state, cwd, tmp]) fs.mkdirSync(directory, { mode: 0o700 });
-  const token = sharedToken ?? randomBytes(32).toString('hex');
+  const { registerSecret, registerFields, registerJson } = suite;
+  const token = registerSecret(sharedToken ?? randomBytes(32).toString('hex'));
   const env = {
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: home,
     XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: '/usr/bin:/bin',
@@ -143,8 +193,10 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   const sockets = [];
   let run, port, tick, identity;
   const close = async () => {
-    for (const socket of sockets) socket.terminate();
     const errors = [];
+    for (const result of await Promise.allSettled(sockets.map(closeSocket))) {
+      if (result.status === 'rejected') errors.push(result.reason);
+    }
     for (const child of children.reverse()) {
       try { await stop(child); } catch (error) { errors.push(error); }
     }
@@ -177,13 +229,19 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}) {
     checkListener();
     assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
-    const response = await fetch(`http://${loopback}:${port}${route}`, {
+    const target = new URL('http://' + loopback + ':' + port + route);
+    registerFields(headers);
+    registerFields(body);
+    for (const [name, value] of target.searchParams) registerFields({ [name]: value });
+    const response = await fetch(target, {
       method, redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const raw = Buffer.from(await response.arrayBuffer());
+    registerFields(Object.fromEntries(response.headers));
+    registerJson(raw);
     return { status: response.status, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
   }
   async function verify() {
@@ -198,24 +256,88 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
     if (identity) assert.equal(meta.instance_id, identity.instance_id, 'Daemon instance changed');
     return meta;
   }
-  async function cliStart(args) {
+  async function startCli(args, executable) {
     assert(commands.has(args[0]), 'Command outside this work package');
     assert.equal(fs.realpathSync(suite.cli), suite.cli);
     checkPort();
     assert.equal(env.TELEPTY_PORT, String(port));
     if (offline) {
-      assert(['boot-capabilities', '--version', '--help', 'allow-check'].includes(args[0]),
+      // The two versioned verbs only probe or send to the assigned loopback port.
+      assert(['boot-capabilities', '--version', '--help', 'allow-check', 'allow-create-v1', 'inject-bound-v1'].includes(args[0]),
         `Unexpected daemon-free CLI command: ${args[0]}`);
       assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Unexpected daemon claim in the offline fixture');
     } else {
       await verify();
       for (const peer of peers.values()) await peer.verify();
+      if (args[0] === 'status' || args[0] === 'multicast') {
+        const target = args.slice(1).find(arg => arg !== '--') ?? env.TELEPTY_SESSION_ID;
+        assert(!target?.includes('@'), 'Hosted status and multicast require local session IDs');
+      }
+      if (args[0] === 'deliberate') assert(!args.includes('--context'), 'Hosted deliberate uses inline fixture data');
+      if (args[0] === 'reply' && env.TELEPTY_SESSION_ID) {
+        const reply = await request('/api/sessions/' + encodeURIComponent(env.TELEPTY_SESSION_ID));
+        if (reply.status === 200) {
+          assert(!reply.json().lastInjectReplyTo?.includes('@'), 'Hosted reply requires a local return locator');
+        }
+      }
     }
     const childEnv = { ...env };
     if (cliFileToken) delete childEnv.TELEPTY_AUTH_TOKEN;
-    const child = launch(process.execPath, [suite.cli, ...args], childEnv, cwd);
+    if (prepareClient) {
+      const file = await prepareClient({ home, state, port, registerSecret });
+      assert(typeof file === 'string' && file.startsWith(state + '/'), 'Supervision client must be in fixture state');
+      assert.equal(fs.realpathSync(file), file);
+      childEnv.TELEPTY_SUPERVISION_CLIENT_FILE = file;
+    }
+    if (offline && ['allow-create-v1', 'inject-bound-v1'].includes(args[0])) {
+      const ipv6 = '/proc/net/tcp6';
+      assert(listenersOnPort('/proc/net/tcp', port).length === 0 &&
+        (!fs.existsSync(ipv6) || listenersOnPort(ipv6, port).length === 0),
+        'Unexpected listener on the offline fixture port');
+    }
+    if (executable) childEnv.PATH = path.dirname(executable) + ':' + childEnv.PATH;
+    const child = executable ? launch(executable, args, childEnv, cwd)
+      : launch(process.execPath, [suite.cli, ...args], childEnv, cwd);
     children.push(child);
     return child;
+  }
+  const cliStart = args => startCli(args);
+  function linkPackedBin() {
+    checkHome();
+    const bin = path.join(home, 'bin');
+    fs.mkdirSync(bin, { mode: 0o700 });
+    const executable = path.join(bin, 'telepty');
+    fs.symlinkSync(suite.cli, executable);
+    fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+    assert.equal(fs.realpathSync(executable), suite.cli);
+    fs.accessSync(executable, fs.constants.X_OK);
+    return executable;
+  }
+
+  async function captureBridgeCommand(executable, verb, id) {
+    assert(!offline && ['allow', 'allow-create-v1'].includes(verb), 'Expected a live fixture bridge verb');
+    assert.equal(executable, path.join(home, 'bin', 'telepty'));
+    assert.equal(fs.realpathSync(executable), suite.cli);
+    assert.equal(fs.realpathSync(path.join(home, 'bin', 'node')), fs.realpathSync(process.execPath));
+    const argv = [verb, '--id', id, '--', '/bin/cat'];
+    const bridge = await startCli(argv, executable);
+    try {
+      await until(async () => {
+        if (bridge.child.exitCode !== null || bridge.child.signalCode !== null || !bridge.child.pid) {
+          const ended = await bridge.done;
+          throw ended.error ?? new Error('Named fixture bridge exited before registration');
+        }
+        const reply = await request('/api/sessions/' + id);
+        if (reply.status === 404) return false;
+        assert.equal(reply.status, 200);
+        const row = reply.json();
+        return row.ownerPid === bridge.child.pid && row.ready && row.transport?.bootstrap?.ready;
+      }, 'named bridge ' + id + ' to own its registered session');
+      return { bytes: fs.readFileSync('/proc/' + bridge.child.pid + '/cmdline'), argv };
+    } finally {
+      await stop(bridge);
+      children.splice(children.indexOf(bridge), 1);
+    }
   }
   async function cli(args) {
     const child = await cliStart(args);
@@ -228,25 +350,50 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
     if (status.error) throw status.error;
     return { ...status, stdout: child.stdout, stderr: child.stderr };
   }
-  async function websocket(route, headers = {}) {
+  async function websocket(route, headers = {}, carrier = 'header') {
     await verify();
     assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
     const WebSocket = suite.dependency('ws');
-    const socket = new WebSocket(`ws://${loopback}:${port}${route}`, {
-      headers: { 'x-telepty-token': token, ...headers }, handshakeTimeout: 5000, followRedirects: false,
+    const url = new URL('ws://' + loopback + ':' + port + route);
+    assert(['header', 'query'].includes(carrier));
+    if (carrier === 'query') url.searchParams.set('token', token);
+    registerFields(headers);
+    for (const [name, value] of url.searchParams) registerFields({ [name]: value });
+    const socket = new WebSocket(url, {
+      headers: carrier === 'query' ? headers : { 'x-telepty-token': token, ...headers },
+      handshakeTimeout: 5000, followRedirects: false,
     });
     sockets.push(socket);
     const frames = [];
-    socket.on('message', (data, binary) => frames.push(binary ? data : JSON.parse(data.toString())));
+    const wire = [];
+    const messages = [];
+    socket.on('message', (data, binary) => {
+      const bytes = Buffer.from(data);
+      registerJson(bytes);
+      wire.push(bytes);
+      messages.push({ bytes, binary });
+      // Some bus producers send text that is not a JSON document.
+      let frame = data;
+      if (!binary) {
+        try { frame = JSON.parse(data.toString()); } catch { frame = data.toString(); }
+      }
+      frames.push(frame);
+    });
+    socket.on('error', () => {}); // Upgrade failures reject the pending open below.
     await new Promise((resolve, reject) => {
       socket.once('open', resolve);
       socket.on('error', reject);
     });
-    return { socket, frames };
+    return { socket, frames, wire, messages };
+  }
+  async function withBus(carrier, action) {
+    const { socket, messages } = await websocket('/api/bus', {}, carrier);
+    try { await action(messages); } finally { await closeSocket(socket); }
   }
   try {
     if (cliFileToken) fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ authToken: token }), { mode: 0o600 });
-    if (prepare) prepare({ env, home, state });
+    if (prepare) prepare({ env, home, state, registerSecret });
+    registerFields(env);
     checkHome();
     assert.equal(env.TELEPTY_PORT, '0');
     if (offline) {
@@ -276,19 +423,30 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
       assert.equal(claim.version, version);
       tick = startTick(claim.pid);
       identity = await verify();
+      if (env.TELEPTY_SUPERVISION_TRUST_FILE) {
+        const challenge = await request('/api/auth/challenge', { auth: false });
+        assert.equal(challenge.status, 200, 'Expected the fixture supervision challenge');
+        assert.equal(typeof challenge.json().challenge, 'string');
+      }
     }
     env.TELEPTY_PORT = String(port);
     function usePeer(name, peer, credential = peer.token) {
       assert.match(name, /^[a-z]+$/);
       assert(peer.identity && peer.root.startsWith(suite.root + '/'), 'Peer must belong to this suite');
       assert.notEqual(peer.port, defaultPort);
+      registerSecret(credential);
       peers.clear();
       peers.set(name, peer);
       fs.writeFileSync(path.join(state, 'peers.json'), JSON.stringify({ peers: { [name]: {
         transport: 'http', host: loopback, port: peer.port, token: credential, machineId: name,
       } } }), { mode: 0o600 });
     }
-    return { root, home, state, cwd, port, token, identity, verify, request, websocket, cli, cliStart, usePeer, close,
+    async function stopDaemon() {
+      checkListener();
+      await stop(run);
+    }
+    return { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
+      linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       get stdout() { return run?.stdout ?? Buffer.alloc(0); } };
   } catch (error) {
     await close();

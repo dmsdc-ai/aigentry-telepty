@@ -2,12 +2,32 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cases } from './cases.mjs';
-import { consumers, classifySends, classifySubmit } from './consumer.mjs';
+import { casesB } from './cases-b.mjs';
+import { consumers, classifySends } from './consumer.mjs';
 import { openSuite } from './isolation.mjs';
 
 const matrix = JSON.parse(fs.readFileSync(new URL('./required.json', import.meta.url)));
 const { assertions, classD } = matrix;
+const implementations = new Map();
+for (const module of [cases, casesB, { 'CT-I2-31': classifySends }]) {
+  for (const [id, run] of Object.entries(module)) {
+    assert(!implementations.has(id), 'Duplicate case implementation: ' + id);
+    implementations.set(id, run);
+  }
+}
+for (const [id, spec] of Object.entries(assertions)) {
+  if (spec.implementation) assert(typeof implementations.get(id) === 'function', 'Missing case implementation: ' + id);
+}
+for (const [id, candidate] of Object.entries(matrix.candidateAssertions)) {
+  const control = assertions[candidate.tagControl];
+  assert(control?.implementation, `${id}: missing executable tag control`);
+  assert.deepEqual(candidate.rows, control.rows, `${id}: rows differ from tag control`);
+  assert.deepEqual(candidate.runtimeCells, control.runtimeCells, `${id}: runtime cells differ from tag control`);
+}
 const [archive, digest, dependencies, output, consumer, ...selected] = process.argv.slice(2);
+if (process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1') {
+  assert(consumer && consumer !== '-', 'CI requires the pinned consumer snapshot');
+}
 const caseIds = selected.length ? selected : Object.keys(assertions).filter(id => assertions[id].implementation);
 for (const id of caseIds) {
   if (classD.includes(id)) throw new Error(`${id}: disposable OS instance only; class D is disabled in this runner`);
@@ -17,15 +37,25 @@ const ordered = [...new Set(caseIds.flatMap(id => [
   ...Object.keys(assertions[id].sendCapturesFrom ?? {}), id,
 ]))];
 const runtime = `linux/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
-const suite = openSuite(archive, digest, dependencies);
+let suite;
+try {
+  suite = openSuite(archive, digest, dependencies);
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
 const destination = path.resolve(output);
 const sends = new Map();
-const passedAssertions = new Set();
 let failures = 0;
+const { scrubText, scrubBytes } = suite;
+function writeText(file, value) {
+  fs.writeFileSync(file, scrubText(value));
+}
 try {
   fs.mkdirSync(destination, { mode: 0o700 }); // Fresh per-run directory. Never overwrite evidence.
   const parser = consumers(suite, consumer === '-' ? null : consumer);
   function record(id, result, disposition, note) {
+    note = scrubText(note ?? '');
     const spec = assertions[id];
     for (const cell of new Set([...spec.runtimeCells, runtime])) {
       const measuredHere = cell === runtime;
@@ -42,46 +72,50 @@ try {
     console.log(`${id} ${result} [${spec.rows.join(', ')}]${note ? ' ' + note : ''}`);
   }
   function capture(label, result, kind = 'captured') {
-    assert(/^[\w/-]+$/.test(label) && !label.includes('..'), `Invalid capture label: ${label}`);
+    assert(/^[\w][\w/-]*$/.test(label) && scrubText(label) === label, 'Invalid capture label');
     const dir = path.join(destination, 'wire', label);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if ('stdout' in result) {
-      fs.writeFileSync(path.join(dir, 'stdout'), result.stdout);
-      fs.writeFileSync(path.join(dir, 'stderr'), result.stderr);
-      fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({
-        kind, exit: result.rc, signal: result.signal ?? null, running: result.running ?? false,
-      }) + '\n');
+    let status = { kind };
+    if ('frame' in result) {
+      fs.writeFileSync(path.join(dir, 'frame'), scrubBytes(result.frame));
+      status.transport = 'websocket';
+    } else if ('stdout' in result) {
+      suite.registerOutput(result.stderr);
+      fs.writeFileSync(path.join(dir, 'stdout'), scrubBytes(result.stdout));
+      fs.writeFileSync(path.join(dir, 'stderr'), scrubBytes(result.stderr));
+      status = { kind, exit: result.rc, signal: result.signal ?? null, running: result.running ?? false };
     } else {
-      fs.writeFileSync(path.join(dir, 'body'), result.bytes);
-      fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ kind, http_status: result.status }) + '\n');
+      fs.writeFileSync(path.join(dir, 'body'), scrubBytes(result.bytes));
+      if (result.transport) status.transport = result.transport;
+      else status.http_status = result.status;
     }
+    writeText(path.join(dir, 'status.json'), JSON.stringify(status) + '\n');
   }
-  fs.writeFileSync(path.join(destination, 'subject.json'), JSON.stringify({
+  writeText(path.join(destination, 'subject.json'), JSON.stringify({
     commit: matrix.tagCommit, version: matrix.version, sha256: digest,
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];
     const sources = Object.entries(spec.sendCapturesFrom ?? {});
-    const captured = sources.flatMap(([source]) => sends.get(source) ?? []);
+    const captured = sources.flatMap(([source, labels]) =>
+      (sends.get(source) ?? []).filter(entry => labels.includes(entry.label)));
     const observed = captured.map(entry => entry.label);
     const evidence = sources.length ? `Live send captures: ${observed.join(', ') || '(none)'}` : '';
     try {
       for (const [source, labels] of sources) {
-        const found = (sends.get(source) ?? []).map(entry => entry.label).sort();
+        const found = (sends.get(source) ?? []).map(entry => entry.label).filter(label => labels.includes(label)).sort();
         assert.deepEqual(found, [...labels].sort(), `Incomplete live send captures from ${source}. Observed: ${found.join(', ')}`);
-        assert(passedAssertions.has(source), `Live send capture source failed: ${source}`);
       }
       if (spec.consumerOnly && !parser.layout) {
         record(id, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;
       }
-      const run = cases[id] ?? { 'CT-I2-30': classifySubmit, 'CT-I2-31': classifySends }[id];
+      const run = implementations.get(id);
       const produced = [];
       sends.set(id, produced);
       await run({ suite, capture, ...parser, sends: captured, observeSend: (label, result, expected) => {
         produced.push({ label, result, expected });
       } });
-      passedAssertions.add(id);
       const gaps = [...(spec.gaps ?? [])];
       if (spec.consumer && !parser.layout) gaps.push('Bound consumer snapshot absent');
       if (gaps.length) {
@@ -92,13 +126,19 @@ try {
     } catch (error) {
       failures++;
       record(id, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '));
-      console.error(error.stack);
+      console.error(scrubText(error.stack ?? String(error)));
     }
   }
   if (!selected.length) for (const [id, spec] of Object.entries(assertions)) {
     if (!spec.implementation) record(id, 'not measured', 'not measured', 'Case pending');
   }
+} catch (error) {
+  failures++;
+  console.error(scrubText(error.stack ?? String(error)));
 } finally {
-  suite.close();
+  try { suite.close(); } catch (error) {
+    failures++;
+    console.error(scrubText(error.stack ?? String(error)));
+  }
 }
 process.exitCode = failures ? 1 : 0;
