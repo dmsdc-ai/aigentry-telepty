@@ -72,8 +72,11 @@ function inspectionOutput(file, result, started) {
     .filter(Boolean).flatMap(scratchSpellings);
   const { scrubText } = evidenceSecrets(file, ...roots);
   const excerpt = scrubText(result.stderr ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 512);
-  assert.fail(`Could not inspect machine with ${path.basename(file)} after ${Math.round(performance.now() - started)} ms`
-    + `: ${reasons.join(', ') || 'missing command result'}${excerpt ? ' | ' + excerpt : ''}`);
+  throw Object.assign(new Error(`Could not inspect machine with ${path.basename(file)} after ${Math.round(performance.now() - started)} ms`
+    + `: ${reasons.join(', ') || 'missing command result'}${excerpt ? ' | ' + excerpt : ''}`), {
+    inspectionShape: JSON.stringify({ timedOut: result.error?.code === 'ETIMEDOUT', error: Boolean(result.error),
+      status: typeof result.status, signal: typeof result.signal, stderr: result.stderr ? 'nonempty' : 'empty' }),
+  });
 }
 
 function macCommand(file, args, timeout = caseCommandTimeout(10000)) {
@@ -130,27 +133,33 @@ function networkRowShape(row) {
   }).join(' ');
 }
 
-function winListeners(port) {
+function requireNetworkRow(condition, message, row) {
+  if (condition) return;
+  const shape = networkRowShape(row ?? '');
+  throw Object.assign(new Error(message + ': ' + shape), { inspectionShape: shape });
+}
+
+function winListeners(port, families = ['tcp', 'tcpv6']) {
   assert(Number.isSafeInteger(port) && port > 0 && port <= 65535, 'Invalid listener port');
   const endpointPattern = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/;
   const listeners = [];
   // Windows selects one address family for each -p value. The guard needs both.
-  for (const family of ['tcp', 'tcpv6']) {
+  for (const family of families) {
     const [title, header, ...rows] = winCommand(path.join(system32, 'netstat.exe'), ['-ano', '-p', family])
       .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    assert(title === 'Active Connections', 'Unrecognized Windows netstat title: ' + networkRowShape(title ?? ''));
-    assert(/^Proto\s+Local Address\s+Foreign Address\s+State\s+PID$/.test(header ?? ''),
-      'Unrecognized Windows netstat columns: ' + networkRowShape(header ?? ''));
+    requireNetworkRow(title === 'Active Connections', 'Unrecognized Windows netstat title', title);
+    requireNetworkRow(/^Proto\s+Local Address\s+Foreign Address\s+State\s+PID$/.test(header ?? ''),
+      'Unrecognized Windows netstat columns', header);
     for (const row of rows) {
       const [protocol, local, foreign, state, ownerText, ...extra] = row.split(/\s+/);
       const endpoint = endpointPattern.exec(local ?? '');
       const remote = endpointPattern.exec(foreign ?? '');
       const owner = Number(ownerText);
-      assert((protocol === 'TCP' || family === 'tcpv6' && protocol === 'TCPv6') && extra.length === 0 &&
+      requireNetworkRow((protocol === 'TCP' || family === 'tcpv6' && protocol === 'TCPv6') && extra.length === 0 &&
         winTcpState.test(state) && endpoint && isIP(endpoint[1] ?? endpoint[2]) && Number(endpoint[3]) <= 65535 &&
         remote && isIP(remote[1] ?? remote[2]) && Number(remote[3]) <= 65535 &&
         /^\d+$/.test(ownerText) && Number.isSafeInteger(owner) && owner <= 0xffffffff,
-      'Unrecognized Windows netstat TCP row: ' + networkRowShape(row));
+      'Unrecognized Windows netstat TCP row', row);
       if (state === 'LISTENING' && Number(endpoint[3]) === port) {
         listeners.push({ address: endpoint[1] ?? endpoint[2], owner });
       }
@@ -356,53 +365,121 @@ function assertPortRange(first, count) {
     'TCP 3848 must be outside every ephemeral allocation range');
 }
 
-function requireCleanWindows() {
-  const inspect = script => winRows(script, 60000);
-  const homes = inspect('$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ' +
+const inspectWindows = script => winRows(script, 60000);
+
+function descriptorShape(value, depth = 3) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) {
+    return depth ? { array: [...new Set(value.slice(0, 16)
+      .map(item => JSON.stringify(descriptorShape(item, depth - 1))))].map(item => JSON.parse(item)) } : 'array';
+  }
+  if (depth && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).slice(0, 24)
+      .map(([key, item]) => [key, descriptorShape(item, depth - 1)]));
+  }
+  return typeof value;
+}
+
+function requireDescriptor(condition, message, value) {
+  if (condition) return;
+  const shape = JSON.stringify(descriptorShape(value));
+  throw Object.assign(new Error(message + ': ' + shape), { inspectionShape: shape });
+}
+
+function checkWindowsProfile() {
+  const homes = inspectWindows('$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ' +
     '$rows = Get-CimInstance Win32_UserProfile -Filter ("SID=\'{0}\'" -f $sid) | Select-Object SID,LocalPath');
-  assert(homes.length === 1 && /^S-1-[\d-]+$/.test(homes[0].SID) && typeof homes[0].LocalPath === 'string' &&
-    path.isAbsolute(homes[0].LocalPath), 'Could not identify the account’s Windows profile');
+  requireDescriptor(homes.length === 1 && /^S-1-[\d-]+$/.test(homes[0]?.SID) && typeof homes[0]?.LocalPath === 'string' &&
+    path.isAbsolute(homes[0].LocalPath), 'Could not identify the account’s Windows profile', homes);
   assertCleanHome(fs.realpathSync(homes[0].LocalPath));
+}
+
+function checkWindowsEffectiveHome() {
   const effectiveHome = os.homedir();
   assert(path.isAbsolute(effectiveHome), 'The effective Windows home must be absolute');
   assertCleanHome(fs.realpathSync(effectiveHome));
-  const processes = inspect('$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,CommandLine');
+}
+
+function checkWindowsProcesses() {
+  const processes = inspectWindows('$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,CommandLine');
   for (const row of processes) {
-    assert(Number.isSafeInteger(row.ProcessId) && row.ProcessId >= 0 && typeof row.Name === 'string' && row.Name.length &&
+    requireDescriptor(row && Number.isSafeInteger(row.ProcessId) && row.ProcessId >= 0 && typeof row.Name === 'string' && row.Name.length &&
       [row.ExecutablePath, row.CommandLine].every(value => value === null || typeof value === 'string'),
-    'Unrecognized Windows process table row');
+    'Unrecognized Windows process table row', row);
     if (row.ProcessId === process.pid) continue;
     assert(![row.Name, row.ExecutablePath, row.CommandLine].some(value => value && namesTeleptyProcess(value)),
       'Found a telepty process');
   }
   assert(processes.some(row => row.ProcessId === process.pid && row.ExecutablePath && row.CommandLine),
     'Process table did not include the compatibility runner');
-  assert(portIsVacant(defaultPort), 'TCP 3848 already has a listener');
-  const services = inspect('$rows = Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName');
+}
+
+function checkWindowsServices() {
+  const services = inspectWindows('$rows = Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName');
   assert(services.length > 0, 'Windows service table was empty');
   for (const row of services) {
-    assert([row.Name, row.DisplayName, row.PathName].every(value => typeof value === 'string' && value.length),
-      'Unrecognized Windows service descriptor');
+    requireDescriptor(row && [row.Name, row.DisplayName, row.PathName].every(value => typeof value === 'string' && value.length),
+      'Unrecognized Windows service descriptor', row);
     assert(![row.Name, row.DisplayName, row.PathName].some(namesTeleptyProcess), 'Found a telepty service');
   }
-  const tasks = inspect('$rows = Get-ScheduledTask | Select-Object TaskName,TaskPath,' +
-    '@{Name="Actions";Expression={, @($_.Actions | Select-Object Execute,Arguments,WorkingDirectory,ClassId)}}');
+}
+
+function checkWindowsTasks() {
+  // Materialize the CIM action class and fields. An executable action and a COM
+  // handler have different required fields. PowerShell can unwrap a singleton.
+  const tasks = inspectWindows('$rows = foreach ($task in (Get-ScheduledTask)) { ' +
+    '$actions = @(foreach ($action in $task.Actions) { [pscustomobject]@{ ' +
+    'Kind=$action.CimClass.CimClassName; Id=$action.Id; Execute=$action.Execute; Arguments=$action.Arguments; ' +
+    'WorkingDirectory=$action.WorkingDirectory; ClassId=if ($action.ClassId -is [Guid]) { [string]$action.ClassId } else { $action.ClassId }; Data=$action.Data; ' +
+    'Server=$action.Server; From=$action.From; To=$action.To; Cc=$action.Cc; Bcc=$action.Bcc; ' +
+    'ReplyTo=$action.ReplyTo; Subject=$action.Subject; Body=$action.Body; Attachments=$action.Attachments; ' +
+    'Title=$action.Title; MessageBody=$action.MessageBody } }); ' +
+    '[pscustomobject]@{ TaskName=$task.TaskName; TaskPath=$task.TaskPath; Actions=$actions } }');
   assert(tasks.length > 0, 'Windows scheduled task table was empty');
   for (const row of tasks) {
-    assert(typeof row.TaskName === 'string' && row.TaskName.length && typeof row.TaskPath === 'string' &&
-      Array.isArray(row.Actions) && row.Actions.length > 0 && row.Actions.every(action =>
-        action && ['Execute', 'Arguments', 'WorkingDirectory', 'ClassId'].every(key =>
-          action[key] === null || typeof action[key] === 'string')),
-    'Unrecognized Windows scheduled task descriptor');
-    assert(![row.TaskName, row.TaskPath, ...row.Actions.flatMap(Object.values)].some(value => value && namesTeleptyProcess(value)),
-      'Found a telepty scheduled task');
+    const actions = Array.isArray(row?.Actions) ? row.Actions : [row?.Actions];
+    requireDescriptor(typeof row?.TaskName === 'string' && row.TaskName.length &&
+      typeof row.TaskPath === 'string' && row.TaskPath.length && actions.length > 0,
+    'Unrecognized Windows scheduled task descriptor', row);
+    assert(![row.TaskName, row.TaskPath].some(namesTeleptyProcess), 'Found a telepty scheduled task');
+    for (const action of actions) {
+      const kind = action?.Kind;
+      const fields = action && Object.values(action).flat();
+      const hasRequiredField = kind === 'MSFT_TaskExecAction' ? Boolean(action.Execute) :
+        kind === 'MSFT_TaskComHandlerAction' ? Boolean(action.ClassId) :
+        kind === 'MSFT_TaskSendEmailAction' || kind === 'MSFT_TaskShowMessageAction';
+      const valid = action && !Array.isArray(action) && hasRequiredField &&
+        fields.every(value => value === null || typeof value === 'string') &&
+        (kind !== 'MSFT_TaskExecAction' || typeof action.Execute === 'string') &&
+        (kind !== 'MSFT_TaskComHandlerAction' || typeof action.ClassId === 'string') &&
+        Object.entries(action).every(([key, value]) => key === 'Attachments' || !Array.isArray(value));
+      requireDescriptor(valid, 'Unrecognized Windows scheduled task descriptor', row);
+      assert(!fields.some(value => value && namesTeleptyProcess(value)), 'Found a telepty scheduled task');
+    }
   }
-  for (const family of ['ipv4', 'ipv6']) {
-    const range = winCommand(path.join(system32, 'netsh.exe'), ['interface', family, 'show', 'dynamicport', 'tcp']);
-    const match = /^Protocol tcp Dynamic Port Range\s*\r?\n-+\s*\r?\nStart Port\s*:\s*(\d+)\s*\r?\nNumber of Ports\s*:\s*(\d+)$/i.exec(range);
-    assert(match, 'Unrecognized Windows ' + family + ' dynamic TCP port range');
-    assertPortRange(Number(match[1]), Number(match[2]));
-  }
+}
+
+function checkWindowsPortRange(family) {
+  const range = winCommand(path.join(system32, 'netsh.exe'), ['interface', family, 'show', 'dynamicport', 'tcp']);
+  const match = /^Protocol tcp Dynamic Port Range\s*\r?\n-+\s*\r?\nStart Port\s*:\s*(\d+)\s*\r?\nNumber of Ports\s*:\s*(\d+)$/i.exec(range);
+  requireNetworkRow(match, 'Unrecognized Windows ' + family + ' dynamic TCP port range', range);
+  assertPortRange(Number(match[1]), Number(match[2]));
+}
+
+const windowsInspections = [
+  ['Account profile', checkWindowsProfile],
+  ['Effective home', checkWindowsEffectiveHome],
+  ['Process table', checkWindowsProcesses],
+  ['Default IPv4 TCP listener', () => assert(winListeners(defaultPort, ['tcp']).length === 0, 'TCP 3848 already has an IPv4 listener')],
+  ['Default IPv6 TCP listener', () => assert(winListeners(defaultPort, ['tcpv6']).length === 0, 'TCP 3848 already has an IPv6 listener')],
+  ['Service descriptors', checkWindowsServices],
+  ['Scheduled task descriptors', checkWindowsTasks],
+  ['IPv4 dynamic TCP range', () => checkWindowsPortRange('ipv4')],
+  ['IPv6 dynamic TCP range', () => checkWindowsPortRange('ipv6')],
+];
+
+function requireCleanWindows() {
+  for (const [, inspect] of windowsInspections) inspect();
 }
 
 function noMacServices(home) {
@@ -431,13 +508,46 @@ function noMacServices(home) {
   }
 }
 
-export function requireEnvironment() {
-  if (!native) return requireContainer();
+function requireHostedRunner() {
   assert(process.platform === 'darwin' || windows, 'Native compatibility requires a supported hosted OS');
   assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Native compatibility requires GitHub Actions');
   assert.equal(process.env.CI, 'true', 'Native compatibility requires CI');
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Native compatibility requires a GitHub-hosted runner');
   assert.equal(process.env.COMPAT_NATIVE_RUNNER, 'hosted-disposable', 'Native compatibility requires the cross job marker');
+}
+
+export function diagnoseWindowsGuard() {
+  assert(windows && process.versions.node.startsWith('20.') && process.env.GITHUB_JOB === 'diagnose-windows-guard',
+    'Windows guard diagnostics require the Windows Node 20 diagnose-windows-guard job');
+  requireHostedRunner();
+  let failed = false;
+  const inspections = [
+    ...windowsInspections,
+    ['Scratch ACL', () => {
+      const root = createNativeScratchRoot();
+      try { protectScratch(root); }
+      finally { fs.rmSync(root, { recursive: true, force: true }); }
+    }],
+    ['Bash interpreter', () => findWindowsInterpreter('bash', system32)],
+    ['Python interpreter', () => findWindowsInterpreter('python', system32)],
+  ];
+  for (const [name, inspect] of inspections) {
+    try {
+      inspect();
+      console.log(name + ' | pass');
+    } catch (error) {
+      failed = true;
+      console.log(name + ' | fail | ' + (error.inspectionShape ?? JSON.stringify({
+        error: error.name, ...(error.code && { code: error.code }),
+      })));
+    }
+  }
+  return failed ? 1 : 0;
+}
+
+export function requireEnvironment() {
+  if (!native) return requireContainer();
+  requireHostedRunner();
   if (windows) return requireCleanWindows();
   const home = fs.realpathSync(os.userInfo().homedir);
   assertCleanHome(home);
@@ -490,8 +600,7 @@ function protectScratch(root) {
   assert.equal(result, 'private', 'Could not verify owner-only runner scratch ACL');
 }
 
-export function enterNativeScratch() {
-  requireEnvironment();
+function createNativeScratchRoot() {
   const temp = process.env.RUNNER_TEMP;
   assert(temp && path.isAbsolute(temp), 'RUNNER_TEMP must be absolute');
   const parent = fs.realpathSync(temp);
@@ -500,6 +609,17 @@ export function enterNativeScratch() {
   const root = fs.mkdtempSync(path.join(parent, 'cross-'));
   try {
     assert(fs.lstatSync(root).isDirectory() && fs.realpathSync(root) === root, 'Expected canonical runner scratch directory');
+    return root;
+  } catch (error) {
+    fs.rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function enterNativeScratch() {
+  requireEnvironment();
+  const root = createNativeScratchRoot();
+  try {
     protectScratch(root);
     const [home, tmp, work] = ['home', 'tmp', 'work'].map(name => {
       const directory = path.join(root, name);
@@ -533,37 +653,38 @@ function installedFile(file) {
   return entry?.isFile() ? fs.realpathSync(file) : undefined;
 }
 
+function findWindowsInterpreter(name, cwd) {
+  const pathEntries = (process.env.PATH ?? '').split(path.delimiter).filter(directory => path.isAbsolute(directory));
+  const gitRoot = path.win32.join('C:\\Program Files', 'Git');
+  const cache = 'C:\\hostedtoolcache\\windows\\Python';
+  const pythonRoots = name === 'python' && fs.existsSync(cache) ? fs.readdirSync(cache)
+    .filter(name => /^3\.\d+\.\d+$/.test(name))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    .map(name => path.join(cache, name, 'x64')) : [];
+  const [candidates, versionPattern] = name === 'bash'
+    ? [[path.join(gitRoot, 'bin'), path.join(gitRoot, 'usr', 'bin')], /GNU bash, version .*\bmsys\b/i]
+    : [pythonRoots, /^Python 3\.\d+/];
+  for (const directory of [...candidates, ...pathEntries]) {
+    const candidate = installedFile(path.join(directory, name + '.exe'));
+    if (!candidate || path.basename(candidate).toLowerCase() !== name + '.exe' ||
+      /[\\/]WindowsApps[\\/]/i.test(candidate)) continue;
+    if (name === 'bash') {
+      const match = /^(.*?)[\\/]((?:usr[\\/])?bin)[\\/]bash\.exe$/i.exec(candidate);
+      if (!match || !installedFile(path.join(match[1], 'cmd', 'git.exe')) ||
+        !installedFile(path.join(match[1], 'usr', 'bin', 'msys-2.0.dll'))) continue;
+    }
+    const version = winCommand(candidate, ['--version'], cwd).split(/\r?\n/, 1)[0];
+    assert.match(version, versionPattern, 'Unexpected Windows ' + name + ' interpreter version');
+    return { path: candidate, version };
+  }
+  assert.fail('Could not locate the Windows ' + name + ' consumer interpreter');
+}
+
 export function prepareConsumerInterpreters(cwd) {
   if (!windows) return undefined;
   assert(admittedRoot && cwd === process.cwd(), 'Interpreter resolution requires the admitted runner cwd');
   assert(!interpreters.bash && !interpreters.python, 'Windows consumer interpreters already resolved');
-  const pathEntries = (process.env.PATH ?? '').split(path.delimiter).filter(directory => path.isAbsolute(directory));
-  const gitRoot = path.win32.join('C:\\Program Files', 'Git');
-  const cache = 'C:\\hostedtoolcache\\windows\\Python';
-  const pythonRoots = fs.existsSync(cache) ? fs.readdirSync(cache)
-    .filter(name => /^3\.\d+\.\d+$/.test(name))
-    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-    .map(name => path.join(cache, name, 'x64')) : [];
-  for (const [name, candidates, versionPattern] of [
-    ['bash', [path.join(gitRoot, 'bin'), path.join(gitRoot, 'usr', 'bin')], /GNU bash, version .*\bmsys\b/i],
-    ['python', pythonRoots, /^Python 3\.\d+/],
-  ]) {
-    for (const directory of [...candidates, ...pathEntries]) {
-      const candidate = installedFile(path.join(directory, name + '.exe'));
-      if (!candidate || path.basename(candidate).toLowerCase() !== name + '.exe' ||
-        /[\\/]WindowsApps[\\/]/i.test(candidate)) continue;
-      if (name === 'bash') {
-        const match = /^(.*?)[\\/]((?:usr[\\/])?bin)[\\/]bash\.exe$/i.exec(candidate);
-        if (!match || !installedFile(path.join(match[1], 'cmd', 'git.exe')) ||
-          !installedFile(path.join(match[1], 'usr', 'bin', 'msys-2.0.dll'))) continue;
-      }
-      const version = winCommand(candidate, ['--version'], cwd).split(/\r?\n/, 1)[0];
-      assert.match(version, versionPattern, 'Unexpected Windows ' + name + ' interpreter version');
-      interpreters[name] = { path: candidate, version };
-      break;
-    }
-    assert(interpreters[name], 'Could not locate the Windows ' + name + ' consumer interpreter');
-  }
+  for (const name of ['bash', 'python']) interpreters[name] = findWindowsInterpreter(name, cwd);
   return interpreters;
 }
 

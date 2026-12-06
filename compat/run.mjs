@@ -14,8 +14,8 @@ const diagnose = selection.includes('--diagnose-w1');
 const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
 const diagnosticVariant = diagnose ? selection[1] : undefined;
 if (diagnose) {
-  assert(selection.length === 2 && selection[0] === '--diagnose-w1' && ['A', 'B', 'C'].includes(diagnosticVariant),
-    'Diagnostic selection requires exactly one of variants A, B or C');
+  assert(selection.length === 2 && selection[0] === '--diagnose-w1' && ['O', 'N', 'NB'].includes(diagnosticVariant),
+    'Diagnostic selection requires exactly one of variants O, N or NB');
   assert(runtime === 'macos/node20' && process.env.GITHUB_JOB === 'diagnose',
     'Diagnostic selection requires the macOS Node 20 diagnose job');
 }
@@ -119,7 +119,13 @@ const ordered = lifecycle ? caseIds : [...new Set(caseIds.flatMap(id => [
 if (diagnose) assert.deepEqual(ordered, selected, 'The diagnostic variants must all run exactly the three selected cases');
 let suite;
 try {
-  suite = lifecycle ? await openLifecycle(archive, digest, dependencies) : openSuite(archive, digest, dependencies, scratch);
+  const evidenceOptions = diagnose ? { measure: true } : undefined;
+  if (diagnosticVariant === 'O') {
+    const { regexOracle } = await import('./evidence-selfcheck.mjs');
+    evidenceOptions.makeMatcher = regexOracle;
+  }
+  suite = lifecycle ? await openLifecycle(archive, digest, dependencies)
+    : openSuite(archive, digest, dependencies, scratch, evidenceOptions);
 } catch (error) {
   console.error(error.message);
   process.exit(1);
@@ -215,6 +221,7 @@ try {
       transport: 'json', bytes: Buffer.from(JSON.stringify(diagnostics, null, 2) + '\n'),
     });
     const started = performance.now();
+    const metricsBefore = suite.evidenceMetrics?.();
     try {
       const measured = await runFixtureCase(async () => {
         for (const [source, labels] of sources) {
@@ -251,6 +258,13 @@ try {
       recordGaps(id);
       if ((spec.consumer || spec.consumerOnly) && !parser.layout) {
         recordGaps(id, [gapEntry(id, spec, '[fixture] Bound consumer snapshot absent', gaps.get(id).length)]);
+      }
+      if (metricsBefore) {
+        const after = suite.evidenceMetrics();
+        const delta = Object.fromEntries(Object.entries(after).map(([key, value]) => [key, value - metricsBefore[key]]));
+        fs.appendFileSync(path.join(destination, 'evidence-metrics.jsonl'), JSON.stringify({
+          test: id, elapsedMs: performance.now() - started, ...delta, literalsTotal: after.literals,
+        }) + '\n');
       }
     }
   }

@@ -93,7 +93,7 @@ export function noteRequestProgress(completed, snapshot) {
 }
 
 export function freshFixtureConnections() {
-  return currentCase.getStore()?.diagnosticVariant === 'B';
+  return currentCase.getStore()?.diagnosticVariant === 'NB';
 }
 
 export function startRequestStep(name) {
@@ -112,7 +112,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
   const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [], finished: false,
-    progress: sampleRequestProgress ? [] : null, diagnosticVariant, timings: diagnosticVariant === 'C' ? [] : null,
+    progress: sampleRequestProgress ? [] : null, diagnosticVariant, timings: diagnosticVariant ? [] : null,
     completedRequests: 0, started: performance.now() };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {

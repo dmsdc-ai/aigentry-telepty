@@ -20,6 +20,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Check evidence scrubber bytes
+        run: node compat/evidence-selfcheck.mjs
       - name: Prepare pristine tag and dependencies
         run: |
           test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
@@ -87,6 +92,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
+      - name: Check evidence scrubber bytes
+        run: node compat/evidence-selfcheck.mjs
       - name: Prepare pristine tag and dependencies
         shell: bash
         run: sh compat/prepare-native.sh
@@ -164,6 +171,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
+      - name: Check evidence scrubber bytes
+        run: node compat/evidence-selfcheck.mjs
       - name: Prepare pristine tag and dependencies
         run: sh compat/prepare-native.sh
       - name: Fetch pinned public consumer files
@@ -177,7 +186,7 @@ jobs:
           input="$RUNNER_TEMP/telepty-input"
           digest=$(cat "$input/subject.sha256")
           status=0
-          for variant in A B C; do
+          for variant in O N NB; do
             printf '\nVariant %s\n' "$variant"
             node compat/run.mjs "$evidence/subject.tgz" "$digest" "$input/dependencies/node_modules" \
               "$evidence/$variant" "$RUNNER_TEMP/telepty-consumer" --diagnose-w1 "$variant" || status=1
@@ -189,10 +198,10 @@ jobs:
           evidence="$RUNNER_TEMP/telepty-evidence"
           {
             printf '%s\n\n' '## Temporary macOS Node 20 diagnostics'
-            printf '%s\n' '| Case | A (control) | B (fresh connections) | C (control with timings) |' '| --- | --- | --- | --- |'
+            printf '%s\n' '| Case | O (old matcher) | N (new matcher) | NB (new matcher, fresh connections) |' '| --- | --- | --- | --- |'
             for id in CT-W1-006 CT-W1-007 CT-W1-008; do
               printf '| %s ' "$id"
-              for variant in A B C; do
+              for variant in O N NB; do
                 file="$evidence/$variant/results.jsonl"
                 result=
                 if [ -s "$file" ]; then
@@ -203,17 +212,28 @@ jobs:
               printf '|\n'
             done
             printf '\n%s\n\n' \
-              'If B passes a case that fails in A, that points to Node 20’s bundled client on macOS reusing a connection the daemon had already closed. The fix belongs in the harness.' \
-              'If B reproduces the same failure as A, connection reuse does not explain it. If A passes, the experiment did not reproduce the control failure.' \
-              'C measures the unchanged transport and shows which step stalled. Step indices and case-relative offsets in the C artifact locate the stall against the completed-request count.'
-            for id in CT-W1-006 CT-W1-007 CT-W1-008; do
-              body="$evidence/C/wire/case-diagnostics/$id/body"
-              if [ -s "$body" ]; then
-                printf 'Longest steps for %s\n\n' "$id"
-                jq -r '.longestRequestSteps[] | "- Step \(.index) \(.name), \(.elapsedMs) ms, starting after \(.completedRequests) completed HTTP requests at \(.offsetMs) ms"' "$body"
-                printf '\n'
+              'If O is slow and fails while N passes near the macOS Node 26 reference of 24–31 seconds for CT-W1-007, the scrubber caused the slowdown. The transport is identical in O and N.' \
+              'If N is still slow with low matcher time, the old matcher does not explain the residual slowdown. Compare total scrub time and request and inspection timings to locate the remaining cost.' \
+              'If only NB avoids the reset, connection reuse still matters after replacing the matcher. If O passes, the control did not reproduce the failure.'
+            printf '%s\n' '| Variant | Case | Case ms | New literals | Total literals | Scrubs | Register ms | Pattern ms | Replace ms | Total scrub ms | Request and inspection ms |' \
+              '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+            for variant in O N NB; do
+              metrics="$evidence/$variant/evidence-metrics.jsonl"
+              if [ ! -s "$metrics" ]; then
+                continue
               fi
+              for id in CT-W1-006 CT-W1-007 CT-W1-008; do
+                body="$evidence/$variant/wire/case-diagnostics/$id/body"
+                request_ms=0
+                if [ -s "$body" ]; then
+                  request_ms=$(jq '[.requestTimings[]?.elapsedMs] | add // 0' "$body")
+                fi
+                jq -r --arg id "$id" --arg variant "$variant" --arg ms "$request_ms" \
+                  'select(.test == $id) | "| \($variant) | \(.test) | \(.elapsedMs | round) | \(.literals) | \(.literalsTotal) | \(.scrubCalls) | \(.registerMs | round) | \(.buildMs | round) | \(.replaceMs | round) | \(.scrubMs | round) | \($ms) |"' \
+                  "$metrics"
+              done
             done
+            printf '\n%s\n' 'Total scrub time includes replacement and lazy pattern creation. The registration column also counts literals registered outside a scrub. The regex engine may compile on its first replacement.'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep diagnostic evidence
         if: always()
@@ -221,6 +241,24 @@ jobs:
         with:
           name: compat-diagnose-macos-node-20
           path: ${{ runner.temp }}/telepty-evidence
+
+  diagnose-windows-guard:
+    name: Temporary Windows guard diagnostics
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+      - name: Check evidence scrubber bytes
+        run: node compat/evidence-selfcheck.mjs
+      - name: Run independent Windows guard inspections
+        env:
+          COMPAT_NATIVE_RUNNER: hosted-disposable
+        run: node compat/diagnose-windows-guard.mjs
 
   lifecycle:
     runs-on: ubuntu-latest
@@ -235,6 +273,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Check evidence scrubber bytes
+        run: node compat/evidence-selfcheck.mjs
       - name: Prepare pristine tag and lock-pinned offline registry
         run: |
           set -euo pipefail

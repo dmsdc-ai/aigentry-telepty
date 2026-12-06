@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { checkCaseActive, freshFixtureConnections, noteRequestFailure, noteRequestProgress, ownCaseResource, requestSignal,
   startRequestStep } from './case-scope.mjs';
-import { evidenceSecrets } from './evidence.mjs';
+import { createEvidence } from './evidence.mjs';
 import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   macFixtureNetworkSnapshot, native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
@@ -166,14 +166,14 @@ function requireAdmittedSuite(suite) {
   checkSuiteRoot(admission.scratch);
 }
 
-export function openSuite(archive, digest, dependencyRoot, scratch) {
+export function openSuite(archive, digest, dependencyRoot, scratch, evidenceOptions) {
   checkSuiteRoot(scratch);
   assert.match(digest || '', /^[0-9a-f]{64}$/);
   const buildRoot = path.dirname(path.resolve(archive));
   const inputRoots = native ? [scratch, buildRoot, path.resolve(dependencyRoot)]
     : /^\/tmp\/compat-build\.[^/]+$/.test(buildRoot) ? [buildRoot] : [];
   const root = fs.mkdtempSync(native ? path.join(scratch, 'suite-') : '/tmp/telepty-compat-');
-  const evidence = evidenceSecrets(...[root, ...inputRoots].flatMap(scratchSpellings));
+  const evidence = createEvidence([root, ...inputRoots].flatMap(scratchSpellings), evidenceOptions);
   try {
     assert.equal(fs.realpathSync(root), root);
     const bytes = fs.readFileSync(archive);
@@ -767,7 +767,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       let requestHeaders = { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
       if (freshFixtureConnections()) {
-        // Every request to this fixture in variant B asks Undici to close its socket.
+        // Every request to this fixture in variant NB asks Undici to close its socket.
         requestHeaders = new Headers(requestHeaders);
         requestHeaders.set('connection', 'close');
       }
