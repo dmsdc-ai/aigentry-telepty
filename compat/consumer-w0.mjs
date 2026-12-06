@@ -382,7 +382,7 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
   }
 
   function atermFallback(result, sender, workspace, prompt) {
-    const script = consumerSource('bin/aterm', 'aigentry-aterm');
+    const script = consumerSource('bin/aterm', 'aterm');
     const inject = script.indexOf('\n    inject)');
     const startMarker = "python3 -c '\n";
     const start = script.indexOf(startMarker, inject) + startMarker.length;

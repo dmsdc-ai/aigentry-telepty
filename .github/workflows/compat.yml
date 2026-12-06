@@ -36,9 +36,11 @@ jobs:
             revision="$2"
             shift 2
             for file in "$@"; do
+              url="$base/$repository/$revision/$file"
+              printf 'Fetching %s\n' "$url"
               mkdir -p "$snapshot/$repository/$(dirname "$file")"
               curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-                "$base/$repository/$revision/$file" --output "$snapshot/$repository/$file"
+                "$url" --output "$snapshot/$repository/$file"
               test -s "$snapshot/$repository/$file"
             done
           }
@@ -78,7 +80,7 @@ jobs:
             templates/scaffold/hooks/claude/context-ref.sh
           fetch_files aigentry-deliberation 943a28fe7e8a1d9a5214c31609aa6a6452f84bb7 \
             lib/telepty.js
-          fetch_files aigentry-aterm 9dfbb8ec4129a809124aff1bd31291e22975c6a4 \
+          fetch_files aterm 9dfbb8ec4129a809124aff1bd31291e22975c6a4 \
             macos/Sources/AppDelegate.swift \
             bin/aterm
       - name: Run baseline controls twice in separate offline containers

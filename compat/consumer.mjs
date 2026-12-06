@@ -45,8 +45,8 @@ const sources = {
   'aigentry-devkit/install.ps1': '1074f57514cbd4c2846dfedcbc83274861dec5a97e1b9b9a087a4c2e8f5eb137',
   'aigentry-devkit/templates/scaffold/hooks/claude/context-ref.sh': 'c5712a3e8ac01cc40271137dfa798ac157bbe94d824bb331635b14ccab72b149',
   'aigentry-deliberation/lib/telepty.js': '9f37f6c6964153a05b7992d2b3b1fcf748618282b29c01531a5c39868909f6b2',
-  'aigentry-aterm/macos/Sources/AppDelegate.swift': '0832e34c795501f00f0b37d34979f3fceadbfcb4b7b95f6aa2a92b9f03c2825b',
-  'aigentry-aterm/bin/aterm': 'f197aac3b6326f0054010daac5961e9e277d2eb3d2a816bb47edc063fe8cdec1',
+  'aterm/macos/Sources/AppDelegate.swift': '0832e34c795501f00f0b37d34979f3fceadbfcb4b7b95f6aa2a92b9f03c2825b',
+  'aterm/bin/aterm': 'f197aac3b6326f0054010daac5961e9e277d2eb3d2a816bb47edc063fe8cdec1',
 };
 
 const layoutAdapter = String.raw`
