@@ -32,7 +32,7 @@
       "I1-CLI-175",
       "I1-CLI-253"
     ],
-    "asserts": "Clear-strand validates each option and separator locally and emits the exact JSON 404 refusal for an absent session.",
+    "asserts": "Clear-strand validates the CLI options and reports an absent session, three restored-strand identity mismatches and a persisted clear.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -42,9 +42,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-7, I1-CLI-171, I1-CLI-172, I1-CLI-173, I1-CLI-174, I1-CLI-175 — The successful and wrong-bound-identity cases need a fixture that creates a live owner, strands its composer, and retains the matching stranding evidence."
-    ]
+    "gaps": []
   },
   "CT-W2C-003": {
     "rows": [
@@ -55,7 +53,7 @@
       "I1-CLI-182",
       "I1-CLI-251"
     ],
-    "asserts": "Readiness and wait-ready emit exact text and closed JSON for a mailbox and distinguish zero, positive and invalid wait arguments.",
+    "asserts": "Mailbox and argument refusals, live owner unknown, wait timeout, and qualified composer readiness after the CLI fills the last waiter slot.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -65,9 +63,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-12, I1-CLI-13, I1-CLI-180, I1-CLI-181, I1-CLI-182, I1-CLI-251 — A reproducible owner/composer fixture with qualified ready evidence, a delayed transition and an observable timeout is needed. The existing mailbox is immediately unsupported."
-    ]
+    "gaps": []
   },
   "CT-W2C-004": {
     "rows": [
@@ -194,7 +190,7 @@
       "I1-CLI-46",
       "I1-CLI-47"
     ],
-    "asserts": "Interaction observe and receipt emit exact unavailable/absent JSON. Act rejects malformed and wrong-owner requests with exact local JSON.",
+    "asserts": "Local interaction refusals and captured-selector observe, act and durable receipt.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -204,16 +200,14 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-45, I1-CLI-46, I1-CLI-47 — A measured current-frame provider with a supported interaction profile and a reproducible action is needed to generate a real durable receipt."
-    ]
+    "gaps": []
   },
   "CT-W2C-011": {
     "rows": [
       "I1-CLI-48",
       "I1-CLI-186"
     ],
-    "asserts": "Read literal client and owner schemas and store states, including the unresolved transaction result.",
+    "asserts": "Ledger status schemas and unresolved and committed transaction lookup. The committed lookup reads the transaction ID from the inventoried ledger segment file (I1-FILE-18) and depends on its hash-framed JSONL layout and begin-frame fields (src/session-store/ledger-format.js:53–58; src/session-store/ledger-owner.js:839).",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -223,9 +217,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-186 — A known committed transaction needs a fixture that yields its transaction ID through an allowed observation. The successful inject and v3 export expose the injection ID. The export omits the receipt table, which resolve indexes by transaction ID (src/session-store/ledger-owner.js:1094–1117)."
-    ]
+    "gaps": []
   },
   "CT-W2C-012": {
     "rows": [
@@ -313,7 +305,7 @@
     "rows": [
       "I1-CLI-265"
     ],
-    "asserts": "Forced immediate submit on an explicit HTTP fixture peer reports exact bridge handoff and unknown consumption; the bound classifier returns unknown when mounted (I2-30).",
+    "asserts": "Forced immediate and legacy owner submits emit their exact transport wording and classify as unknown.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -323,9 +315,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-265 — A non-immediate owner protocol fixture is needed to elicit the legacy transport wording live."
-    ],
+    "gaps": [],
     "consumer": true
   },
   "CT-W2C-017": {
@@ -351,7 +341,7 @@
     "rows": [
       "I1-CLI-40"
     ],
-    "asserts": "CT-INT-2 tag control for explicit local/HTTP attach and PTY-driven picker. Pin title, complete banner, and picker selection.",
+    "asserts": "Attach title, banner and PTY picker, plus public header and query upgrades and stale/current owner DELETE ordering.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -361,9 +351,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-40 — CT-INT-2's carrier and owner DELETE matrix needs instrumentation that observes handshake carrier choice and owner DELETE ordering; explicit local/HTTP attach and the picker are covered."
-    ]
+    "gaps": ["[fixture] I1-CLI-40 — Observing which carrier the real attach CLI presents needs the constructed-responder CLI admission and raw upgrade request."]
   },
   "CT-W2C-019": {
     "rows": [
@@ -413,7 +401,7 @@
       "I1-CLI-196",
       "I1-CLI-197"
     ],
-    "asserts": "Persist all report fields and defaults, compare status and exact validation errors, and assert the SSH-target report refusal.",
+    "asserts": "Report fields and defaults, status and exact validation and SSH-target refusal, plus rendered output, silence and repeated errors.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -423,9 +411,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-53 — Additional activity renderings need a calibrated input fixture producing the specific output, silence and repeated-error observations."
-    ]
+    "gaps": []
   },
   "CT-W2C-022": {
     "rows": [

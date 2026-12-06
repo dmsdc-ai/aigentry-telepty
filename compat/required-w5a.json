@@ -244,15 +244,13 @@
       "I1-CLI-255",
       "I1-CONFIG-21"
     ],
-    "asserts": "Approval file parser, literal payload and no-enter binding, expiry, outer file and signature shape refusals, and accepted parsing through the daemon's disconnected-owner refusal.",
+    "asserts": "Approval file parser, literal payload and no-enter binding, local refusals, disconnected owner, approved delivery and wrong-signature and spent-proof refusals.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] Successful owner delivery and cryptographic signature rejection on a live enrolled owner need a protected wrapped-owner fixture."
-    ]
+    "gaps": []
   },
   "CT-W5A-014": {
     "rows": [

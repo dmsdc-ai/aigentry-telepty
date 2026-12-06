@@ -36,10 +36,8 @@
         "I1-CLI-270"
       ],
       "implementation": "tag-wire",
-      "asserts": "Ready and parked sends, missing local ID, file-token and environment-token refusal paths, and blocked peer lane",
-      "gaps": [
-        "[fixture] WX-5 now includes isolated lock and persistence refusals. A deterministic queue timeout and other independently reachable refusal paths are pending. The SSH shape remains a constructed control."
-      ],
+      "asserts": "Ready and parked sends, missing ID, file-token and environment-token refusals, blocked peer lane, invalid prompt and a scripted-owner queue timeout through HTTP and CLI.",
+      "gaps": [],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -773,11 +771,9 @@
         "I1-CLI-265"
       ],
       "implementation": "consumer",
-      "asserts": "Bound classifier sees live immediate, bootstrap timeout, failed submit, and lost connection plus labelled constructed branches",
+      "asserts": "Bound classifier on live immediate, legacy queued/consumed/unobservable, bootstrap timeout, failed submit and lost connection. Protected HTTP submit refusal and labelled constructed controls.",
       "consumerOnly": true,
-      "gaps": [
-        "[fixture] Legacy queued/consumed/unobservable wording and the typed HTTP submit refusal still need live captures."
-      ],
+      "gaps": [],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",

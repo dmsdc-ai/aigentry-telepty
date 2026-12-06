@@ -847,6 +847,38 @@ export const casesW5A = {
       write(daemon.state, 'approval.json', valid);
       fs.chmodSync(file, 0o644);
       await check('public-mode', 'UNSAFE_APPROVAL_FILE');
+
+      const { scriptedOwner } = await import('./owner.mjs');
+      const owner = await scriptedOwner(daemon, target, row, capture, 'w5a/approval-file/live');
+      assert.equal(owner.binding.input_generation, 1);
+      owner.send({ type: 'ready' });
+      await until(async () => {
+        const detail = await daemon.request('/api/sessions/' + target);
+        return detail.status === 200 && detail.json().ready === true;
+      }, 'approved owner to clear its bootstrap gate');
+      const live = await daemon.request(challengeRoute, { method: 'POST', body: request });
+      assert.equal(live.status, 200);
+      const approval = live.json().approval;
+      daemon.registerSecret(approval.nonce);
+      daemon.registerSecret(approval.daemon_challenge);
+      assert.equal(approval.epoch, row.session_epoch);
+      assert.equal(approval.owner_generation, owner.binding.owner_generation);
+      capture('w5a/approval-file/live-challenge', live);
+      const signedBytes = Buffer.from(JSON.stringify(approval));
+      const otherSigner = authority(suite);
+      const bad = daemon.registerSecret(sign(null, signedBytes, otherSigner.privateKey).toString('base64url'));
+      const good = daemon.registerSecret(sign(null, signedBytes, signer.privateKey).toString('base64url'));
+      fs.chmodSync(file, 0o600);
+      write(daemon.state, 'approval.json', { document: approval, signature: bad });
+      await check('wrong-signer', 'APPROVAL_DENIED');
+      write(daemon.state, 'approval.json', { document: approval, signature: good });
+      assert.equal(await cli(daemon, capture, 'approval-file/approved', command), line({ success: true,
+        strategy: 'external_approved_owner_write', submit: 'skipped' }));
+      const frame = await owner.receive('inject');
+      assert.equal(frame.data, payload.join(' '));
+      assert.equal(frame.part, 'body');
+      await check('spent-proof', 'APPROVAL_DENIED');
+      assert.deepEqual(owner.frames.filter(item => item.type === 'inject'), [frame]);
       await daemon.verify();
     });
   },

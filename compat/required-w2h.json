@@ -56,9 +56,9 @@
   },
   "CT-W2H-010": {
     "rows": ["I1-HTTP-35"],
-    "asserts": "Clear-strand closed result: blind 415, five 400 shape refusals and 404, identified 409 not_stranded with real epoch and echoed basis, one operator-clear audit line",
+    "asserts": "Clear-strand closed result, blind and identified refusals, operator-clear audit, restored-strand identity refusals and persisted clear.",
     "implementation": "tag-wire",
-    "gaps": ["[fixture] The cleared stage and the identity-mismatch refusals need a stranded composer; missing means: a constructed private sessions.json carrying a persisted strand with the registration's own epoch and verifier, restored at start (src/protocol/bound-inject.js:184-224; src/session-store/persistence.js:79-84,258-261), then a bearer reclaim by a scripted owner"],
+    "gaps": [],
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W2H-011": {
@@ -148,9 +148,9 @@
   },
   "CT-W2H-025": {
     "rows": ["I1-WS-1", "I1-WS-9", "I1-WS-10"],
-    "asserts": "Owner claim with owner, owner_pid and command (owner_token incl. input_policy guarded and input generation 1, published row), viewer relay of output, viewer input and resize to the owner with the two ws-viewer audit lines, ring replay, implicit owner on a plain connect, 4001 replacement with a new generation, owner heartbeat as published by diagnostics, 4003 unauthenticated claim, credentialed claim binding the registered epoch",
+    "asserts": "Owner claim, viewer relay and audit, replay and replacement, heartbeat, bearer-bound epoch, generation-bound bridge queue and committed receipt.",
     "implementation": "tag-wire",
-    "gaps": ["[fixture] Owner bridge_queue and bridge_receipt frames: missing means is a scripted owner emitting a generation-bound queue report and a receipt for an observed frame, read back through diagnostics or the ledger (src/transport/websocket.js:142-154,612; src/mailbox/bridge-stage.js:14-55); a positive handoff_ack additionally needs a strict-owner fixture entry (src/transport/websocket.js:605-609)"],
+    "gaps": ["[fixture] Positive handoff_ack needs the strict-owner enrollment fixture (src/transport/websocket.js:605–609)."],
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W2H-026": {
@@ -167,9 +167,9 @@
   },
   "CT-W2H-028": {
     "rows": ["I1-HTTP-1", "I1-HTTP-2", "I1-HTTP-3", "I1-HTTP-4", "I1-HTTP-5", "I1-HTTP-67"],
-    "asserts": "Interaction read unbound and bound, six interaction refusals, a persisted refused receipt through a fixture-owned owner with receipt read, replay and payload conflict, healthy ledger status fields, txn lookup and length bound, export path refusals, export answer and file",
+    "asserts": "Interaction views and refusals, retained refused and written receipts, captured-selector dispatch, ledger status and export.",
     "implementation": "tag-wire",
-    "gaps": ["[fixture] A written interaction receipt: missing means is a scripted owner that attaches the captured-selector profile and feeds its measured VT stream with stream ID, dimensions and offsets (src/transport/websocket.js:620-635,649-655; src/vt/captured-selector.js:4-76), then answers the dispatched interaction with a correlated receipt (daemon.js:782-793; src/interaction.js:201-235)"],
+    "gaps": [],
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W2H-029": {

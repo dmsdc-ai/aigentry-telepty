@@ -221,6 +221,76 @@ export const cases = {
         observeSend('tracking-' + label, result, 'refused_definite');
       });
     }
+    await using(suite, { prepare({ env }) { env.TELEPTY_SUBMIT_QUEUE_TIMEOUT_MS = '1'; } }, async daemon => {
+      const { readyOwner } = await import('./owner.mjs');
+      const sid = 'wx5-queue-owner';
+      const options = { command: 'ssh', ssh_remote: { target: 'fixture.invalid', port: 22, agent: null, remote_cwd: null,
+        uri: 'ssh://fixture.invalid', persistent: false, resume_requested: false, identity: 'operator_declared',
+        version_status: 'unsupported', remote_shell: 'posix' } };
+      capture('WX-5/queue-registration', { stdout: JSON.stringify(options), stderr: '', rc: null }, 'constructed');
+      const registration = await register(daemon, sid, options);
+      const owner = await readyOwner(daemon, sid, registration, capture, 'WX-5/queue');
+      const dispatch = body => daemon.request(session(sid, '/inject'), { method: 'POST', body });
+      const invalid = await dispatch({ prompt: 17 });
+      capture('WX-5/invalid-prompt', invalid);
+      assert.deepEqual(response(invalid, 400), { success: false, code: 'INVALID_REQUEST', error: 'prompt is required' });
+      owner.send({ type: 'ssh_state', generation: 1, phase: 'ready', reason: 'fixture' });
+      await until(async () => response(await daemon.request(session(sid))).ssh?.phase === 'ready', 'scripted SSH owner ready');
+      const first = { prompt: 'barrier holder', no_enter: false, exact_target: true };
+      const second = { prompt: 'barrier waiter', no_enter: true, exact_target: true };
+      capture('WX-5/queue-input', { stdout: JSON.stringify([first, second]), stderr: '', rc: null }, 'constructed');
+      const receiptBudget = 'precondition: receipt window (3000 ms) elapsed before the scripted owner acknowledged a write';
+      let holderReply;
+      const pending = dispatch(first);
+      pending.then(result => { holderReply = result; }, () => {});
+      const checkReceiptWindow = () => {
+        if (holderReply?.status === 504 && holderReply.json().code === 'SSH_WRITE_UNCONFIRMED') {
+          capture('WX-5/queue-holder-receipt-expired', holderReply);
+          assert.fail(receiptBudget);
+        }
+      };
+      const received = await owner.receive('ssh_inject');
+      assert.equal(received.data, first.prompt);
+      // The socket frame proves the holder is waiting for its 3000 ms receipt deadline. We send
+      // no receipt until both 1 ms waiters answer. The tag rechecks the queue deadline at admission
+      // even if a stalled loop runs the holder's overdue receipt timer first.
+      const [refused, cli] = await Promise.all([dispatch(second), daemon.cli(['inject', sid, 'barrier CLI waiter'])]);
+      capture('WX-5/queue-timeout', refused);
+      capture('WX-5/queue-timeout-cli', cli);
+      checkReceiptWindow();
+      assert.equal(owner.frames.filter(frame => frame.type === 'ssh_inject').length, 1, receiptBudget);
+      const error = 'Earlier submits on this session did not clear within 1 ms; nothing was written. Retry.';
+      assert.equal(check(cli, 1), '');
+      assert.equal(text(cli.stderr), `❌ [QUEUE_TIMEOUT] ${error}\n`);
+      const refusal = response(refused, 503);
+      assert.match(refusal.inject_id, new RegExp(`^${uuid}$`));
+      assert(Number.isSafeInteger(refusal.queue_wait_ms) && refusal.queue_wait_ms >= 1);
+      assert.deepEqual(refusal, { success: false, code: 'QUEUE_TIMEOUT', error, inject_id: refusal.inject_id,
+        tracking_state: 'unavailable', queue_wait_ms: refusal.queue_wait_ms, text_written: false, text_bytes_written: null,
+        bytes_written: null, retry_safe: false });
+      const acknowledge = frame => owner.send({ type: 'ssh_write_receipt', request_id: frame.request_id,
+        generation: frame.generation, stage: 'written' });
+      owner.send({ type: 'ssh_state', generation: 1, phase: 'awaiting_submit', reason: 'fixture' });
+      acknowledge(received);
+      await until(() => {
+        checkReceiptWindow();
+        return owner.frames.filter(frame => frame.type === 'ssh_inject').length >= 2;
+      }, 'queued owner submit frame');
+      const enter = await owner.receive('ssh_inject');
+      assert.equal(enter.data, '\r');
+      assert.equal(enter.generation, received.generation);
+      assert.notEqual(enter.request_id, received.request_id);
+      acknowledge(enter);
+      const accepted = await pending;
+      checkReceiptWindow();
+      capture('WX-5/queue-holder', accepted);
+      const success = response(accepted);
+      assert.match(success.inject_id, new RegExp(`^${uuid}$`));
+      assert.deepEqual(success, { success: true, inject_id: success.inject_id, strategy: 'ssh_bridge', submit: 'written',
+        exact_target: true, session_id: sid });
+      assert.deepEqual(owner.frames.filter(frame => frame.type === 'ssh_inject'), [received, enter]);
+      assert.equal((await daemon.verify()).instance_id, daemon.identity.instance_id);
+    });
   },
 
   async 'CT-FIX-02'({ suite, capture }) {
@@ -1143,6 +1213,54 @@ Object.assign(cases, {
       assert.match(check(result, 1), /^   inject_id: /m);
       assert.match(text(result.stderr), /^⚠️  Submit failed: Could not reach http:\/\/127\.0\.0\.1:\d+ — [^\n]+\n$/);
       assert.equal(decision(result), 'failed');
+    });
+    await using(suite, {}, async daemon => {
+      const { readyOwner } = await import('./owner.mjs');
+      for (const [label, prompt, expected] of [
+        ['queued', 'fixture body waiting in the composer', 'queued'],
+        ['consumed', 'fixture body beginning a new turn', 'consumed'],
+        ['unobservable', 'short body', 'unknown'],
+      ]) {
+        const id = `submit-${label}`;
+        const registration = await register(daemon, id, { command: 'claude' });
+        const owner = await readyOwner(daemon, id, registration, capture, `WX-5/${id}`);
+        const busy = label !== 'consumed';
+        owner.send({ type: 'output', data: busy ? 'Thinking\n' : '\x1b]133;A\x07' });
+        await until(async () => {
+          const state = response(await daemon.request(session(id, '/state'))).activity_observation;
+          return busy ? state.kind === 'busy_indicator_pattern_observed' && state.duration_ms >= 250
+            : state.kind === 'osc_133_a_or_b_observed';
+        }, `initial ${label} composer state`);
+        const pending = daemon.cli(['inject', '--submit', '--submit-retry', '0', '--from', 'orchestrator', id, prompt]);
+        const first = await owner.receive('inject');
+        assert.equal(first.data, '\x1b[200~' + prompt + '\x1b[201~');
+        assert.equal((await owner.receive('inject')).data, '\r');
+        owner.send({ type: 'output', data: label === 'queued' ? `${prompt}\nThinking\n`
+          : label === 'consumed' ? 'fixture new output\n' : 'Thinking\n' });
+        const result = await pending;
+        capture(`WX-5/${id}-cli`, result);
+        const injectId = injected(result, id);
+        assert.equal(first.inject_id, injectId);
+        assert.equal(text(result.stderr), '');
+        const prefix = `✅ Context injected successfully into '\x1b[36m${id}\x1b[0m'.\n   inject_id: ${injectId}\n`;
+        const stdout = text(result.stdout);
+        assert(stdout.startsWith(prefix));
+        const submit = stdout.slice(prefix.length).replace(/ \[gate [1-9]\d*ms\]/, '');
+        const tail = busy ? ' (dispatched-after-gate-timeout)' : '';
+        const expectedLine = label === 'queued'
+          ? `⚠️  Submitted via pty_cr${tail}, but recipient is BUSY — text QUEUED, NOT consumed as a new turn. It will be processed after the current turn ends; if a reply is expected, fall back to pulling the recipient's state.\n`
+          : label === 'consumed' ? '✅ Submitted via pty_cr — consumed as a new turn.\n'
+            : `✅ Submitted via pty_cr${tail} (consumption=unknown — delivered to PTY; turn-consumption not observable).\n`;
+        assert.equal(submit, expectedLine);
+        assert.equal(decision(result), expected);
+      }
+      const { publicKey } = generateKeyPairSync('ed25519');
+      const public_key_spki = daemon.registerSecret(publicKey.export({ type: 'spki', format: 'pem' }));
+      await register(daemon, 'submit-protected', { external_approval_policy: { public_key_spki } });
+      const result = await daemon.request(session('submit-protected', '/submit'), { method: 'POST', body: { force: true } });
+      capture('WX-5/submit-live-protected-refusal', result);
+      assert.deepEqual(response(result, 403), { success: false, httpStatus: 403, code: 'EXTERNAL_APPROVAL_REQUIRED', bytes_written: 0,
+        error: 'This protected session requires an external signature through the supported inject ingress.' });
     });
   },
 });

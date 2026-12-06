@@ -1035,6 +1035,12 @@ export const casesW2H = {
         kind: 'operator-clear', source: 'clear-strand-v1', to: 'clear-target', payload_bytes: 0, delivery_result: 'refused:not_stranded' });
       assert.equal(response(await daemon.request('/api/injects')).injects.length, 1, 'Blind refusals write no audit line');
     });
+    const { exerciseStrandClear } = await import('./owner.mjs');
+    await exerciseStrandClear(suite, capture, 'w2h/clear/owner', async (daemon, id, label, request, status) => {
+      const result = await post(daemon, session(id, '/clear-strand-v1'), request);
+      record(`W2H/clear-owner-${label}`, result);
+      return response(result, status);
+    });
   },
 
   // I1-HTTP-80 (tag control for CT-AC-3): every guard branch of the peer lane on POST /inject, exact queue
@@ -1877,6 +1883,50 @@ export const casesW2H = {
       const { claim: proven } = await claimOwner(owned, daemon, 'ws-registered', registered);
       assert.deepEqual(omit(proven.interaction_binding, ['owner_generation']), { sid: 'ws-registered', session_epoch: registered.session_epoch,
         credential_generation: 1, input_generation: 1, geometry_generation: 0, surface_id: 'ws-registered' });
+
+      const { scriptedOwner } = await import('./owner.mjs');
+      const id = 'bridge-stage-owner';
+      const registration = await register(daemon, id);
+      const bridge = await scriptedOwner(daemon, id, registration, capture, 'w2h/bridge-stage');
+      const queue = { pending: 1, in_flight: 0, oldest_age_ms: 0, phase: 'waiting', reason: 'fixture',
+        first_ready_observed: true, ready_source: 'tail', vt: 'fixture', bridge_version: null, bridge_code_digest: null };
+      bridge.send({ type: 'ready' });
+      bridge.send({ type: 'bridge_queue', schema: 1, owner_generation: bridge.binding.owner_generation, ...queue });
+      const detail = await until(async () => {
+        const result = await daemon.request(session(id));
+        const view = response(result);
+        return view.ready && view.bridge_queue && result;
+      }, 'bridge queue visible with ready owner');
+      record('W2H/bridge-stage-queue', detail);
+      const view = detail.json();
+      assert.equal(view.bridge_receipts, 'supported');
+      format(view.bridge_queue.observed_at, isoRe, 'bridge queue observed_at');
+      assert.deepEqual(omit(view.bridge_queue, ['observed_at']), { ...queue, source: 'bridge_report' });
+      assert.deepEqual(view.transport.bridge_queue, view.bridge_queue);
+      await ledgerHealthy(daemon);
+      const delivered = await post(daemon, session(id, '/inject'), { prompt: 'bridge receipt control', no_enter: true, from: 'orchestrator' });
+      record('W2H/bridge-stage-inject', delivered);
+      const inject = response(delivered);
+      assert.equal(inject.success, true);
+      const frame = await bridge.receive('inject');
+      assert.deepEqual(pick(frame, ['data', 'part', 'inject_id', 'owner_generation']), { data: 'bridge receipt control',
+        part: 'body', inject_id: inject.inject_id, owner_generation: bridge.binding.owner_generation });
+      const receipt = { daemon_msg_id: frame.daemon_msg_id, inject_id: frame.inject_id, part: frame.part,
+        bridge_msg_id: 'compat-receipt', stage: 'pty_written', reason: null, certainty: 'written',
+        bridge_seq: 1, at_ms: 0, clock: 'bridge_wall', owner_generation: bridge.binding.owner_generation };
+      bridge.send({ type: 'bridge_receipt', schema: 1, ...receipt });
+      const observed = await until(async () => {
+        const result = await daemon.request(`/api/inject-observations/${inject.inject_id}`);
+        return response(result).observations?.some(item => item.kind === 'bridge_receipt') && result;
+      }, 'committed owner bridge receipt');
+      record('W2H/bridge-stage-receipt', observed);
+      const observedBody = observed.json();
+      const observedReceipt = observedBody.observations.find(item => item.kind === 'bridge_receipt');
+      const { inject_id, at_ms, ...fields } = receipt;
+      assert.equal(observedBody.inject_id, inject_id);
+      assert.deepEqual(pick(observedReceipt, [...Object.keys(fields), 'kind', 'trigger', 'bridge_at_ms']),
+        { ...fields, kind: 'bridge_receipt', trigger: 'pty_written:body', bridge_at_ms: at_ms });
+      assert.deepEqual(pick(observedBody, ['terminal', 'completion_fact']), { terminal: false, completion_fact: null });
     }));
   },
 
@@ -2147,6 +2197,24 @@ export const casesW2H = {
       assert.deepEqual(response(await daemon.request(session('ia', '/interaction/receipts/a2')), 404), R('wrong_owner'));
       assert.deepEqual(response(await act('ia-owned', request), 409), receipt, 'A replay returns the stored receipt');
       assert.deepEqual(response(await act('ia-owned', { ...request, value: 'escape' }), 409), R('payload_conflict'));
+
+      const { scriptedOwner, writtenInteraction } = await import('./owner.mjs');
+      const registration = await register(daemon, 'ia-measured', { command: 'claude' });
+      const owner = await scriptedOwner(daemon, 'ia-measured', registration, capture, 'w2h/interaction/live');
+      await writtenInteraction(owner, capture, 'w2h/interaction/live', async () => {
+        const result = await daemon.request(session('ia-measured', '/interaction'));
+        const observation = response(result);
+        if (observation.available) record('W2H/interaction-live-observe', result);
+        return observation;
+      }, async request => {
+        const result = await act('ia-measured', request);
+        record('W2H/interaction-live-act', result);
+        return response(result);
+      }, async action => {
+        const result = await daemon.request(session('ia-measured', `/interaction/receipts/${action}`));
+        record('W2H/interaction-live-receipt', result);
+        return response(result);
+      });
     }));
   },
 

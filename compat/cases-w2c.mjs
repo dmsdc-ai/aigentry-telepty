@@ -318,6 +318,16 @@ export const casesW2C = {
         transport: 'refused', reason: 'session_not_found', http_status: 404, result,
       }));
     });
+    const { exerciseStrandClear } = await import('./owner.mjs');
+    await exerciseStrandClear(suite, capture, 'w2c/clear/owner', async (daemon, id, label, request, status) => {
+      const result = parseJson(await command(daemon, capture, `w2c/clear/owner-${label}`, ['clear-strand-v1',
+        '--from', request.from, '--expected-epoch', request.expected_epoch,
+        '--expected-owner-generation', request.expected_owner_generation, '--stranded-inject-id',
+        request.stranded_inject_id ?? 'none', '--basis', request.basis, '--', id], status === 200 ? 0 : 1));
+      assert.deepEqual(result, { transport: status === 200 ? 'cleared' : 'refused', reason: result.result.reason,
+        http_status: status, result: result.result });
+      return result.result;
+    });
   },
 
   async 'CT-W2C-003'({ suite, capture }) {
@@ -346,6 +356,68 @@ export const casesW2C = {
         ['too-large', 'wait-ready', ['--timeout-ms', '30001']], ['extra', 'readiness', ['extra']],
       ]) assert.equal(await command(daemon, capture, `w2c/readiness/${label}`, [verb, sid, '--json', ...args], 1),
         jsonLine({ ready: false, status: 'error', reason: usage }));
+
+      const { scriptedOwner } = await import('./owner.mjs');
+      const liveId = 'readiness-owner';
+      const registration = await register(daemon, liveId, { command: 'claude' });
+      const owner = await scriptedOwner(daemon, liveId, registration, capture, 'w2c/readiness/live');
+      assert.equal(owner.binding.input_generation, 1);
+      const check = (output, timeout, expected) => {
+        const { sampled_at, waited_ms, ...stable } = parseJson(output);
+        assert.match(sampled_at, iso);
+        assert(Number.isSafeInteger(waited_ms) && waited_ms >= timeout);
+        if (expected.ready) {
+          assert.match(stable.observed_at, iso);
+          assert.deepEqual(stable, { ...expected, observed_at: stable.observed_at });
+        } else {
+          assert.deepEqual(stable, expected);
+        }
+      };
+      const unknown = { schema: 'telepty.readiness/v1', session_id: liveId, machine_id: daemon.identity.machine_id,
+        session_epoch: registration.session_epoch, owner_generation: owner.binding.owner_generation,
+        ready: false, status: 'unknown', reason: 'no_current_composer_evidence', observed_at: null,
+        source: null, completion_fact: null, terminal: false };
+      check(await command(daemon, capture, 'w2c/readiness/live-unknown', ['readiness', liveId, '--json']), 0, unknown);
+      check(await command(daemon, capture, 'w2c/readiness/live-timeout',
+        ['wait-ready', liveId, '--timeout-ms', '200', '--json'], 1), 200, { ...unknown, status: 'timeout',
+        reason: 'composer_wait_timed_out', last_reason: unknown.reason });
+      const capacity = 32;
+      const held = Promise.allSettled(Array.from({ length: capacity - 1 }, () =>
+        daemon.request(pathFor(liveId, '/handshake?timeout_ms=10000'))));
+      const qualify = () => owner.send({ type: 'ready', ready_kind: 'composer_surface_observed', detector: 'compat', cli_key: 'claude' });
+      let waiter;
+      try {
+        waiter = await daemon.cliStart(['wait-ready', liveId, '--timeout-ms', '5000', '--json']);
+        assert(registration.session_epoch !== 'compat-probe-other-epoch');
+        const full = await until(async () => {
+          // A mismatched epoch returns 409 immediately if admitted. The probe never parks
+          // in the last slot, so its 429 proves that the CLI is the remaining waiter.
+          const probe = await daemon.request(pathFor(liveId, '/handshake?timeout_ms=1&session_epoch=compat-probe-other-epoch'));
+          if (probe.status === 429) return probe;
+          check(jsonLine(body(probe, 409)), 0, { ...unknown, status: 'changed', reason: 'session_instance_changed' });
+          return false;
+        }, 'CLI wait-ready to fill the last readiness slot', 4000);
+        capture('w2c/readiness/wait-capacity', full);
+        assert.deepEqual(body(full, 429), { ready: false, status: 'busy', reason: 'readiness_wait_capacity' });
+      } finally {
+        try { qualify(); } finally { await held; }
+      }
+      const result = { ...await closed(waiter, 'wait-ready after owner qualification'), stdout: waiter.stdout, stderr: waiter.stderr };
+      capture('w2c/readiness/live-ready', result);
+      assert.equal(result.rc, 0);
+      assert.equal(result.signal, null);
+      assert.equal(text(result.stderr), '');
+      const ready = { ...unknown, ready: true, status: 'ready', reason: 'qualified_composer_observed',
+        source: 'owner_bridge', detector: 'compat', cli_key: 'claude' };
+      check(text(result.stdout), 1, ready);
+      const { observed_at } = parseJson(text(result.stdout));
+      for (const [index, outcome] of (await held).entries()) {
+        assert.equal(outcome.status, 'fulfilled', 'Held readiness request completed');
+        capture(`w2c/readiness/held-${index + 1}`, outcome.value);
+        body(outcome.value, 200, 'Held readiness request released');
+        check(text(outcome.value.bytes), 1, ready);
+        assert.equal(outcome.value.json().observed_at, observed_at, 'Waiters observed the same owner transition');
+      }
     });
   },
 
@@ -651,6 +723,22 @@ export const casesW2C = {
       capture('w2c/interaction/constructed-act', { stdout: input, stderr: '', rc: null }, 'constructed');
       assert.equal(await cli('wrong-owner', ['act', input], 1,
         jsonLine({ ...refusedInteraction('invalid_request'), detail: 'wrong_owner' })), '');
+
+      const { scriptedOwner, writtenInteraction } = await import('./owner.mjs');
+      const liveId = 'interaction-live';
+      const registration = await register(daemon, liveId, { command: 'claude' });
+      const owner = await scriptedOwner(daemon, liveId, registration, capture, 'w2c/interaction/live');
+      const run = (label, args) => command(daemon, capture, `w2c/interaction/${label}`,
+        ['session', 'interaction', liveId, ...args]);
+      await writtenInteraction(owner, capture, 'w2c/interaction/live', async () => {
+        const observed = await daemon.cli(['session', 'interaction', liveId, 'observe']);
+        const view = parseJson(String(observed.stdout));
+        assert.equal(String(observed.stderr), '');
+        assert.equal(observed.rc, view.available ? 0 : 1);
+        if (view.available) capture('w2c/interaction/live-observe', observed);
+        return view;
+      }, async request => parseJson(await run('live-act', ['act', JSON.stringify(request)])),
+      async action => parseJson(await run('live-receipt', ['receipt', action])));
     });
   },
 
@@ -684,6 +772,30 @@ export const casesW2C = {
       }
       assert.equal(await command(daemon, capture, 'w2c/ledger/txn-required', ['ledger', 'status', '--txn'], 1,
         '❌ Usage: telepty ledger status [--txn <id>] | export-v3 --out <file> | unlock --confirm\n'), '');
+
+      const sid = 'txn-mailbox';
+      await register(daemon, sid, { delivery_type: 'mailbox' });
+      const delivery = await enqueue(daemon, sid, 'commit transaction control', { from: 'orchestrator' });
+      assert.match(delivery.inject_id, uuid);
+      const directory = path.join(daemon.home, '.config', 'aigentry-telepty', 'tracked-injections.json', 'segments');
+      const matches = [];
+      for (const name of fs.readdirSync(directory)) {
+        assert.match(name, /^\d+-\d+\.jsonl$/);
+        const bytes = fs.readFileSync(path.join(directory, name), 'utf8');
+        for (const row of bytes.slice(0, bytes.lastIndexOf('\n') + 1).trimEnd().split('\n').filter(Boolean)) {
+          const [json, hash] = row.split('\t');
+          assert.equal(hash, sha256(json).slice(0, 16));
+          const frame = parseJson(json);
+          if (frame.t === 'begin' && frame.id === delivery.inject_id) matches.push(frame);
+        }
+      }
+      assert.equal(matches.length, 1);
+      const [{ txn, epoch, seq, id }] = matches;
+      assert.equal(typeof txn, 'string');
+      const output = await command(daemon, capture, 'w2c/ledger/txn-committed', ['ledger', 'status', '--txn', txn]);
+      const report = parseJson(output);
+      assert.equal(output, pretty(report));
+      assert.deepEqual(report.txn, { txn, outcome: 'committed', pos: { epoch, seq }, kind: 'begin', id });
     });
   },
 
@@ -843,6 +955,22 @@ export const casesW2C = {
         if (submitOutcome) assert.equal(submitOutcome({ stdout, stderr: '', rc: 0 }), 'unknown');
       }, { sharedToken: peer.token });
     });
+    await using(suite, async daemon => {
+      const { readyOwner } = await import('./owner.mjs');
+      const id = 'legacy-submit';
+      const registration = await register(daemon, id);
+      const owner = await readyOwner(daemon, id, registration, capture, 'w2c/submit/legacy');
+      await waitForLedger(daemon);
+      const stdout = await command(daemon, capture, 'w2c/submit/legacy-cli', ['inject', '--submit', '--submit-force',
+        '--from', 'orchestrator', id, 'legacy body']);
+      const injectId = stdout.split('\n')[1]?.slice('   inject_id: '.length);
+      assert.match(injectId, uuid);
+      assert.equal(stdout, `✅ Context injected successfully into '\x1b[36m${id}\x1b[0m'.\n   inject_id: ${injectId}\n`
+        + '✅ Submitted via pty_cr [forced] (handed to the session transport; PTY write and consumption unconfirmed by this response).\n');
+      assert.equal((await owner.receive('inject')).data, 'legacy body');
+      assert.equal((await owner.receive('inject')).data, '\r');
+      if (submitOutcome) assert.equal(submitOutcome({ stdout, stderr: '', rc: 0 }), 'unknown');
+    });
   },
 
   async 'CT-W2C-017'({ suite, capture }) {
@@ -897,6 +1025,28 @@ export const casesW2C = {
         capture('w2c/attach/picker', { stdout: terminal.stdout, stderr: '', rc: null, signal: null, running: true });
       });
       assert.equal(body(await owner.request(pathFor(sid))).type, 'wrapped');
+    });
+    await using(suite, async daemon => {
+      const { scriptedOwner } = await import('./owner.mjs');
+      const id = 'attach-carrier';
+      const registration = await register(daemon, id);
+      const old = await scriptedOwner(daemon, id, registration, capture, 'w2c/attach/query', { carrier: 'query' });
+      const current = await scriptedOwner(daemon, id, registration, capture, 'w2c/attach/header');
+      assert.equal(old.binding.input_generation, 1);
+      assert.equal(current.binding.input_generation, 2);
+      assert.notEqual(current.binding.owner_generation, old.binding.owner_generation);
+      assert.deepEqual(await old.closed(), { code: 4001, reason: 'Owner replaced' });
+      const stale = await daemon.request(pathFor(id, `?owner_token=${encodeURIComponent(old.token)}`), { method: 'DELETE' });
+      capture('w2c/attach/query-stale-delete', stale);
+      assert.deepEqual(body(stale), { success: true, status: 'stale-detached' });
+      current.send({ type: 'output', data: 'current owner survived stale DELETE' });
+      await until(async () => body(await daemon.request(pathFor(id, '/screen'))).screen.includes('current owner survived stale DELETE'),
+        'current owner output after stale DELETE');
+      const removed = await daemon.request(pathFor(id), { method: 'DELETE', headers: { 'x-telepty-owner-token': current.token } });
+      capture('w2c/attach/header-current-delete', removed);
+      assert.deepEqual(body(removed), { success: true, status: 'closing' });
+      assert.deepEqual(await current.closed(), { code: 1000, reason: 'Session destroyed' });
+      await missingSession(daemon, capture, 'w2c/attach/after-delete', id);
     });
   },
 
@@ -1002,6 +1152,39 @@ export const casesW2C = {
       fs.writeFileSync(path.join(daemon.state, 'peers.json'), jsonLine({ peers: { statuspeer: { transport: 'ssh', target: '-invalid' } } }));
       assert.equal(await cli('remote-refused', ['--id', 'remote@statuspeer', '--phase', 'working'], 1,
         '❌ telepty status-report currently supports local daemon sessions only.\n'), '');
+
+      const { scriptedOwner } = await import('./owner.mjs');
+      const liveId = 'activity-owner';
+      const registration = await register(daemon, liveId, { command: 'claude' });
+      const owner = await scriptedOwner(daemon, liveId, registration, capture, 'w2c/report/activity');
+      const idleBudget = 'precondition: idle timeout (5000 ms) elapsed before reading output_observed';
+      const observed = kind => until(async () => {
+        const result = await daemon.request(pathFor(liveId, '/state'));
+        const observation = body(result).activity_observation;
+        if (kind === 'output_observed' && observation.kind === 'pty_quiet' && observation.cause === 'silence_timeout'
+            && observation.last_output_preview === 'fixture plain output') {
+          capture('w2c/report/output-observed-after-idle', result);
+          assert(false, idleBudget);
+        }
+        return observation.kind === kind && result;
+      }, `${kind} activity evidence`);
+      const render = async (kind, cause, color, emoji) => {
+        const result = await observed(kind);
+        capture(`w2c/report/${kind}-state`, result);
+        const status = await command(daemon, capture, `w2c/report/${kind}-status`, ['status', liveId]);
+        if (kind === 'output_observed') {
+          assert(!status.includes('  Activity observation: \x1b[90m· pty_quiet\x1b[0m\n  Cause: silence_timeout\n'), idleBudget);
+        }
+        assert(status.includes(`  Activity observation: ${color}${emoji} ${kind}\x1b[0m\n  Cause: ${cause}\n`));
+        return status;
+      };
+      owner.send({ type: 'output', data: 'fixture plain output' });
+      assert((await render('output_observed', 'output_received', '\x1b[36m', '🔨'))
+        .includes('  Last output: "fixture plain output"\n'));
+      assert.match(await render('pty_quiet', 'silence_timeout', '\x1b[90m', '·'), /  Silence: \d+\.\ds\n/);
+      owner.send({ type: 'output', data: 'Error: fixture fault\r\n'.repeat(3) });
+      assert((await render('repeated_error_pattern_observed', 'repeated_error_pattern', '\x1b[31m', '🔴'))
+        .includes('  Error repeats: 3\n'));
     }, { prepare({ env }) { env.TELEPTY_SESSION_ID = 'report-box'; } });
   },
 
