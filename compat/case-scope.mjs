@@ -88,16 +88,32 @@ export function noteRequestFailure(suite, error, phase, child, stderr, network) 
 
 export function noteRequestProgress(completed, snapshot) {
   const scope = currentCase.getStore();
+  if (scope?.timings) scope.completedRequests++;
   if (scope?.progress && completed % 25 === 0) scope.progress.push(snapshot());
 }
 
-export async function runFixtureCase(action, { seconds, report, countAdditionalChildren, sampleRequestProgress }) {
+export function freshFixtureConnections() {
+  return currentCase.getStore()?.diagnosticVariant === 'B';
+}
+
+export function startRequestStep(name) {
+  const scope = currentCase.getStore();
+  if (!scope?.timings || scope.finished) return;
+  const started = performance.now();
+  const entry = { name, index: scope.timings.length + 1, completedRequests: scope.completedRequests,
+    offsetMs: started - scope.started, elapsedMs: null };
+  scope.timings.push(entry);
+  return () => { entry.elapsedMs ??= performance.now() - started; };
+}
+
+export async function runFixtureCase(action, { seconds, report, countAdditionalChildren, sampleRequestProgress, diagnosticVariant }) {
   const controller = new AbortController();
   const deadline = seconds ? performance.now() + seconds * 1000 : Infinity;
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
   const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [], finished: false,
-    progress: sampleRequestProgress ? [] : null };
+    progress: sampleRequestProgress ? [] : null, diagnosticVariant, timings: diagnosticVariant === 'C' ? [] : null,
+    completedRequests: 0, started: performance.now() };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -114,6 +130,12 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   catch (error) { failure = performance.now() >= deadline ? deadlineError : error; }
   finally { clearTimeout(timer); }
 
+  const elapsedMs = performance.now() - scope.started;
+  const requestTimings = scope.timings?.map(entry => ({ ...entry,
+    offsetMs: Math.round(entry.offsetMs), elapsedMs: Math.round(entry.elapsedMs ?? Math.max(0, elapsedMs - entry.offsetMs)),
+    ...(entry.elapsedMs === null && { incomplete: true }),
+  }));
+  const longestRequestSteps = requestTimings?.slice().sort((a, b) => b.elapsedMs - a.elapsedMs).slice(0, 3);
   controller.abort();
   const additionalBefore = countAdditionalChildren?.() ?? 0;
   const cleanup = await Promise.allSettled(scope.resources.map(resource => resource.close()));
@@ -123,6 +145,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   scope.finished = true;
   report({ childrenBeforeTeardown: before, childrenAfterTeardown: after, requestFailures: scope.requests,
     ...(scope.progress && { requestProgress: scope.progress }),
+    ...(requestTimings && { requestTimings, longestRequestSteps }),
     ...(errors.length ? { teardownErrors: errors.map(errorCodes) } : {}) });
   if (after) errors.push(new Error('Fixture children survived case teardown'));
   if (errors.length) throw new AggregateError(failure ? [failure, ...errors] : errors,

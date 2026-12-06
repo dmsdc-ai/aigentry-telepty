@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { ownCaseResource, requestSignal, trackCaseSocket } from './case-scope.mjs';
+import { ownCaseResource, requestSignal, startRequestStep, trackCaseSocket } from './case-scope.mjs';
 import { fixture, until, version } from './isolation.mjs';
 
 const loopback = '127.0.0.1';
@@ -282,7 +282,9 @@ function send(daemon, method, route, { headers = {}, body, raw, contentType = 'a
   assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${redact(route)}`);
   const payload = raw ?? (body === undefined ? null : Buffer.from(JSON.stringify(body)));
   return new Promise((resolve, reject) => {
+    const finishTiming = startRequestStep('http-direct');
     const fail = (reason, cause) => {
+      finishTiming?.();
       const error = new Error(`HTTP ${method} ${redact(route)} ${reason}`, { cause });
       daemon.diagnoseRequest(error, 'http-direct');
       reject(error);
@@ -295,6 +297,7 @@ function send(daemon, method, route, { headers = {}, body, raw, contentType = 'a
       response.on('error', error => fail('response failed', error));
       response.on('aborted', () => fail('response aborted'));
       response.on('end', () => {
+        finishTiming?.();
         daemon.noteHttpCompletion();
         resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) });
       });
@@ -316,6 +319,7 @@ function client(daemon) {
 async function exchange(daemon, first, second) {
   await daemon.verify();
   return new Promise((resolve) => {
+    let finishTiming = startRequestStep('http-direct-keep-alive');
     const socket = net.connect({ host: loopback, port: daemon.port });
     ownCaseResource(() => socket.destroy());
     const responses = [];
@@ -326,6 +330,7 @@ async function exchange(daemon, first, second) {
     function finish(reason, error) {
       if (settledExchange) return;
       settledExchange = true;
+      finishTiming?.();
       clearTimeout(deadline);
       if (error) daemon.diagnoseRequest(error, 'http-keep-alive');
       socket.destroy();
@@ -345,6 +350,7 @@ async function exchange(daemon, first, second) {
       if (!Number.isSafeInteger(length)) { finish('unframed'); return false; }
       if (buffer.length < end + 4 + length) return false;
       responses.push({ status: Number(statusLine.split(' ')[1]), headers, bytes: buffer.subarray(end + 4, end + 4 + length) });
+      finishTiming?.();
       daemon.noteHttpCompletion();
       buffer = buffer.subarray(end + 4 + length);
       return true;
@@ -352,7 +358,10 @@ async function exchange(daemon, first, second) {
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk]);
       while (!settledExchange && parseOne()) {
-        if (responses.length === 1) socket.write(second);
+        if (responses.length === 1) {
+          finishTiming = startRequestStep('http-direct-keep-alive');
+          socket.write(second);
+        }
         if (responses.length === 2) finish('complete');
       }
     });
@@ -375,6 +384,7 @@ async function wsProbe(suite, daemon, route, headers = {}) {
   assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${redact(route)}`);
   const WebSocket = suite.dependency('ws');
   return new Promise((resolve) => {
+    const finishTiming = startRequestStep('websocket-probe');
     const socket = trackCaseSocket(new WebSocket(`ws://${loopback}:${daemon.port}${route}`, { headers, handshakeTimeout: 5000, followRedirects: false }));
     let settledProbe = false;
     let pending = null;
@@ -382,6 +392,7 @@ async function wsProbe(suite, daemon, route, headers = {}) {
     function finish(value, error) {
       if (settledProbe) return;
       settledProbe = true;
+      finishTiming?.();
       clearTimeout(deadline);
       if (error) daemon.diagnoseRequest(error, 'websocket-upgrade');
       pending?.destroy();
@@ -406,6 +417,7 @@ async function wsProbe(suite, daemon, route, headers = {}) {
 async function wsSession(suite, daemon, route, headers) {
   await daemon.verify();
   const WebSocket = suite.dependency('ws');
+  const finishTiming = startRequestStep('websocket-session');
   const socket = trackCaseSocket(new WebSocket(`ws://${loopback}:${daemon.port}${route}`, { headers, handshakeTimeout: 5000, followRedirects: false }));
   const frames = [];
   let closed = null;
@@ -413,16 +425,23 @@ async function wsSession(suite, daemon, route, headers) {
   let upgraded = false;
   socket.on('message', (data, binary) => frames.push(binary ? null : text(Buffer.from(data))));
   socket.on('close', (code, reason) => { closed = { code, reason: text(Buffer.from(reason)) }; });
-  socket.on('error', (error) => { failed = error.code ?? 'error'; daemon.diagnoseRequest(error, 'websocket'); });
+  socket.on('error', (error) => {
+    finishTiming?.();
+    failed = error.code ?? 'error';
+    daemon.diagnoseRequest(error, 'websocket');
+  });
   socket.once('upgrade', () => { upgraded = true; });
   socket.once('unexpected-response', (request, response) => { failed = `http-${response.statusCode}`; request.destroy(); });
   // Review 3 major 1: no handle exists yet, so a silent upgraded socket is terminated here before the error leaves.
   try {
     await until(() => frames.length > 0 || closed || failed, 'owner socket first frame or close', 6000);
   } catch (error) {
+    finishTiming?.();
     daemon.diagnoseRequest(error, 'websocket');
     try { socket.terminate(); } catch { /* already closed */ }
     throw error;
+  } finally {
+    finishTiming?.();
   }
   return {
     upgraded: () => upgraded, frames, closedWith: () => closed, failed: () => failed,

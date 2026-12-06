@@ -12,8 +12,10 @@ const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, 
 const lifecycle = selection[0] === '--class-d';
 const diagnose = selection.includes('--diagnose-w1');
 const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
+const diagnosticVariant = diagnose ? selection[1] : undefined;
 if (diagnose) {
-  assert.deepEqual(selection, ['--diagnose-w1'], 'Diagnostic selection accepts no other cases or modes');
+  assert(selection.length === 2 && selection[0] === '--diagnose-w1' && ['A', 'B', 'C'].includes(diagnosticVariant),
+    'Diagnostic selection requires exactly one of variants A, B or C');
   assert(runtime === 'macos/node20' && process.env.GITHUB_JOB === 'diagnose',
     'Diagnostic selection requires the macOS Node 20 diagnose job');
 }
@@ -114,6 +116,7 @@ for (const id of caseIds) {
 const ordered = lifecycle ? caseIds : [...new Set(caseIds.flatMap(id => [
   ...Object.keys(assertions[id].sendCapturesFrom ?? {}), id,
 ]))];
+if (diagnose) assert.deepEqual(ordered, selected, 'The diagnostic variants must all run exactly the three selected cases');
 let suite;
 try {
   suite = lifecycle ? await openLifecycle(archive, digest, dependencies) : openSuite(archive, digest, dependencies, scratch);
@@ -194,6 +197,7 @@ try {
     commit: matrix.tagCommit, version: matrix.version, sha256: digest,
     ...(interpreters ? { interpreters } : {}),
     childOpenFileLimit,
+    diagnosticVariant,
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];
@@ -230,7 +234,7 @@ try {
         });
         return true;
       }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren,
-        sampleRequestProgress: process.platform === 'darwin' && id === 'CT-W1-007' });
+        sampleRequestProgress: process.platform === 'darwin' && id === 'CT-W1-007', diagnosticVariant });
       if (!measured) {
         record(id, spec, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;

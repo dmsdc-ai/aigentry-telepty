@@ -127,7 +127,7 @@
       "I1-ENV-1",
       "I1-FILE-20"
     ],
-    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data. Contention exercises choosing and published tickets, retirement, and recovery. On Linux and macOS, a strict pending handoff settles one transferred message on disk after the successor writes it.",
+    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data. Contention exercises choosing and published tickets, retirement, and recovery. A strict pending handoff writes the transferred message to the successor on Linux and macOS. Linux records durable settlement. macOS journals a non-retryable uncertain outcome and publishes no settlement file.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",

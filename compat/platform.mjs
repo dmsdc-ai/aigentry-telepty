@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { caseCommandTimeout } from './case-scope.mjs';
+import { caseCommandTimeout, startRequestStep } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 
 export const defaultPort = 3848;
@@ -78,11 +78,16 @@ function inspectionOutput(file, result, started) {
 
 function macCommand(file, args, timeout = caseCommandTimeout(10000)) {
   const started = performance.now();
-  const result = spawnSync(file, args, {
-    encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
-    env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
-  });
-  return inspectionOutput(file, result, started);
+  const finish = startRequestStep('inspect-' + path.basename(file));
+  try {
+    const result = spawnSync(file, args, {
+      encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
+    });
+    return inspectionOutput(file, result, started);
+  } finally {
+    finish?.();
+  }
 }
 
 function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32, timeout = 15000) {
@@ -112,33 +117,43 @@ function winRows(script, timeout) {
   return rows;
 }
 
+const winTcpState = /^(?:LISTENING|CLOSED|SYN_SENT|SYN_RECEIVED|ESTABLISHED|FIN_WAIT_1|FIN_WAIT_2|CLOSE_WAIT|CLOSING|LAST_ACK|TIME_WAIT|DELETE_TCB|BOUND)$/;
+
+function networkRowShape(row) {
+  return row.trim().split(/\s+/).slice(0, 16).map(field => {
+    if (/^(?:TCP(?:v6)?|UDP|tcp[46]+|Proto|Listen|Local|Address|Foreign|State|PID)$/.test(field) ||
+      winTcpState.test(field) || /^\d+(?:\/\d+)*$/.test(field)) return field.replace(/\d+/g, '#');
+    if (field === '*:*') return '*:*';
+    if (/^\[[^\]]+\]:\d+$/.test(field)) return '[<address>]:#';
+    if (/[:.][\d*]+$/.test(field)) return field.endsWith('*') ? '<address>:*' : '<address>:#';
+    return '<field>';
+  }).join(' ');
+}
+
 function winListeners(port) {
   assert(Number.isSafeInteger(port) && port > 0 && port <= 65535, 'Invalid listener port');
-  const [title, header, ...rows] = winCommand(path.join(system32, 'netstat.exe'), ['-ano'])
-    .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  assert.equal(title, 'Active Connections', 'Unrecognized Windows netstat title');
-  assert.match(header ?? '', /^Proto\s+Local Address\s+Foreign Address\s+State\s+PID$/, 'Unrecognized Windows netstat columns');
-  const states = /^(?:LISTENING|CLOSED|SYN_SENT|SYN_RECEIVED|ESTABLISHED|FIN_WAIT_1|FIN_WAIT_2|CLOSE_WAIT|CLOSING|LAST_ACK|TIME_WAIT|DELETE_TCB|BOUND)$/;
   const endpointPattern = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/;
   const listeners = [];
-  for (const row of rows) {
-    const [protocol, local, foreign, ...rest] = row.split(/\s+/);
-    const endpoint = endpointPattern.exec(local ?? '');
-    assert(endpoint && isIP(endpoint[1] ?? endpoint[2]) && Number(endpoint[3]) <= 65535,
-      'Unrecognized Windows netstat local endpoint');
-    if (protocol === 'TCP') {
+  // Windows selects one address family for each -p value. The guard needs both.
+  for (const family of ['tcp', 'tcpv6']) {
+    const [title, header, ...rows] = winCommand(path.join(system32, 'netstat.exe'), ['-ano', '-p', family])
+      .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    assert(title === 'Active Connections', 'Unrecognized Windows netstat title: ' + networkRowShape(title ?? ''));
+    assert(/^Proto\s+Local Address\s+Foreign Address\s+State\s+PID$/.test(header ?? ''),
+      'Unrecognized Windows netstat columns: ' + networkRowShape(header ?? ''));
+    for (const row of rows) {
+      const [protocol, local, foreign, state, ownerText, ...extra] = row.split(/\s+/);
+      const endpoint = endpointPattern.exec(local ?? '');
       const remote = endpointPattern.exec(foreign ?? '');
-      assert(rest.length === 2 && states.test(rest[0]) && remote && isIP(remote[1] ?? remote[2]) &&
-        Number(remote[3]) <= 65535, 'Unrecognized Windows netstat TCP row');
-    } else {
-      assert(protocol === 'UDP' && rest.length === 1 && foreign === '*:*', 'Unrecognized Windows netstat UDP row');
-    }
-    const ownerText = rest.at(-1);
-    const owner = Number(ownerText);
-    assert(/^\d+$/.test(ownerText) && Number.isSafeInteger(owner) && owner <= 0xffffffff,
-      'Unrecognized Windows netstat PID');
-    if (protocol === 'TCP' && rest[0] === 'LISTENING' && Number(endpoint[3]) === port) {
-      listeners.push({ address: endpoint[1] ?? endpoint[2], owner });
+      const owner = Number(ownerText);
+      assert((protocol === 'TCP' || family === 'tcpv6' && protocol === 'TCPv6') && extra.length === 0 &&
+        winTcpState.test(state) && endpoint && isIP(endpoint[1] ?? endpoint[2]) && Number(endpoint[3]) <= 65535 &&
+        remote && isIP(remote[1] ?? remote[2]) && Number(remote[3]) <= 65535 &&
+        /^\d+$/.test(ownerText) && Number.isSafeInteger(owner) && owner <= 0xffffffff,
+      'Unrecognized Windows netstat TCP row: ' + networkRowShape(row));
+      if (state === 'LISTENING' && Number(endpoint[3]) === port) {
+        listeners.push({ address: endpoint[1] ?? endpoint[2], owner });
+      }
     }
   }
   return listeners;
@@ -187,15 +202,22 @@ export function macFixtureNetworkSnapshot(child, port, completedRequests) {
     const fields = macCommand('/usr/sbin/lsof', ['-nP', '-p', String(child.pid), '-Ff'], 2000);
     return fields.split('\n').filter(line => /^f\d+$/.test(line)).length;
   });
-  const listenQueue = macDiagnostic(() => {
-    const table = macCommand('/usr/sbin/netstat', ['-Lan', '-p', 'tcp'], 2000);
-    const rows = table.split('\n').map(line => line.trim().split(/\s+/));
-    const match = rows.find(([protocol, queue, local]) => protocol === 'tcp4' && local === '127.0.0.1' + suffix
-      && /^\d+\/\d+\/\d+$/.test(queue));
-    if (!match) return null;
-    const [current, incomplete, maximum] = match[1].split('/').map(Number);
-    return { current, incomplete, maximum };
-  });
+  let listenQueue = null, listenQueueShape;
+  const queueTable = macDiagnostic(() => macCommand('/usr/sbin/netstat', ['-n', '-L', '-p', 'tcp'], 2000));
+  if (queueTable === null) {
+    listenQueueShape = ['inspection unavailable'];
+  } else {
+    const lines = queueTable.trim().split('\n').filter(Boolean);
+    const endpoint = new RegExp('(?:^|\\s)(?:127\\.0\\.0\\.1|127\\.1)[.:]' + port + '(?=\\s|$)');
+    const row = lines.find(line => endpoint.test(line));
+    const queue = row?.match(/(?:^|\s)(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)(?=\s|$)/);
+    if (queue) {
+      const [current, incomplete, maximum] = queue.slice(1).map(Number);
+      listenQueue = { current, incomplete, maximum };
+    } else {
+      listenQueueShape = [...new Set((row ? [row] : lines).map(networkRowShape))].slice(0, 12);
+    }
+  }
   const portTcpByState = macDiagnostic(() => {
     const table = macCommand('/usr/sbin/netstat', ['-an', '-p', 'tcp'], 2000);
     const states = {};
@@ -220,7 +242,8 @@ export function macFixtureNetworkSnapshot(child, port, completedRequests) {
     }
     return { all, fixturePort };
   });
-  return { completedRequests, daemonDescriptors, listenQueue, portTcpByState, harnessTcp };
+  return { completedRequests, daemonDescriptors, listenQueue, ...(listenQueueShape && { listenQueueShape }),
+    portTcpByState, harnessTcp };
 }
 
 export function portIsVacant(port) {

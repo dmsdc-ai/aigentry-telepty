@@ -321,6 +321,32 @@ export async function measureHandoff(suite, capture, prefix, settle = false) {
     if (settle) {
       const box = path.join(daemon.home, '.aigentry', 'mailbox', session);
       const file = path.join(box, 'handoff-settlements.jsonl');
+      const journal = () => fs.readFileSync(path.join(box, 'state.jsonl'), 'utf8').trimEnd().split('\n')
+        .map(bytes => JSON.parse(bytes)).filter(entry => entry.msg_id === retained.msg_id);
+      const checkSuccessorInput = async () => {
+        await until(() => fs.existsSync(witness + '.input') && fs.readFileSync(witness + '.input').length >= Buffer.byteLength(payload),
+          'successor child to record pending UTF-8 input');
+        assert.equal(fs.readFileSync(witness + '.input', 'utf8'), payload);
+      };
+      if (process.platform === 'darwin') {
+        // The tag's settlement storage only supports Linux. After writing to the successor
+        // the daemon preserves the failed durability outcome in the mailbox journal.
+        const history = await until(() => {
+          const entries = journal();
+          return entries.at(-1)?.state === 'dead_letter' && entries;
+        }, 'macOS handoff settlement refusal in the journal');
+        const [ack, refusal] = history.slice(-2);
+        assert.equal(ack?.state, 'acked');
+        assert.deepEqual([refusal.state, refusal.delivery_uncertain, refusal.outcome, refusal.retryable],
+          ['dead_letter', true, 'unknown', false]);
+        assert.equal(fs.lstatSync(file, { throwIfNoEntry: false }), undefined);
+        await checkSuccessorInput();
+        data(capture, prefix + '/settlement-refused', {
+          states: [ack.state, refusal.state], delivery_uncertain: refusal.delivery_uncertain,
+          outcome: refusal.outcome, retryable: refusal.retryable, settlement_present: false, successor_input: payload,
+        });
+        return;
+      }
       const bytes = await until(() => {
         if (!fs.existsSync(file)) return false;
         const bytes = fs.readFileSync(file, 'utf8');
@@ -334,14 +360,8 @@ export async function measureHandoff(suite, capture, prefix, settle = false) {
         pending_digest: committed.pending_digest, msg_id: retained.msg_id, message_digest: hash(canonical(retained)),
         measurement: 'bridge_child_write_invoked', mailbox_state: 'acked', consumption: 'unknown',
         reply: 'unknown', ack_at: row.ack_at });
-      await until(() => fs.existsSync(witness + '.input') && fs.readFileSync(witness + '.input').length >= Buffer.byteLength(payload),
-        'successor child to record pending UTF-8 input');
-      assert.equal(fs.readFileSync(witness + '.input', 'utf8'), payload);
-      await until(() => fs.readFileSync(path.join(box, 'state.jsonl'), 'utf8').trimEnd().split('\n')
-        .some(bytes => {
-          const entry = JSON.parse(bytes);
-          return entry.msg_id === retained.msg_id && entry.state === 'acked';
-        }), 'transferred message ACK in the journal');
+      await checkSuccessorInput();
+      await until(() => journal().some(entry => entry.state === 'acked'), 'transferred message ACK in the journal');
       data(capture, prefix + '/settlement', { ...row, msg_id: '<message>',
         message_digest: '<message digest>', ack_at: '<ack time>' });
     }

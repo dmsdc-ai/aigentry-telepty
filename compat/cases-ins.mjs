@@ -536,8 +536,8 @@ export const casesINS = {
     await stopped(work, before);
     assert.equal(fs.readFileSync(state, 'utf8'), 'compat preserved value\n');
     const purge = check(capture, 'purge', await work.cli('uninstall', '--purge'));
-    assert(String(purge.stdout).split('\n').includes('Deleted: ' + path.dirname(state)));
-    assert(!fs.existsSync(state));
+    assert(String(purge.stdout).split('\n').includes('Deleted state directory: ' + path.dirname(state)));
+    assert(!fs.existsSync(path.dirname(state)));
   },
   async 'CT-LC-5'({ suite, capture }) {
     const work = suite.fixture('scenario');
@@ -571,7 +571,7 @@ export const casesINS = {
     for (const verb of ['install', 'uninstall']) {
       const preview = check(capture, verb, await work.cli('service', verb), { rc: 5, stdout: lines(
         '🔎 Dry run — nothing was written, loaded, removed or started.',
-        'No supported OS service manager for this host (user-manager-unreachable).',
+        '  No supported OS service manager for this host (user-manager-unreachable).',
       ), stderr: '' });
       assert.equal(preview.rc, status.exitCode);
     }

@@ -8,7 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkCaseActive, noteRequestFailure, noteRequestProgress, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { checkCaseActive, freshFixtureConnections, noteRequestFailure, noteRequestProgress, ownCaseResource, requestSignal,
+  startRequestStep } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   macFixtureNetworkSnapshot, native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
@@ -761,18 +762,27 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     registerFields(body);
     for (const [name, value] of target.searchParams) registerFields({ [name]: value });
     let response, raw;
+    const finish = startRequestStep(phase);
     try {
+      let requestHeaders = { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
+      if (freshFixtureConnections()) {
+        // Every request to this fixture in variant B asks Undici to close its socket.
+        requestHeaders = new Headers(requestHeaders);
+        requestHeaders.set('connection', 'close');
+      }
       response = await fetch(target, {
         method, redirect: 'error', signal: requestSignal(12000),
-        headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: requestHeaders,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       raw = Buffer.from(await response.arrayBuffer());
     } catch (error) {
+      finish?.();
       diagnoseRequest(error, phase);
       throw error;
     }
+    finish?.();
     registerFields(Object.fromEntries(response.headers));
     registerJson(raw);
     noteHttpCompletion();

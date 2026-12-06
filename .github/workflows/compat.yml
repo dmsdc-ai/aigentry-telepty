@@ -155,7 +155,7 @@ jobs:
   diagnose:
     name: Temporary macOS Node 20 diagnostics
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -168,15 +168,53 @@ jobs:
         run: sh compat/prepare-native.sh
       - name: Fetch pinned public consumer files
         run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
-      - name: Run the three W1 cases once
-        timeout-minutes: 17
+      - name: Run the three W1 cases in each variant
+        timeout-minutes: 52
         env:
           COMPAT_NATIVE_RUNNER: hosted-disposable
         run: |
           evidence="$RUNNER_TEMP/telepty-evidence"
           input="$RUNNER_TEMP/telepty-input"
-          node compat/run.mjs "$evidence/subject.tgz" "$(cat "$input/subject.sha256")" \
-            "$input/dependencies/node_modules" "$evidence/run" "$RUNNER_TEMP/telepty-consumer" --diagnose-w1
+          digest=$(cat "$input/subject.sha256")
+          status=0
+          for variant in A B C; do
+            printf '\nVariant %s\n' "$variant"
+            node compat/run.mjs "$evidence/subject.tgz" "$digest" "$input/dependencies/node_modules" \
+              "$evidence/$variant" "$RUNNER_TEMP/telepty-consumer" --diagnose-w1 "$variant" || status=1
+          done
+          exit "$status"
+      - name: Summarize the diagnostic experiment
+        if: always()
+        run: |
+          evidence="$RUNNER_TEMP/telepty-evidence"
+          {
+            printf '%s\n\n' '## Temporary macOS Node 20 diagnostics'
+            printf '%s\n' '| Case | A (control) | B (fresh connections) | C (control with timings) |' '| --- | --- | --- | --- |'
+            for id in CT-W1-006 CT-W1-007 CT-W1-008; do
+              printf '| %s ' "$id"
+              for variant in A B C; do
+                file="$evidence/$variant/results.jsonl"
+                result=
+                if [ -s "$file" ]; then
+                  result=$(jq -r --arg id "$id" 'select(.test == $id) | .result' "$file")
+                fi
+                printf '| %s ' "${result:-no result}"
+              done
+              printf '|\n'
+            done
+            printf '\n%s\n\n' \
+              'If B passes a case that fails in A, that points to Node 20’s bundled client on macOS reusing a connection the daemon had already closed. The fix belongs in the harness.' \
+              'If B reproduces the same failure as A, connection reuse does not explain it. If A passes, the experiment did not reproduce the control failure.' \
+              'C measures the unchanged transport and shows which step stalled. Step indices and case-relative offsets in the C artifact locate the stall against the completed-request count.'
+            for id in CT-W1-006 CT-W1-007 CT-W1-008; do
+              body="$evidence/C/wire/case-diagnostics/$id/body"
+              if [ -s "$body" ]; then
+                printf 'Longest steps for %s\n\n' "$id"
+                jq -r '.longestRequestSteps[] | "- Step \(.index) \(.name), \(.elapsedMs) ms, starting after \(.completedRequests) completed HTTP requests at \(.offsetMs) ms"' "$body"
+                printf '\n'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep diagnostic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
