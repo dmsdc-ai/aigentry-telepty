@@ -53,8 +53,8 @@ function injected(result, id) {
   const lines = out.split('\n').filter(line => line.includes('inject_id:'));
   assert.equal(lines.length, 1);
   assert.match(lines[0], new RegExp(`^[ \\t]*inject_id:[ \\t]+${uuid}[ \\t]*$`, 'i'));
-  assert(!text(result.stderr).includes('inject_id:'));
-  assert(out.indexOf('✅ Context injected') < out.indexOf(lines[0]));
+  assert(!text(result.stderr).includes('inject_id:'), `${id}: inject_id escaped onto stderr`);
+  assert(out.indexOf('✅ Context injected') < out.indexOf(lines[0]), `${id}: inject_id preceded the success line`);
   return lines[0].trim().slice('inject_id:'.length).trim();
 }
 
@@ -84,7 +84,7 @@ function fields(object, schema) {
 }
 
 function listRows(rows, ids, cli, daemon) {
-  assert(Array.isArray(rows));
+  assert(Array.isArray(rows), `${cli ? 'CLI' : 'HTTP'} session list must be an array`);
   assert.deepEqual(rows.map(row => row.id).sort(), [...ids].sort());
   for (const row of rows) {
     fields(row, rowSchema);
@@ -136,11 +136,12 @@ export const cases = {
       assert.equal(check(missing, 1), '');
       assert.equal(text(missing.stderr), "❌ Session 'missing' was not found on any discovered host.\n");
       observeSend('missing', missing, 'refused_definite');
+      // Only the file-backed local credential takes the pre-discovery PEER_NOT_REGISTERED branch.
       const peerMissing = await daemon.cli(['inject', '--from', 'orchestrator', 'missing@fixture-invalid', 'compat-missing-peer']);
-      capture('WX-5/unregistered-peer', peerMissing);
+      capture('WX-5/unregistered-peer-file-token', peerMissing);
       assert.equal(check(peerMissing, 1), '');
       assert.match(text(peerMissing.stderr), /^❌ No peer registered with machine id or address 'fixture-invalid'; known: /);
-      observeSend('unregistered-peer', peerMissing, 'refused_definite');
+      observeSend('unregistered-peer-file-token', peerMissing, 'refused_definite');
 
       await register(daemon, 'parked', { command: 'claude' });
       const parked = await daemon.request(session('parked', '/inject'), { method: 'POST',
@@ -169,7 +170,7 @@ export const cases = {
       capture('WX-5/PEER_INJECT_BLOCKED', refusal);
       assert.equal(check(refusal, 1), '');
       assert.match(text(refusal.stderr), /^❌ \[PEER_INJECT_BLOCKED\] /);
-      assert(!text(refusal.stderr).includes('inject_id:'));
+      assert(!text(refusal.stderr).includes('inject_id:'), 'Peer-lane refusal printed an inject_id');
       observeSend('PEER_INJECT_BLOCKED', refusal, 'refused_definite');
     });
   },
@@ -185,12 +186,12 @@ export const cases = {
         assert.equal(check(bad, 2), '');
         assert.equal(text(bad.stderr), 'Usage: telepty boot-capabilities\n');
       }
-      assert(!fs.existsSync(path.join(daemon.state, 'daemon-state.json')));
+      assert(!fs.existsSync(path.join(daemon.state, 'daemon-state.json')), 'Boot probe created a daemon claim');
     });
   },
 
   async 'CT-FIX-03'({ suite, capture }) {
-    await using(suite, {}, async local => {
+    await using(suite, { cliFileToken: true }, async local => {
       async function listing(label, ids, localIds, refused = false) {
         for (const args of [['list', '--json'], ['list']]) {
           const result = await local.cli(args);
@@ -205,7 +206,7 @@ export const cases = {
               assert.equal(remote.owner_alive, null);
             }
           }
-          if (refused) assert.match(clean(result.stderr), /⚠️ .*The session list is INCOMPLETE\./);
+          if (refused) assert.match(clean(result.stderr), /⚠️ .*HTTP 401.*The session list is INCOMPLETE\./);
         }
         const http = await local.request(api);
         capture(`WX-2/${label}`, http);
@@ -219,14 +220,14 @@ export const cases = {
       const idle = await local.request(`${api}?idle_gt=1000000`);
       capture('WX-2/idle', idle);
       assert.deepEqual(response(idle), []);
-      await using(suite, { sharedToken: local.token }, async peer => {
+      await using(suite, {}, async peer => {
         await register(peer, 'remote');
         local.usePeer('fixturepeer', peer);
         await listing('peer', ['wrapped', 'poll', 'remote'], ['wrapped', 'poll']);
-      });
-      await using(suite, {}, async peer => {
-        local.usePeer('fixturepeer', peer);
-        await listing('peer-refusal', ['wrapped', 'poll'], ['wrapped', 'poll'], true);
+
+        // Keep the verified peer and its row unchanged. Only the stored credential changes.
+        local.usePeer('fixturepeer', peer, 'invalid-fixture-peer-token');
+        await listing('peer-refusal-stored-token', ['wrapped', 'poll'], ['wrapped', 'poll'], true);
       });
     });
   },
@@ -278,7 +279,8 @@ export const cases = {
       assert.equal(queued, true);
       assert.equal(delivered, false);
       assert.equal(typeof msg_id, 'string');
-      assert((await pending()).some(row => row.msg_id === msg_id && row.payload === httpText));
+      assert((await pending()).some(row => row.msg_id === msg_id && row.payload === httpText),
+        'Poll mailbox did not contain the HTTP broadcast payload and its returned msg_id');
       const event = await until(() => bus.frames.find(frame => frame.type === 'injection' && frame.content === httpText), 'broadcast bus event');
       assert.deepEqual(event.session_ids.map(row => row.id).sort(), ['p1', 'w1', 'w2']);
       await using(suite, { sharedToken: local.token }, async peer => {
@@ -362,7 +364,7 @@ export const cases = {
       capture('WX-6/default', http);
       const body = response(http);
       metaFields(body, daemon);
-      assert(!Object.hasOwn(body, 'caller'));
+      assert(!Object.hasOwn(body, 'caller'), 'Unconfigured daemon exposed a profile caller view');
       const denied = await daemon.request('/api/meta', { auth: false });
       capture('WX-6/default-no-credential', denied);
       assert.equal(denied.status, 401);
@@ -421,9 +423,9 @@ Object.assign(cases, {
   async 'CT-I2-3'({ suite, capture }) {
     await using(suite, {}, async daemon => {
       await register(daemon, 'worker-001', { command: 'fixture' });
-      for (const id of ['worker-001', 'worker']) {
+      for (const [id, label] of [['worker-001', 'exact'], ['worker', 'prefix']]) {
         const result = await daemon.cli(['session', 'info', id, '--json']);
-        capture(`WX-4/${id}-cli`, result);
+        capture(`WX-4/${label}-cli`, result);
         const row = JSON.parse(check(result));
         assert.equal(row.id, 'worker-001');
         assert.equal(row.host, '127.0.0.1');
@@ -447,8 +449,8 @@ Object.assign(cases, {
       }, 'visible child output');
       capture('consumer/read-screen', result);
       const lines = clean(result.stdout).trimEnd().split(/\r?\n/);
-      assert(lines.length <= 2);
-      assert(!lines.includes('compat-first'));
+      assert(lines.length <= 2, 'read-screen --lines 2 returned more than two lines');
+      assert(!lines.includes('compat-first'), 'read-screen returned the first line outside the requested window');
     });
   },
 
@@ -524,20 +526,26 @@ Object.assign(cases, {
       const result = await daemon.cli(['send-key', 'keyboard', 'enter']);
       capture('consumer/send-key', result);
       check(result);
-      assert.match(clean(result.stdout), /^✅ Key 'enter' sent to 'keyboard' \(strategy: .+\)\./m);
+      assert.match(clean(result.stdout), /^✅ Key 'enter' sent to 'keyboard'\. \(strategy: [^)]+\)$/m);
     });
   },
 
   async 'CT-I2-16'({ suite, capture }) {
     await using(suite, {}, async daemon => {
       const listener = await daemon.cliStart(['listen', '--json']);
-      const event = await until(async () => {
+      await until(() => {
         assert.equal(listener.child.exitCode, null, text(listener.stderr));
-        const sid = `listen-${randomUUID()}`;
-        await register(daemon, sid);
-        return text(listener.stdout).split('\n').filter(Boolean).map(line => JSON.parse(line))
-          .find(row => row.type === 'session_register');
-      }, 'CLI bus event projection');
+        return text(daemon.stdout).includes('[BUS] New agent connected to event bus\n');
+      }, 'CLI listener to connect to the fixture bus');
+
+      const sid = `listen-${randomUUID()}`;
+      await register(daemon, sid);
+      const event = await until(() => {
+        assert.equal(listener.child.exitCode, null, text(listener.stderr));
+        // The last split item is the unterminated suffix, even when the final chunk is empty.
+        return text(listener.stdout).split('\n').slice(0, -1).map(line => JSON.parse(line))
+          .find(row => row.type === 'session_register' && row.session_id === sid);
+      }, `CLI bus event for ${sid}`);
       assert.equal(event.host, '127.0.0.1');
       capture('consumer/listen', { stdout: listener.stdout, stderr: listener.stderr, rc: null, signal: null, running: true });
     });
@@ -622,9 +630,13 @@ Object.assign(cases, {
         capture(`WX-5/submit-${label}`, result);
         injected(result, target);
         observeSend(label, result, 'handed_over');
-        if (submitOutcome && label === 'force') assert.equal(submitOutcome({
-          rc: result.rc, stdout: text(result.stdout), stderr: text(result.stderr),
-        }), 'unknown');
+        if (label === 'force') {
+          assert.match(text(result.stdout),
+            /^✅ Enter sent to the session bridge \(stage: sent_to_bridge\) \[forced\].*consumption=unknown\.$/m);
+          if (submitOutcome) assert.equal(submitOutcome({
+            rc: result.rc, stdout: text(result.stdout), stderr: text(result.stderr),
+          }), 'unknown', 'Forced immediate submit does not establish consumption');
+        }
       }
     });
   },
@@ -683,10 +695,10 @@ Object.assign(cases, {
       const first = await read('before');
       const second = await read('after');
       const tuple = bindScreen(first, 'binding');
-      assert(Array.isArray(tuple));
+      assert(Array.isArray(tuple), 'Live session-info row did not produce a screen binding');
       assert.deepEqual(bindScreen(second, 'binding'), tuple);
       const noBootstrap = { ...first, transport: { ...first.transport, bootstrap: null } };
-      assert(Array.isArray(bindScreen(noBootstrap, 'binding')));
+      assert(Array.isArray(bindScreen(noBootstrap, 'binding')), 'Null bootstrap must preserve the screen binding');
       for (const row of [
         { ...first, host: 'peer' }, { ...first, ownerPid: null },
         { ...first, transport: { ...first.transport, bootstrap: { ready: false } } },
@@ -700,8 +712,10 @@ Object.assign(cases, {
       const result = await daemon.request(`${api}/broadcast/inject`, {
         method: 'POST', body: { message: 'legacy dustcraw body' },
       });
-      capture('consumer/dustcraw-broadcast', result);
-      assert.equal(response(result, 400).code, 'INVALID_REQUEST');
+      capture('consumer/dustcraw-broadcast-missing-prompt', result);
+      const refusal = response(result, 400);
+      assert.equal(refusal.code, 'INVALID_REQUEST');
+      assert.equal(refusal.error, 'prompt is required');
     });
   },
 });

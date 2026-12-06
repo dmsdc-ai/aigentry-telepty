@@ -1,6 +1,8 @@
 name: Telepty 0.11.4 compatibility
 on:
   workflow_dispatch:
+  push:
+    branches: ['compat/**']
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ jobs:
       matrix:
         node: ['20', '26.13.0']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,14 +41,14 @@ jobs:
               telepty-compat /bin/sh /worktree/compat/container.sh || status=1
           done
           for n in 1 2; do
-            jq -sS 'sort_by(.test) | map({test,rows,result})' \
+            jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
               "$RUNNER_TEMP/telepty-evidence/$n/run/results.jsonl" > "$RUNNER_TEMP/telepty-evidence/$n/results-sorted.json"
           done
           diff -u "$RUNNER_TEMP/telepty-evidence/1/results-sorted.json" "$RUNNER_TEMP/telepty-evidence/2/results-sorted.json"
           exit "$status"
       - name: Keep tag evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compat-0.11.4-node-${{ matrix.node }}
           path: ${{ runner.temp }}/telepty-evidence

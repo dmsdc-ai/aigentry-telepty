@@ -25,7 +25,7 @@ export async function until(probe, description, timeout = 12000) {
 function requireContainer() {
   assert(process.platform === 'linux' && process.pid === 1 && fs.existsSync('/.dockerenv'),
     'Run as PID 1 in a disposable Linux Docker container');
-  assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo'], 'Docker must use --network none');
+  assert.deepEqual(fs.readdirSync('/sys/class/net'), ['lo'], 'Docker must use --network none');
   const [lowPort, highPort] = fs.readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/).map(Number);
   assert(Number.isInteger(lowPort) && Number.isInteger(highPort) && (defaultPort < lowPort || defaultPort > highPort),
     'The default port must be outside the ephemeral allocation range');
@@ -74,12 +74,21 @@ function launch(file, argv, env, cwd) {
   return { child, done, get stdout() { return stdout; }, get stderr() { return stderr; } };
 }
 
+function waitForClose(run, timeoutMs) {
+  const deadline = new AbortController();
+  const timeout = sleep(timeoutMs, null, { signal: deadline.signal, ref: false });
+  return Promise.race([run.done, timeout]).finally(() => deadline.abort());
+}
+
 async function stop(run) {
-  const deadline = AbortSignal.timeout(3000);
   run.child.kill('SIGTERM');
-  const kill = () => run.child.kill('SIGKILL');
-  deadline.addEventListener('abort', kill, { once: true });
-  try { await run.done; } finally { deadline.removeEventListener('abort', kill); }
+  if (await waitForClose(run, 3000)) return;
+  run.child.kill('SIGKILL');
+  if (await waitForClose(run, 5000)) return;
+
+  // A descendant can retain an inherited pipe even after the owned child exits.
+  for (const pipe of run.child.stdio) pipe?.destroy();
+  throw new Error(`PID ${run.child.pid} did not close its stdio within 5 seconds of SIGKILL`);
 }
 
 export function openSuite(archive, digest, dependencyRoot) {
@@ -114,6 +123,7 @@ const commands = new Set(['boot-capabilities', '--version', '--help', 'allow-che
   'broadcast', 'send-key', 'listen']);
 
 export async function fixture(suite, { offline = false, prepare, sharedToken, cliFileToken = false } = {}) {
+  requireContainer();
   const root = fs.mkdtempSync(path.join(suite.root, 'fixture-'));
   const home = path.join(root, 'home');
   const state = path.join(home, '.telepty');
@@ -124,7 +134,7 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   const env = {
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: home,
     XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: '/usr/bin:/bin',
-    LANG: 'C.UTF-8', TZ: 'UTC', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
+    LANG: 'C.UTF-8', TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
     TELEPTY_MACHINE_ID: 'compat-fixture', TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_AUTH_TOKEN: token, TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1',
     TELEPTY_PORT: '0',
   };
@@ -134,8 +144,12 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   let run, port, tick, identity;
   const close = async () => {
     for (const socket of sockets) socket.terminate();
-    for (const child of children.reverse()) await stop(child);
+    const errors = [];
+    for (const child of children.reverse()) {
+      try { await stop(child); } catch (error) { errors.push(error); }
+    }
     fs.rmSync(root, { recursive: true, force: true });
+    if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
   };
   function checkHome() {
     assert.equal(fs.realpathSync(state), state, 'Fixture state was redirected');
@@ -143,7 +157,7 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
     assert.equal(fs.realpathSync(tmp), tmp, 'Fixture temp directory was redirected');
     assert.notEqual(home, os.homedir());
     assert.notEqual(state, path.join(os.homedir(), '.telepty'));
-    assert(state.startsWith(suite.root + '/'));
+    assert(state.startsWith(suite.root + '/'), 'Fixture state falls outside the suite directory');
     assert.equal(env.HOME, home);
     assert.equal(env.USERPROFILE, home);
     assert.equal(env.TELEPTY_BIND, loopback);
@@ -162,7 +176,7 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   }
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}) {
     checkListener();
-    assert(route.startsWith('/api/') && !route.includes('\\'));
+    assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
     const response = await fetch(`http://${loopback}:${port}${route}`, {
       method, redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
@@ -190,8 +204,9 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
     checkPort();
     assert.equal(env.TELEPTY_PORT, String(port));
     if (offline) {
-      assert(['boot-capabilities', '--version', '--help', 'allow-check'].includes(args[0]));
-      assert(!fs.existsSync(path.join(state, 'daemon-state.json')));
+      assert(['boot-capabilities', '--version', '--help', 'allow-check'].includes(args[0]),
+        `Unexpected daemon-free CLI command: ${args[0]}`);
+      assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Unexpected daemon claim in the offline fixture');
     } else {
       await verify();
       for (const peer of peers.values()) await peer.verify();
@@ -205,16 +220,17 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
   async function cli(args) {
     const child = await cliStart(args);
     child.child.stdin.end();
-    const timer = setTimeout(() => child.child.kill('SIGKILL'), 25000);
-    try {
-      const status = await child.done;
-      if (status.error) throw status.error;
-      return { ...status, stdout: child.stdout, stderr: child.stderr };
-    } finally { clearTimeout(timer); }
+    const status = await waitForClose(child, 25000);
+    if (!status) {
+      await stop(child);
+      throw new Error(`Timed out waiting for CLI command ${args[0]}`);
+    }
+    if (status.error) throw status.error;
+    return { ...status, stdout: child.stdout, stderr: child.stderr };
   }
   async function websocket(route, headers = {}) {
     await verify();
-    assert(route.startsWith('/api/') && !route.includes('\\'));
+    assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
     const WebSocket = suite.dependency('ws');
     const socket = new WebSocket(`ws://${loopback}:${port}${route}`, {
       headers: { 'x-telepty-token': token, ...headers }, handshakeTimeout: 5000, followRedirects: false,
@@ -272,7 +288,8 @@ export async function fixture(suite, { offline = false, prepare, sharedToken, cl
         transport: 'http', host: loopback, port: peer.port, token: credential, machineId: name,
       } } }), { mode: 0o600 });
     }
-    return { root, home, state, cwd, port, token, identity, verify, request, websocket, cli, cliStart, usePeer, close };
+    return { root, home, state, cwd, port, token, identity, verify, request, websocket, cli, cliStart, usePeer, close,
+      get stdout() { return run?.stdout ?? Buffer.alloc(0); } };
   } catch (error) {
     await close();
     throw error;

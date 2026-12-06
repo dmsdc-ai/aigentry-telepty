@@ -2,6 +2,13 @@
   "version": "0.11.4",
   "tagCommit": "60c5a8be669127977acd74bd1dea618d37882fce",
   "scope": "W0 and specifically named CT-FIX cases. A null implementation is pending, not a hold.",
+  "counts": {
+    "implemented": 31,
+    "partial": 20,
+    "pending": 23,
+    "holds": 121,
+    "partialHolds": 4
+  },
   "assertions": {
     "CT-FIX-01": {
       "rows": [
@@ -14,16 +21,22 @@
         "I1-HTTP-33",
         "I1-HTTP-11",
         "I2-21",
-        "I2-29"
+        "I2-29",
+        "I1-CLI-270"
       ],
       "implementation": "tag-wire",
-      "asserts": "Ready, unknown, parked, unregistered peer, one coded refusal, and unsupported legacy flag",
+      "asserts": "Ready and parked sends, unknown local ID, file-token unregistered-peer refusal, one coded refusal, and unsupported legacy flag",
       "gaps": [
-        "WX-5 capture discovery is incomplete. PEER_INJECT_BLOCKED is the only coded refusal wired here."
+        "WX-5 capture discovery is incomplete. PEER_INJECT_BLOCKED is the only coded refusal wired here.",
+        "The unregistered-peer refusal covers the file-backed local credential. Environment-token routing for an unregistered host is pending."
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-FIX-02": {
@@ -37,7 +50,11 @@
       "asserts": "Exact boot capability line, key order, verbs, and usage failures with no daemon",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-FIX-03": {
@@ -52,13 +69,17 @@
         "I2-18"
       ],
       "implementation": "tag-wire",
-      "asserts": "Local CLI and HTTP list shapes, idle filter, remote row, and peer-refusal banner",
+      "asserts": "Local CLI and HTTP list shapes, idle filter, remote row with a valid stored credential, and HTTP 401 banner with an invalid stored credential",
       "gaps": [
         "Profile list is exercised by CT-FIX-07. No Windows path fixture."
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-FIX-04": {
@@ -71,7 +92,11 @@
       "consumer": true,
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-FIX-05": {
@@ -88,7 +113,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-FIX-06": {
@@ -104,7 +133,11 @@
       "asserts": "Audit envelope, records, filters, and pagination",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-FIX-07": {
@@ -120,7 +153,11 @@
       "asserts": "Default and profile meta, auth refusal, capabilities, identity, and profile listing",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-1": {
@@ -137,7 +174,11 @@
       "asserts": "Exact-ID command lookup from the JSON list",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-2": {
@@ -150,7 +191,11 @@
       "consumerOnly": true,
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-3": {
@@ -162,10 +207,17 @@
         "I1-HTTP-62"
       ],
       "implementation": "tag-wire",
-      "asserts": "Session info JSON through exact and prefix lookup, plus unknown ID",
+      "asserts": "Session info JSON through exact ID and CLI prefix resolution, plus unknown ID",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ],
+      "gaps": [
+        "CLI resolves the prefix before HTTP and returns alias: null. WX-4 direct HTTP alias behavior is covered by CT-I2-19. The bound consumer parser replay remains pending."
       ]
     },
     "CT-I2-4": {
@@ -181,7 +233,11 @@
       "asserts": "Published wrapped screen text respects the requested line limit",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-5": {
@@ -193,7 +249,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-02",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-6": {
       "rows": [
@@ -209,7 +272,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-7": {
@@ -228,7 +295,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-8": {
@@ -246,7 +317,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-9": {
@@ -261,7 +336,11 @@
       "asserts": "Daemon spawn preserves argument boundaries",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-10": {
@@ -281,14 +360,18 @@
         "I1-HTTP-41"
       ],
       "implementation": "tag-wire",
-      "asserts": "Live inject submit call forms with retry flags, force, absent sender, and self-send",
+      "asserts": "Live submit call forms and forced immediate handoff on an unblocked wrapped child",
       "consumer": true,
       "gaps": [
-        "Deliveries are observed through CLI results. Retry counts and submit outcome branch captures are pending."
+        "Retry counts and readiness outcomes are pending. The forced fixture covers the unblocked immediate handoff. Modal park, modal rejection, and the immediate and legacy 503 outcomes are pending."
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-11": {
@@ -306,7 +389,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-I2-10",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-12": {
       "rows": [
@@ -318,7 +408,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-I2-10",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-13": {
       "rows": [
@@ -338,7 +435,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-14": {
@@ -347,13 +448,17 @@
         "I1-CLI-51"
       ],
       "implementation": "tag-wire",
-      "asserts": "Manual Enter acknowledgment",
+      "asserts": "Manual Enter acknowledgment with the tag punctuation",
       "gaps": [
         "Checks acknowledgment. Receiver-side Enter evidence and the consumer decision are pending."
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-15": {
@@ -372,7 +477,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-06",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-16": {
       "rows": [
@@ -389,7 +501,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-17": {
@@ -401,7 +517,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-07",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-18": {
       "rows": [
@@ -411,7 +534,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-03",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-19": {
       "rows": [
@@ -423,7 +553,11 @@
       "asserts": "Direct HTTP exact, alias, and unknown session responses",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-20": {
@@ -439,7 +573,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-21": {
@@ -449,7 +587,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-01",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-22": {
       "rows": [
@@ -466,7 +611,11 @@
       "implementation": "consumer",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ],
       "consumerOnly": true,
       "asserts": "Bound report and controller environment scrubbers and wrapped child identity",
@@ -486,7 +635,11 @@
       "asserts": "Private token file and file-based CLI authentication",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-24": {
@@ -498,7 +651,14 @@
         "I1-INSTALL-18"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-25": {
       "rows": [
@@ -507,7 +667,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-04",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-26": {
       "rows": [
@@ -519,7 +686,11 @@
       "asserts": "Version and boot capability probe",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-27": {
@@ -531,7 +702,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-I2-10",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-28": {
       "rows": [
@@ -543,7 +721,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-I2-10",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-29": {
       "rows": [
@@ -554,7 +739,14 @@
       ],
       "implementation": null,
       "partialCoverage": "CT-FIX-01",
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-30": {
       "rows": [
@@ -575,7 +767,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-31": {
@@ -596,8 +792,28 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
-      ]
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ],
+      "sendCapturesFrom": {
+        "CT-FIX-01": [
+          "ready",
+          "missing",
+          "unregistered-peer-file-token",
+          "parked",
+          "PEER_INJECT_BLOCKED"
+        ],
+        "CT-I2-10": [
+          "dispatch",
+          "report",
+          "force",
+          "unnamed",
+          "self"
+        ]
+      }
     },
     "CT-I2-32": {
       "rows": [
@@ -610,7 +826,11 @@
       "implementation": "consumer",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ],
       "asserts": "Bound list-trust reader with live stdout/status and constructed corrupt or unreachable inputs",
       "gaps": [
@@ -625,7 +845,14 @@
         "I1-CLI-248"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-34": {
       "rows": [
@@ -637,7 +864,11 @@
       "implementation": "consumer",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ],
       "asserts": "Bound Python binding parser checks live session identity and constructed refusals",
       "gaps": [
@@ -658,7 +889,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-36": {
@@ -675,7 +910,11 @@
       ],
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ]
     },
     "CT-I2-37": {
@@ -690,7 +929,14 @@
         "I1-CLI-284"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-38": {
       "rows": [
@@ -701,7 +947,14 @@
         "I1-INSTALL-10"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-39": {
       "rows": [
@@ -711,7 +964,14 @@
         "I1-ENV-60"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-40": {
       "rows": [
@@ -723,7 +983,14 @@
         "I1-ENV-1"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-41": {
       "rows": [
@@ -734,7 +1001,14 @@
         "I1-WS-2"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-42": {
       "rows": [
@@ -745,11 +1019,15 @@
       "implementation": "tag-wire",
       "runtimeCells": [
         "linux/node20",
-        "linux/node26.13.0"
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
       ],
-      "asserts": "Tag refuses the legacy dustcraw message field on broadcast",
+      "asserts": "Tag returns HTTP 400 because the legacy message-only broadcast body lacks prompt",
       "gaps": [
-        "The bound dustcraw publisher and bus publication replay are pending."
+        "Bound dustcraw request generation and bus publication are pending. The tag handler does not examine message."
       ]
     },
     "CT-I2-43": {
@@ -759,7 +1037,14 @@
         "I1-HTTP-60"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-44": {
       "rows": [
@@ -767,7 +1052,14 @@
         "I1-CLI-43"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-45": {
       "rows": [
@@ -776,7 +1068,14 @@
         "I1-CLI-29"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-46": {
       "rows": [
@@ -784,7 +1083,14 @@
         "I1-INSTALL-18"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     },
     "CT-I2-47": {
       "rows": [
@@ -795,7 +1101,14 @@
         "I1-INSTALL-19"
       ],
       "implementation": null,
-      "runtimeCells": []
+      "runtimeCells": [
+        "linux/node20",
+        "linux/node26.13.0",
+        "macos/node20",
+        "macos/node26.13.0",
+        "windows/node20",
+        "windows/node26.13.0"
+      ]
     }
   },
   "wave0Inventory": {
