@@ -9,6 +9,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { fixture, sha256, until, version } from './isolation.mjs';
+import { fixtureTool } from './platform.mjs';
 
 const api = '/api/sessions';
 const session = (id, suffix = '') => `${api}/${id}${suffix}`;
@@ -17,7 +18,7 @@ const uuidRe = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isoRe = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const hexRe = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
 const b64url = (n) => new RegExp(`^[A-Za-z0-9_-]{${n}}$`);
-const echo = ['--', '/bin/cat'];
+const echo = ['--', fixtureTool('/bin/cat')];
 const omit = (object, keys) => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
 const pick = (object, keys) => Object.fromEntries(keys.map(key => [key, object[key]]));
 const notFound = (id) => ({ success: false, code: 'SESSION_NOT_FOUND', error: 'Session not found', requested: id });
@@ -183,8 +184,8 @@ function resources(suite) {
     },
     track(server) { servers.push(server); return server; },
     async release() {
-      for (const socket of sockets) { try { socket.terminate(); } catch {} }
       const errors = [];
+      for (const socket of sockets) { try { socket.terminate(); } catch (error) { errors.push(error); } }
       for (const server of servers.reverse()) { try { await server.close(); } catch (error) { errors.push(error); } }
       for (const owned of processes) { try { await owned.stop(); } catch (error) { errors.push(error); } }
       if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
@@ -343,12 +344,21 @@ async function mcpServer(owned, suite, daemon, port) {
   child.once('error', error => { failure = error; });
   owned.track({ async close() {
     if (!running()) return;
-    child.stdin.end();
-    child.kill('SIGTERM');
-    try { await within(exited, 3000, 'MCP server exit after SIGTERM'); return; } catch {}
-    if (running()) child.kill('SIGKILL');
-    try { await within(exited, 5000, 'MCP server exit after SIGKILL'); }
-    finally { for (const pipe of child.stdio) pipe?.destroy(); }
+    const errors = [];
+    try { child.stdin.end(); } catch (error) { errors.push(error); }
+    try { child.kill('SIGTERM'); } catch (error) { errors.push(error); }
+    try { await within(exited, 3000, 'MCP server exit after SIGTERM'); }
+    catch {
+      if (running()) {
+        try { child.kill('SIGKILL'); } catch (error) { errors.push(error); }
+      }
+      try { await within(exited, 5000, 'MCP server exit after SIGKILL'); }
+      catch (error) { errors.push(error); }
+      for (const pipe of child.stdio) {
+        try { pipe?.destroy(); } catch (error) { errors.push(error); }
+      }
+    }
+    if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
   } });
   await within(new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }), 5000, 'MCP server spawn');
   const replies = new Map();
@@ -577,10 +587,10 @@ export const casesW2H = {
     await using(suite, {}, async daemon => {
       await settle(async () => {
         const bus = await openBus(daemon);
-        const body = { session_id: 'spawned', command: '/bin/sh', args: selfExiting("printf 'compat-spawned\\n'; "), cwd: daemon.cwd };
+        const body = { session_id: 'spawned', command: fixtureTool('/bin/sh'), args: selfExiting("printf 'compat-spawned\\n'; "), cwd: daemon.cwd };
         const created = await post(daemon, `${api}/spawn`, body);
         record('W2H/spawn', created);
-        assert.deepEqual(response(created, 201), { session_id: 'spawned', command: '/bin/sh', cwd: daemon.cwd });
+        assert.deepEqual(response(created, 201), { session_id: 'spawned', command: fixtureTool('/bin/sh'), cwd: daemon.cwd });
         const lines = await until(async () => {
           const all = await screenLines(daemon, 'spawned');
           return all.includes('compat-spawned') && all;
@@ -590,7 +600,7 @@ export const casesW2H = {
         assert.equal(events.length, 1);
         format(events[0].timestamp, isoRe, 'event timestamp');
         assert.deepEqual(omit(events[0], ['timestamp']), { type: 'session_spawn', sender: 'daemon', session_id: 'spawned',
-          command: '/bin/sh', cwd: daemon.cwd });
+          command: fixtureTool('/bin/sh'), cwd: daemon.cwd });
         const duplicate = await post(daemon, `${api}/spawn`, body);
         record('W2H/spawn-duplicate', duplicate);
         assert.deepEqual(response(duplicate, 409), { error: "Session ID 'spawned' is already active." });
@@ -616,7 +626,7 @@ export const casesW2H = {
         await settle(async () => {
           const started = Date.now();
           const results = await Promise.all(ids.map(id => requestWithHeaders(daemon, `${api}/spawn`, { method: 'POST',
-            body: { session_id: id, command: '/bin/sh', args: selfExiting(), cwd: daemon.cwd } })));
+            body: { session_id: id, command: fixtureTool('/bin/sh'), args: selfExiting(), cwd: daemon.cwd } })));
           const elapsed = Date.now() - started;
           const statuses = results.map(result => result.status);
           windows.push(`${statuses.filter(status => status === 429).length} refused in ${elapsed} ms`);
@@ -679,7 +689,7 @@ export const casesW2H = {
       // the liveness check. No other process is created between the kill and the observed end; the daemon that
       // holds the kill timer is stopped before the case returns; cleanup never uses the kill route.
       await settle(async () => {
-        response(await post(daemon, `${api}/spawn`, { session_id: 'kill-pty', command: '/bin/sh', args: selfExiting(), cwd: daemon.cwd }), 201);
+        response(await post(daemon, `${api}/spawn`, { session_id: 'kill-pty', command: fixtureTool('/bin/sh'), args: selfExiting(), cwd: daemon.cwd }), 201);
         const ptyPid = response(await daemon.request(session('kill-pty'))).ptyPid;
         assert(Number.isSafeInteger(ptyPid) && ptyPid > 0, 'Spawned session publishes its PTY pid');
         const ptyKill = await kill('kill-pty', { timeout: 2 });
@@ -956,7 +966,7 @@ export const casesW2H = {
       assert.equal(claim.transport_readiness, 'input-transport-ready-v1');
       format(claim.readiness_nonce, /^\S+$/, 'readiness_nonce');
       const binding = claim.interaction_binding;
-      const child = await owned.process('/bin/sleep', ['120']);
+      const child = await owned.process(fixtureTool('/bin/sleep'), ['120']);
       assert(child.alive(), 'Reported child is alive');
       const milestone = { schema: 1, session_id: 'bound-live', session_epoch: binding.session_epoch, owner_generation: binding.owner_generation,
         readiness_nonce: claim.readiness_nonce, child_seq: 1 };
@@ -1795,7 +1805,7 @@ export const casesW2H = {
   async 'CT-W2H-025'({ suite, capture }) {
     const record = bindEvidence(suite, capture);
     await using(suite, {}, async daemon => withResources(suite, async owned => {
-      const holder = await owned.process('/bin/sleep', ['120']);
+      const holder = await owned.process(fixtureTool('/bin/sleep'), ['120']);
       assert(holder.alive(), 'The owner_pid child is alive before it is reported');
       const ownerRoute = `/api/sessions/ws-owned?owner=1&owner_pid=${holder.pid}&command=fixture`;
       const owner = await owned.socket(daemon, ownerRoute);
@@ -2025,7 +2035,7 @@ export const casesW2H = {
       }
 
       // Output the child writes on its own; the third line only after the case creates the trigger file.
-      await wrap(daemon, 'screen-out', ['--', '/bin/sh', '-c',
+      await wrap(daemon, 'screen-out', ['--', fixtureTool('/bin/sh'), '-c',
         "printf 'compat-l1\\ncompat-l2\\n'; while [ ! -e compat-go ]; do sleep 0.1; done; printf 'compat-l3\\n'; exec /bin/cat"]);
       const plain = await until(async () => {
         const body = response(await screen('screen-out', '?lines=10'));
@@ -2164,7 +2174,7 @@ export const casesW2H = {
 
       // Only the case's own child is registered; the daemon probes it with signal 0 and reads /proc, no signal
       // is delivered. Liveness is checked on the handle immediately before and after the diagnostics call.
-      const child = await owned.process('/bin/sleep', ['120']);
+      const child = await owned.process(fixtureTool('/bin/sleep'), ['120']);
       await register(daemon, 'diag-live', { command: 'compat', pty_pid: child.pid });
       assert(child.alive(), 'The registered child is alive (handle) before the probe');
       const liveProbe = await diagnose('diag-live', '?machine_id=compat-fixture&process_state=1');

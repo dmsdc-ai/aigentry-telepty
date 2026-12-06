@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { cases } from './cases.mjs';
 import { register, sha256, until, using, wrap } from './isolation.mjs';
+import { fixtureSystemEnvironment, fixtureTool, windows } from './platform.mjs';
 
 const sessions = '/api/sessions';
 const session = (id, suffix = '') => `${sessions}/${id}${suffix}`;
@@ -399,14 +400,25 @@ export const casesB = {
       const executable = daemon.linkPackedBin();
       for (const [verb, id] of [['allow', 'legacy-fixture'], ['allow-create-v1', 'versioned-fixture']]) {
         const { bytes, argv, pid } = await daemon.captureBridgeCommand(executable, verb, id);
-        const flattened = process.platform === 'darwin';
+        const flattened = process.platform !== 'linux';
         capture('I2-24/' + verb + '-cmdline', { bytes, transport: flattened ? 'process-table' : 'process-argv' });
-        if (flattened) assert([executable, ...argv].every(word => !/\s/.test(word)), 'Expected unambiguous ps words');
-        const [node, ...command] = flattened ? [...text(bytes).split(/ +/), ''] : text(bytes).split('\0');
-        assert.equal(path.basename(node), 'node');
-        assert.deepEqual(command, [executable, ...argv, '']);
+        let words;
+        if (windows) {
+          // The controlled arguments have no embedded quotes or trailing backslashes.
+          const line = text(bytes);
+          assert.match(line, /^(?:"[^"]+"|[^\s"]+)(?: (?:"[^"]+"|[^\s"]+))*$/);
+          words = [...line.matchAll(/"([^"]+)"|([^\s"]+)/g)].map(match => match[1] ?? match[2]);
+        } else if (flattened) {
+          assert([executable, ...argv].every(word => !/\s/.test(word)), 'Expected unambiguous ps words');
+          words = text(bytes).split(/ +/);
+        } else {
+          words = text(bytes).split('\0').slice(0, -1);
+        }
+        const [node, ...command] = words;
+        assert.equal(path.basename(node), windows ? 'node.exe' : 'node');
+        if (!flattened) assert.equal(bytes.at(-1), 0, 'Linux argv terminator');
+        assert.deepEqual(command, [executable, ...argv]);
         if (w0) {
-          const words = [node, ...command.slice(0, -1)];
           const snapshot = 'PID PPID COMMAND\n' + pid + ' ' + process.pid + ' ' + words.join(' ') + '\n';
           capture('I2-24/' + verb + '-ps-input', { bytes: Buffer.from(snapshot), transport: 'process-table' }, 'constructed');
           assert.equal(w0.platformPid(snapshot, id), String(pid));
@@ -872,7 +884,7 @@ export const casesB = {
         if (hasPackage) {
           const scope = path.join(prefix, 'node_modules', '@dmsdc-ai');
           fs.mkdirSync(scope, { recursive: true, mode: 0o700 });
-          fs.symlinkSync(path.dirname(suite.cli), path.join(scope, 'aigentry-telepty'), 'dir');
+          fs.symlinkSync(path.dirname(suite.cli), path.join(scope, 'aigentry-telepty'), windows ? 'junction' : 'dir');
           const manifest = resolver.resolve(spec);
           assert.equal(manifest, path.join(path.dirname(suite.cli), 'package.json'));
           const bytes = fs.readFileSync(manifest);
@@ -882,15 +894,18 @@ export const casesB = {
         } else {
           assert.throws(() => resolver.resolve(spec), { code: 'MODULE_NOT_FOUND' });
         }
-        const { error, signal, status, stdout, stderr } = spawnSync('/bin/sh', [
+        const { error, signal, status, stdout, stderr } = spawnSync(fixtureTool('/bin/sh'), [
           '-c', 'if command -v telepty; then exit 0; else exit 1; fi',
         ], {
-          cwd: prefix, env: { HOME: daemon.home, PATH: hasBin ? path.dirname(executable) : prefix }, timeout: 3000,
+          cwd: prefix, env: { ...fixtureSystemEnvironment, HOME: daemon.home,
+            PATH: hasBin ? path.dirname(executable) : prefix }, timeout: 3000,
         });
         if (error) throw error;
         const result = { rc: status, signal, stdout, stderr };
         capture(`I2-46/${label}-path-probe`, result);
-        assert.equal(cliOutput(result, hasBin ? 0 : 1), hasBin ? `${executable}\n` : '');
+        const bin = windows ? executable.replace(/^([A-Za-z]):/, (_, drive) => '/' + drive.toLowerCase())
+          .replaceAll('\\', '/') : executable;
+        assert.equal(cliOutput(result, hasBin ? 0 : 1), hasBin ? `${bin}\n` : '');
       }
       const version = await daemon.cli(['--version']);
       capture('I2-46/version', version);

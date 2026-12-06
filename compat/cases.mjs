@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { register, sha256, until, using, version, wrap } from './isolation.mjs';
+import { fixtureTool } from './platform.mjs';
 import { classifySubmit } from './consumer.mjs';
 
 const api = '/api/sessions';
@@ -10,7 +11,7 @@ const session = (id, suffix = '') => `${api}/${id}${suffix}`;
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const text = (bytes) => bytes.toString('utf8');
 const clean = (bytes) => text(bytes).replace(/\x1b\[[0-9;]*m/g, '');
-const echo = ['--', '/bin/cat'];
+const echo = ['--', fixtureTool('/bin/cat')];
 const deniedCredential = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
 
 function check(result, status = 0) {
@@ -513,7 +514,7 @@ Object.assign(cases, {
 
   async 'CT-I2-4'({ suite, capture }) {
     await using(suite, {}, async daemon => {
-      await wrap(daemon, 'screen', 'allow', ['--', '/bin/sh', '-c',
+      await wrap(daemon, 'screen', 'allow', ['--', fixtureTool('/bin/sh'), '-c',
         "printf 'compat-first\\ncompat-second\\ncompat-third\\n'; exec /bin/cat"]);
       const result = await until(async () => {
         const out = await daemon.cli(['read-screen', 'screen', '--lines', '2']);
@@ -541,6 +542,13 @@ Object.assign(cases, {
     await using(suite, { offline: true, prepareClient }, async daemon => {
       const accepted = await daemon.cli(['allow-check', '--input-policy', 'user-supervised']);
       capture('consumer/allow-check-supervision-loaded', accepted);
+      if (process.platform === 'win32') {
+        assert.equal(check(accepted, 1), JSON.stringify({
+          schema: 'telepty.allow-admission/v1', ok: false, code: 'SUPERVISION_CLIENT_INVALID',
+        }) + '\n');
+        assert.equal(text(accepted.stderr), '');
+        return;
+      }
       assert.equal(check(accepted), JSON.stringify({
         schema: 'telepty.allow-admission/v1', ok: true, telepty_version: version,
         input_policy: 'user-supervised', supervision_client: 'loaded', daemon_origin: 'http://127.0.0.1:' + daemon.port,
@@ -552,7 +560,7 @@ Object.assign(cases, {
   async 'CT-I2-7'({ suite, capture }) {
     await using(suite, { offline: true, cliFileToken: true }, async daemon => {
       const result = await daemon.cli(['allow-create-v1', '--id', 'absent', '--auto-restart',
-        '--', '/bin/sh', '-c', 'touch launched']);
+        '--', fixtureTool('/bin/sh'), '-c', 'touch launched']);
       capture('consumer/create-no-daemon', result);
       assert.equal(check(result, 1), '');
       assert.equal(text(result.stderr), 'allow-create-v1 requires a running local daemon advertising wrapped-sessions and register-create-only (unreachable or unreadable). It was not started, restarted or repaired; no registration or application was started.\n');
@@ -592,7 +600,7 @@ Object.assign(cases, {
       await wrap(daemon, 'ordinary');
       const rows = JSON.parse(check(await daemon.cli(['list', '--json'])));
       assert.equal(rows.find(row => row.id === 'ordinary')?.type, 'wrapped');
-      const bridge = await wrap(daemon, 'restart-child', 'allow', ['--auto-restart', '--', '/bin/sh', '-c',
+      const bridge = await wrap(daemon, 'restart-child', 'allow', ['--auto-restart', '--', fixtureTool('/bin/sh'), '-c',
         'if ! test -f restarted; then touch restarted; exit 17; fi; printf "compat-child-restarted\\n"; exec /bin/cat']);
       const screen = await screenContains(daemon, 'restart-child', 'compat-child-restarted');
       capture('consumer/allow-restarted-child-screen', screen);
@@ -603,7 +611,7 @@ Object.assign(cases, {
 
   async 'CT-I2-9'({ suite, capture }) {
     await using(suite, {}, async daemon => {
-      const result = await daemon.cli(['spawn', '--id', 'argv', '--background', '--', '/bin/sh', '-c',
+      const result = await daemon.cli(['spawn', '--id', 'argv', '--background', '--', fixtureTool('/bin/sh'), '-c',
         "printf 'argc=%s first=<%s> second=<%s>\\n' \"$#\" \"$1\" \"$2\"; exec /bin/cat",
         '_', 'two words', '--literal']);
       capture('consumer/spawn', result);
@@ -1213,7 +1221,7 @@ cases['CT-I2-22'] = async ({ suite, teleptyChildEnv, sendChildEnv, trackerCaller
     assert.equal(trackerCaller(base), 'inherited-sender');
     assert.equal(trackerCaller(sendChildEnv(base)), null);
     assert.equal(trackerCaller({ TELEPTY_SESSION_ID: 'invalid sid' }), null);
-    await wrap(daemon, 'env-child', 'allow', ['--', '/bin/sh', '-c',
+    await wrap(daemon, 'env-child', 'allow', ['--', fixtureTool('/bin/sh'), '-c',
       'printf "compat-env:%s:%s:%s\n" "$TELEPTY_SESSION_ID" "$TELEPTY_AVAILABLE" "$TELEPTY_PORT"; exec /bin/cat']);
     const result = await until(async () => {
       const screen = await daemon.cli(['read-screen', 'env-child', '--lines', '10']);
@@ -1243,6 +1251,15 @@ cases['CT-I2-22'] = async ({ suite, teleptyChildEnv, sendChildEnv, trackerCaller
   } }, async daemon => {
     const admitted = await daemon.cli(['allow-check', '--input-policy', 'user-supervised']);
     capture('consumer/boot-supervised-admission', admitted);
+    if (process.platform === 'win32') {
+      assert.equal(check(admitted, 1), JSON.stringify({
+        schema: 'telepty.allow-admission/v1', ok: false, code: 'SUPERVISION_CLIENT_INVALID',
+      }) + '\n');
+      assert.equal(text(admitted.stderr), '');
+      assert.throws(() => bootInputPolicy({ TELEPTY_SUPERVISION_CLIENT_FILE: clientFile }, admitted),
+        /Unexpected boot refusal on fd/);
+      return;
+    }
     assert.equal(bootInputPolicy({ TELEPTY_SUPERVISION_CLIENT_FILE: clientFile }, admitted), 'user-supervised');
   });
 };

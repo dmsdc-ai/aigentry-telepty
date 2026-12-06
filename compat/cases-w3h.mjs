@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
+import { fixtureTool } from './platform.mjs';
 
 const sessions = '/api/sessions';
 const unauthorized = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
@@ -667,7 +668,7 @@ export const casesW3H = {
   async 'CT-W3H-017'({ suite, capture }) {
     await using(suite, {}, async daemon => {
       const sid = 'w3-child-env';
-      await wrap(daemon, sid, 'allow', ['--', '/bin/sh', '-c',
+      await wrap(daemon, sid, 'allow', ['--', fixtureTool('/bin/sh'), '-c',
         'origin=other; if [ "$TELEPTY_SESSION_ORIGIN" = "$1" ]; then origin=local; fi; ' +
           'printf "marker=%s; id=%s; origin=%s\\n" "$TELEPTY_AVAILABLE" "$TELEPTY_SESSION_ID" "$origin"; exec /bin/cat',
         '_', 'http://127.0.0.1:' + daemon.port]);
@@ -864,7 +865,7 @@ export const casesW3H = {
 
   async 'CT-W3H-023'({ suite, capture }) {
     await using(suite, {}, async daemon => {
-      const result = await daemon.cli(['allow', '--id', 'w3-death', '--', '/bin/sh', '-c', 'exit 7']);
+      const result = await daemon.cli(['allow', '--id', 'w3-death', '--', fixtureTool('/bin/sh'), '-c', 'exit 7']);
       capture('w3h/death/wrapper', result);
       assert.equal(result.rc, 7);
       assert.equal(result.signal, null);

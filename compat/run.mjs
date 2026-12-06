@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { enterNativeScratch, native, requireEnvironment, runtimeOS } from './platform.mjs';
+import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
 
 const resolveArg = value => native && value && value !== '-' ? path.resolve(value) : value;
 const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selected] = process.argv.slice(2);
 const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, outputArg, consumerArg].map(resolveArg);
 const requireConsumer = native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1';
 const scratch = native ? enterNativeScratch() : requireEnvironment();
+const interpreters = prepareConsumerInterpreters(process.cwd());
 const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
 
 const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3H }, { casesW4 },
@@ -145,6 +146,7 @@ try {
   }
   writeText(path.join(destination, 'subject.json'), JSON.stringify({
     commit: matrix.tagCommit, version: matrix.version, sha256: digest,
+    ...(interpreters ? { interpreters } : {}),
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];

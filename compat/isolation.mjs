@@ -9,12 +9,12 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { evidenceSecrets } from './evidence.mjs';
-import { bridgeCommand, checkSuiteRoot, defaultPort, native, ownsListener, portIsVacant, startTick } from './platform.mjs';
+import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
+  native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, requestsApprovalFile, strictCliCommands } from './strict-cli.mjs';
 
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
-const systemPath = '/usr/bin:/bin';
 const fixturePathVariables = [
   'AIGENTRY_MAILBOX_DIR', 'TELEPTY_TRACKED_INJECTIONS_PATH', 'TELEPTY_CLIENT_PROFILES_FILE',
   'TELEPTY_SUPERVISION_TRUST_FILE', 'TELEPTY_PRINCIPAL_CLIENT_FILE', 'TELEPTY_HANDOFF_CREDENTIAL_FILE',
@@ -65,12 +65,21 @@ export function assertBrokerListener(run, port) {
     'Expected a live fixture broker child');
   assert(Number.isInteger(port) && port > 0 && port <= 65535 && port !== defaultPort && port !== owner.daemonPort,
     'Unsafe broker listener port');
-  assert.equal(startTick(run.child.pid), owner.tick, 'Fixture broker process changed');
-  assert(ownsListener(run.child.pid, port), 'Fixture broker child does not own the IPv4 loopback listener');
+  const pid = windows ? liveWindowsChildPid(run) : run.child.pid;
+  if (!windows) assert.equal(startTick(pid), owner.tick, 'Fixture broker process changed');
+  assert(ownsListener(pid, port), 'Fixture broker child does not own the IPv4 loopback listener');
+}
+
+function liveWindowsChildPid(run) {
+  const { child, pid } = run;
+  assert(!run.closed && child.exitCode === null && child.signalCode === null &&
+    Number.isSafeInteger(pid) && pid > 0 && child.pid === pid, 'Expected the original live Windows child handle');
+  return pid;
 }
 
 function launch(file, argv, env, cwd) {
   const child = spawn(file, argv, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const pid = child.pid;
   let stdout = Buffer.alloc(0);
   let stderr = Buffer.alloc(0);
   let closed = false;
@@ -102,7 +111,8 @@ function launch(file, argv, env, cwd) {
   child.stdout.on('data', chunk => { stdout = collect(stdout, chunk); });
   child.stderr.on('data', chunk => { stderr = collect(stderr, chunk); });
   child.stdin.on('error', () => {});
-  return { child, done, signal, signalErrors, get closed() { return closed; }, get overflow() { return overflow; },
+  return { get child() { return child; }, get pid() { return pid; }, done, signal, signalErrors,
+    get closed() { return closed; }, get overflow() { return overflow; },
     get stdout() { return stdout; }, get stderr() { return stderr; } };
 }
 
@@ -127,34 +137,40 @@ async function stop(run) {
   }
 
   // A descendant can retain an inherited pipe even after the owned child exits.
-  for (const pipe of run.child.stdio) pipe?.destroy();
-  run.child.unref();
-  throw new AggregateError(run.signalErrors, 'Fixture PID ' + run.child.pid +
-    ' did not close after SIGKILL' + (run.signalErrors.length ? ': ' +
-      run.signalErrors.map(error => error.message).join(' | ') : ''));
+  const errors = [...run.signalErrors];
+  for (const pipe of run.child.stdio) {
+    try { pipe?.destroy(); } catch (error) { errors.push(error); }
+  }
+  try { run.child.unref(); } catch (error) { errors.push(error); }
+  throw new AggregateError(errors, 'Fixture PID ' + run.child.pid +
+    ' did not close after SIGKILL' + (errors.length ? ': ' + errors.map(error => error.message).join(' | ') : ''));
 }
 
-const admittedSuites = new WeakSet();
+const admittedSuites = new WeakMap();
 
 function requireAdmittedSuite(suite) {
-  if (native) assert(admittedSuites.has(suite), 'Native fixture requires an admitted suite');
-  else checkSuiteRoot();
+  if (!native) return checkSuiteRoot();
+  const admission = admittedSuites.get(suite);
+  assert(admission && admission.root === suite.root && fs.realpathSync(suite.root) === suite.root,
+    'Native fixture requires an admitted suite');
+  checkSuiteRoot(admission.scratch);
 }
 
 export function openSuite(archive, digest, dependencyRoot, scratch) {
   checkSuiteRoot(scratch);
   assert.match(digest || '', /^[0-9a-f]{64}$/);
   const buildRoot = path.dirname(path.resolve(archive));
+  const inputRoots = native ? [scratch, buildRoot, path.resolve(dependencyRoot)]
+    : /^\/tmp\/compat-build\.[^/]+$/.test(buildRoot) ? [buildRoot] : [];
   const root = fs.mkdtempSync(native ? path.join(scratch, 'suite-') : '/tmp/telepty-compat-');
-  const evidence = evidenceSecrets(root, ...(native ? [scratch] : []),
-    ...(/^\/tmp\/compat-build\.[^/]+$/.test(buildRoot) ? [buildRoot] : []));
+  const evidence = evidenceSecrets(...[root, ...inputRoots].flatMap(scratchSpellings));
   try {
     assert.equal(fs.realpathSync(root), root);
     const bytes = fs.readFileSync(archive);
     assert.equal(sha256(bytes), digest, 'Subject archive digest');
     const copy = path.join(root, 'subject.tgz');
     fs.writeFileSync(copy, bytes, { mode: 0o600 });
-    execFileSync('/usr/bin/tar', ['-xzf', copy, '-C', root]);
+    execFileSync(tarProgram, ['-xzf', copy, '-C', root]);
     const subject = path.join(root, 'package');
     const cli = path.join(subject, 'cli.js');
     const daemon = path.join(subject, 'daemon.js');
@@ -162,7 +178,7 @@ export function openSuite(archive, digest, dependencyRoot, scratch) {
     const manifest = JSON.parse(fs.readFileSync(path.join(subject, 'package.json'), 'utf8'));
     assert.equal(manifest.version, version);
     assert.equal(manifest.bin.telepty, 'cli.js');
-    fs.symlinkSync(fs.realpathSync(dependencyRoot), path.join(subject, 'node_modules'), 'dir');
+    fs.symlinkSync(fs.realpathSync(dependencyRoot), path.join(subject, 'node_modules'), windows ? 'junction' : 'dir');
     const dependency = createRequire(path.join(subject, 'package.json'));
     const fixtures = new Map();
     const suite = { root, cli, daemon, dependency, digest, ...evidence, fixtures,
@@ -170,7 +186,7 @@ export function openSuite(archive, digest, dependencyRoot, scratch) {
         assert.equal(fixtures.size, 0, 'Retaining scratch for fixture children without a confirmed close');
         fs.rmSync(root, { recursive: true, force: true });
       } };
-    admittedSuites.add(suite);
+    if (native) admittedSuites.set(suite, { root, scratch });
     return suite;
   } catch (error) {
     fs.rmSync(root, { recursive: true, force: true });
@@ -206,7 +222,20 @@ const commands = new Set(['boot-capabilities', '--version', '--help', 'allow-che
 
 export async function using(suite, options, action) {
   const daemon = await fixture(suite, options);
-  try { await action(daemon); } finally { await daemon.close(); }
+  await withCleanup(() => action(daemon), daemon.close);
+}
+
+async function withCleanup(action, cleanup) {
+  let failure;
+  try { return await action(); }
+  catch (error) { failure = error; throw error; }
+  finally {
+    try { await cleanup(); }
+    catch (error) {
+      if (!failure) throw error;
+      throw new AggregateError([failure, error], `${failure.message} | cleanup failed: ${error.message}`);
+    }
+  }
 }
 
 export async function register(daemon, id, options = {}) {
@@ -216,7 +245,7 @@ export async function register(daemon, id, options = {}) {
   return result.json();
 }
 
-export async function wrap(daemon, id, verb = 'allow', command = ['--', '/bin/cat']) {
+export async function wrap(daemon, id, verb = 'allow', command = ['--', fixtureTool('/bin/cat')]) {
   const run = await daemon.cliStart([verb, '--id', id, ...command]);
   await until(() => {
     assert.equal(run.child.exitCode, null, run.stderr.toString('utf8'));
@@ -235,16 +264,13 @@ export async function wrap(daemon, id, verb = 'allow', command = ['--', '/bin/ca
 async function closeSocket(socket) {
   if (socket.readyState === socket.CLOSED) return;
   const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) });
-  socket.terminate();
-  await closed;
+  await withCleanup(() => socket.terminate(), () => closed);
 }
 
 async function closeDirectory(server) {
   if (!server.listening) return;
   const closed = once(server, 'close', { signal: AbortSignal.timeout(2000) });
-  server.close();
-  server.closeAllConnections();
-  await closed;
+  await withCleanup(() => server.close(), () => withCleanup(() => server.closeAllConnections(), () => closed));
 }
 
 export async function usingCliPty(suite, daemon, args, use) {
@@ -261,7 +287,7 @@ export async function usingCliPty(suite, daemon, args, use) {
   assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
   const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
     name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
-    env: { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME,
+    env: { ...fixtureSystemEnvironment, HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME,
       XDG_CACHE_HOME, PATH, TERM: 'xterm-256color', LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
       TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR,
       ...(promptRecovery ? { TELEPTY_TEST_TRIGGER_PROMPT_EIO_ONCE: '1' } : {}) },
@@ -270,27 +296,19 @@ export async function usingCliPty(suite, daemon, args, use) {
   let exit;
   const data = pty.onData(chunk => { stdout += chunk.slice(0, 65536 - stdout.length); });
   const ended = pty.onExit(event => { exit = event; });
-  let useFailed = false;
-  try {
+  const stopPty = async () => {
+    if (!exit) {
+      await withCleanup(() => killCliPty(pty),
+        () => until(() => exit, 'case-owned CLI PTY to exit', 5000));
+    }
+    owner.ptys.delete(stopPty);
+    await withCleanup(() => data.dispose(), () => ended.dispose());
+  };
+  owner.ptys.add(stopPty);
+  await withCleanup(async () => {
     // The empty invocation exposes lifecycle actions in its menu. Supply no input.
     await use({ ...(promptRecovery ? {} : { pty }), get stdout() { return stdout; }, get exit() { return exit; } });
-  } catch (error) {
-    useFailed = true;
-    throw error;
-  } finally {
-    try {
-      try {
-        if (!exit) {
-          try { pty.kill('SIGKILL'); } catch { /* exit can race with kill */ }
-          await until(() => exit, 'case-owned CLI PTY to exit', 5000);
-        }
-      } finally {
-        try { data.dispose(); } finally { ended.dispose(); }
-      }
-    } catch (error) {
-      if (!useFailed) throw error;
-    }
-  }
+  }, stopPty);
 }
 
 export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
@@ -309,9 +327,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const discoveryProvider = path.join(discoveryBin, 'tailscale');
   for (const directory of [home, state, cwd, tmp]) fs.mkdirSync(directory, { mode: 0o700 });
   const { registerSecret, registerFields, registerJson } = suite;
+  const systemPath = fixtureSearchPath();
   const token = registerSecret(sharedToken ?? randomBytes(32).toString('hex'));
   const env = {
     __proto__: null,
+    ...fixtureSystemEnvironment,
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: home,
     XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: systemPath,
     LANG: 'C.UTF-8', TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
@@ -327,22 +347,27 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   let directory;
   let discoveryScript;
   const sockets = [];
+  const ptys = new Set();
   suite.fixtures.set(root, null);
   let run, port, tick, identity, principal, principalChallenge, trustFile;
   const close = async () => {
     const errors = [];
-    for (const result of await Promise.allSettled(sockets.map(closeSocket))) {
+    for (const result of await Promise.allSettled([
+      ...sockets.map(closeSocket), ...[...ptys].map(stopPty => stopPty()),
+    ])) {
       if (result.status === 'rejected') errors.push(result.reason);
     }
-    for (const child of children.reverse()) {
+    for (const child of [...children].reverse()) {
       try { await stop(child); } catch (error) { errors.push(error); }
     }
     if (directory) {
       try { await closeDirectory(directory.server); } catch (error) { errors.push(error); }
     }
-    if (children.every(child => child.closed)) {
-      fs.rmSync(root, { recursive: true, force: true });
-      suite.fixtures.delete(root);
+    if (!ptys.size && children.every(child => child.closed)) {
+      try {
+        fs.rmSync(root, { recursive: true, force: true });
+        suite.fixtures.delete(root);
+      } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
   };
@@ -352,12 +377,13 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.equal(fs.realpathSync(tmp), tmp, 'Fixture temp directory was redirected');
     assert.notEqual(home, os.homedir());
     assert.notEqual(state, path.join(os.homedir(), '.telepty'));
-    assert(state.startsWith(suite.root + '/'), 'Fixture state falls outside the suite directory');
+    assert(state.startsWith(suite.root + path.sep), 'Fixture state falls outside the suite directory');
     assert.equal(Object.getPrototypeOf(env), null, 'Fixture environment must have no inherited variables');
     for (const name of Object.keys(env)) {
       assert(allowedEnvironment.has(name), 'Unexpected fixture environment variable: ' + name);
     }
     assert.equal(env.PATH, systemPath, 'Fixture PATH was redirected');
+    for (const [name, value] of Object.entries(fixtureSystemEnvironment)) assert.equal(env[name], value);
     assert.equal(env.TELEPTY_CLIENT_RESTART, 'off');
     assert.equal(env.TELEPTY_SKIP_DAEMON_REPAIR, '1');
     if (env.HOST !== undefined) assert.equal(env.HOST, '127.0.0.2');
@@ -365,7 +391,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     for (const name of fixturePathVariables) {
       const file = env[name];
       if (!file) continue;
-      assert(path.isAbsolute(file) && path.normalize(file) === file && file.startsWith(home + '/'),
+      assert(path.isAbsolute(file) && path.normalize(file) === file && file.startsWith(home + path.sep),
         name + ' must stay in fixture HOME');
       let current = home;
       for (const component of path.relative(home, file).split(path.sep)) {
@@ -393,7 +419,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.equal(env.TELEPTY_AUTH_TOKEN, token);
     assert.equal(env.TELEPTY_PRINCIPAL_REPLAY_CAPACITY, replayCapacity === undefined ? undefined : String(replayCapacity));
     if (trustFile) {
-      assert(trustFile.startsWith(state + '/'), 'Strict trust file must be in fixture state');
+      assert(trustFile.startsWith(state + path.sep), 'Strict trust file must be in fixture state');
       assert.equal(fs.realpathSync(trustFile), trustFile);
       assert.equal(env.TELEPTY_PRINCIPAL_MODE, 'strict');
       assert.equal(env.TELEPTY_PRINCIPAL_TRUST_FILE, trustFile);
@@ -407,8 +433,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     checkPort();
     assert(!run.overflow, 'Fixture daemon output exceeded 8 MiB');
     assert.equal(run.signalErrors.length, 0, 'Fixture daemon signal delivery failed');
-    const pid = run.child.pid;
-    assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
+    const pid = windows ? liveWindowsChildPid(run) : run.child.pid;
+    if (!windows) assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
     assert(ownsListener(pid, port), 'Fixture child does not own the listener');
   }
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}) {
@@ -648,7 +674,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const file = args[index + 1];
     if (!file || !path.isAbsolute(file) || args.lastIndexOf('--context') !== index) return false;
     const parent = fs.realpathSync(path.dirname(file));
-    if (parent !== home && !parent.startsWith(home + '/')) return false;
+    if (parent !== home && !parent.startsWith(home + path.sep)) return false;
     if (fs.realpathSync(home) !== home) return false;
     const leaf = fs.lstatSync(path.join(parent, path.basename(file)), { throwIfNoEntry: false });
     return leaf === undefined || leaf.isFile();
@@ -770,7 +796,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (cliFileToken) delete childEnv.TELEPTY_AUTH_TOKEN;
     if (prepareClient) {
       const file = await prepareClient({ home, state, port, registerSecret });
-      assert(typeof file === 'string' && file.startsWith(state + '/'), 'Supervision client must be in fixture state');
+      assert(typeof file === 'string' && file.startsWith(state + path.sep), 'Supervision client must be in fixture state');
       assert.equal(fs.realpathSync(file), file);
       childEnv.TELEPTY_SUPERVISION_CLIENT_FILE = file;
     }
@@ -778,7 +804,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (offline && ['allow-create-v1', 'inject-bound-v1'].includes(args[0])) {
       assert(portIsVacant(port), 'Unexpected listener on the offline fixture port');
     }
-    if (executable) childEnv.PATH = path.dirname(executable) + ':' + childEnv.PATH;
+    if (executable) childEnv.PATH = path.dirname(executable) + path.delimiter + childEnv.PATH;
     if (command === 'discover') childEnv.PATH = discoveryBin;
     await checkCliTargets(args, childEnv);
     admitStrictCli(args, { state, localOrigin: 'http://' + loopback + ':' + port, env: childEnv, tempVariable,
@@ -795,11 +821,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   }
   async function startCli(args, executable) {
     const childEnv = await prepareCli(args, executable);
-    const child = executable ? launch(executable, args, childEnv, cwd)
+    const child = executable ? (windows ? launch(process.execPath, [executable, ...args], childEnv, cwd)
+      : launch(executable, args, childEnv, cwd))
       : launch(process.execPath, [suite.cli, ...args], childEnv, cwd);
     children.push(child);
     if (args[0] === 'broker-v1' && args.length === 3) {
-      brokerRuns.set(child, { tick: startTick(child.child.pid), daemonPort: port });
+      brokerRuns.set(child, { tick: windows ? undefined : startTick(child.child.pid), daemonPort: port });
       brokers.push(child);
     }
     return child;
@@ -822,7 +849,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.equal(executable, path.join(home, 'bin', 'telepty'));
     assert.equal(fs.realpathSync(executable), suite.cli);
     assert.equal(fs.realpathSync(path.join(home, 'bin', 'node')), fs.realpathSync(process.execPath));
-    const argv = [verb, '--id', id, '--', '/bin/cat'];
+    const argv = [verb, '--id', id, '--', fixtureTool('/bin/cat')];
     const bridge = await startCli(argv, executable);
     try {
       await until(async () => {
@@ -944,7 +971,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(claim.pid, run.child.pid);
       assert.equal(claim.port, 0);
       assert.equal(claim.version, version);
-      tick = startTick(claim.pid);
+      if (!windows) tick = startTick(claim.pid);
       identity = await verify();
       if (env.TELEPTY_SUPERVISION_TRUST_FILE) {
         const challenge = await request('/api/auth/challenge', { auth: false });
@@ -956,7 +983,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     function usePeer(name, peer, credential = peer.token, w4Options) {
       assert.match(name, /^[a-z]+$/);
       assert(fixtureOwners.get(peer)?.suite === suite && suite.fixtures.has(peer.root) && peer.identity &&
-        peer.root !== root && peer.root.startsWith(suite.root + '/'), 'Peer must be another live fixture in this suite');
+        peer.root !== root && peer.root.startsWith(suite.root + path.sep), 'Peer must be another live fixture in this suite');
       assert.notEqual(peer.port, defaultPort);
       registerSecret(credential);
       const records = w4Options?.append ? JSON.parse(peerConfiguration).peers : {};
@@ -995,7 +1022,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       registerDirectory, configureDiscoveryProvider,
       get stdout() { return run?.stdout ?? Buffer.alloc(0); },
       get stderr() { return suite.scrubBytes(run?.stderr ?? Buffer.alloc(0)); } };
-    fixtureOwners.set(handle, { suite, prepareCli, verify });
+    fixtureOwners.set(handle, { suite, prepareCli, verify, ptys });
     suite.fixtures.set(root, handle);
     return handle;
   } catch (error) {

@@ -53,7 +53,7 @@ const exact = (args, shape) => args.length === shape.length &&
 
 export function checkedStateFile(state, file, { output = false } = {}) {
   assert(typeof file === 'string' && path.isAbsolute(file) && path.normalize(file) === file &&
-    file.startsWith(state + '/'), 'Expected an absolute fixture state file');
+    file.startsWith(state + path.sep), 'Expected an absolute fixture state file');
   assert.equal(fs.realpathSync(path.dirname(file)), path.dirname(file), 'Fixture file parent was redirected');
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (output && !stat) return file;

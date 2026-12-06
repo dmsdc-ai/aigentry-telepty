@@ -187,7 +187,9 @@
       "linux/node20",
       "linux/node26.13.0",
       "macos/node20",
-      "macos/node26.13.0"
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
     "gaps": [

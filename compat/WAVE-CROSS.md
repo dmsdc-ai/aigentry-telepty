@@ -6,22 +6,43 @@ The guard runs before loading cases or manifests. Linux keeps the PID 1 and Dock
 
 | Check | What it reads |
 | --- | --- |
-| Operating system | Node's native platform must be Darwin for stage 1. |
+| Operating system | Node's native platform selects Darwin or Win32. Other platforms require the existing Linux container checks. |
 | Actions, CI, runner environment, cross-job marker | Separate assertions require `GITHUB_ACTIONS=true`, `CI=true`, `RUNNER_ENVIRONMENT=github-hosted`, and `COMPAT_NATIVE_RUNNER=hosted-disposable`. |
 | Real account state and configuration | `os.userInfo().homedir` comes from the OS account database. Resolve it and reject any filesystem entry, including a dangling link, at `.telepty` or `.config/aigentry-telepty`. Other accounts and custom state paths are outside these two probes. |
-| Process exclusion | `/bin/ps -Aww` supplies PIDs and command text. Require a recognized row format, the runner's own PID in the table, and no recognizable telepty executable, title or package path. A renamed or disguised executable can evade a name scan, and the snapshot can change after the probe. Tag daemon title: `daemon.js:686–688`, inventory I1-INSTALL-26. |
+| Process exclusion | `/bin/ps -Aww` supplies PIDs and command text. Require a recognized row format and the runner's PID. Skip only that PID in the name scan. Reject recognizable telepty executables, process titles, versioned npm specs and tag entry files under telepty-named package or checkout paths. The job still invokes `node compat/run.mjs` by relative path. macOS `ps` may hide other users' command lines. A renamed or disguised executable, a bare entry-file name with no telepty path component, and processes starting later can escape this scan. Tag daemon title: `daemon.js:686–688`, inventory I1-INSTALL-26. |
 | Default TCP port | `/usr/sbin/netstat -an -p tcp` supplies the machine's TCP table across IPv4 and IPv6. Validate its headings and every row, then reject any LISTEN at 3848, including wildcard and non-loopback addresses. The table is a snapshot. |
-| Service descriptors | Enumerate the account's LaunchAgents and the local and system LaunchAgents and LaunchDaemons directories. Match descriptor names and decoded `.plist` content using `/usr/bin/plutil`; directory, read and decode errors abort. This checks recognizable names and contents in those directories. It cannot identify an indirect launcher with an unrelated name and arguments, a loaded-only job, or another user's private LaunchAgents. |
+| Service descriptors and loaded jobs | Enumerate the account's LaunchAgents, `/Library/LaunchAgents` and `/Library/LaunchDaemons`. Match descriptor names and decoded `.plist` content using `/usr/bin/plutil`. The protected `/System/Library` directories are outside the file scan. Require a recognized `launchctl list` header and job rows, and reject recognizable telepty labels in the current bootstrap context even without a descriptor file. Directory, read and parse errors abort. Other bootstrap contexts, other users' private LaunchAgents, and unrelated labels or arguments that launch telepty indirectly remain outside these checks. |
 | Ephemeral TCP ranges | `/usr/sbin/sysctl -n` reads the default, high and low port ranges in `net.inet.ip.portrange`. Require six valid port values and reject 3848 in any interval. |
 | Scratch | Resolve and check the absolute `RUNNER_TEMP` directory; create a fresh directory with umask 077, remove inherited ACLs, check the canonical path, UID and mode 0700, and create the runner home, temp and cwd inside it. Fixture homes, temp and cwd are further descendants. The native fixture and PTY entry points require an admitted suite. |
 
 For a production machine with a real-home state directory, a recognizable telepty process or port 3848 in use, each corresponding machine check would independently reject admission. Local invocation was intentionally skipped.
 
-Fixture child start identity comes from the owned PID's C-locale UTC `ps lstart` output, with a checked format and parseable date. This has one-second resolution. The global TCP table must show one listener for the expected port, IPv4 and exactly 127.0.0.1. `/usr/sbin/lsof -Fpn` must then identify one matching listening socket for the specific child PID. Missing commands, nonzero status, stderr, timeouts and unrecognized output cannot satisfy either identity check. The offline fixture likewise refuses any listener at its assigned port in either address family. The existing daemon state claim, ephemeral port exclusion, metadata, instance identity, URL, admissions and child ownership checks remain in force.
+Fixture child identity comes from one C-locale UTC `ps` row with `ppid` and `lstart`. The parent PID must be the harness, and the start time must have a recognized format and parse as a date. The clock has one-second resolution, so reuse of a PID by a child of the same harness in that second could still collide. The global TCP table must show one listener for the expected port, IPv4 and exactly 127.0.0.1. `/usr/sbin/lsof -Fpn` must then identify one matching listening socket for the specific child PID. Missing commands, nonzero status, stderr, timeouts and unrecognized output cannot satisfy either identity check. The offline fixture likewise refuses any listener at its assigned port in either address family. The existing daemon state claim, ephemeral port exclusion, metadata, instance identity, URL, admissions and child ownership checks remain in force.
+
+## Windows admission
+
+The same four independent environment-marker assertions apply after the platform assertion accepts Win32.
+
+| Check | What it reads |
+| --- | --- |
+| Real account state and configuration | Use the current Windows identity SID to read one `Win32_UserProfile.LocalPath` entry. Check both its canonical path and the effective `os.homedir()` used by the tag, which can use `USERPROFILE`. Probe both before changing the environment. An unknown or ambiguous profile aborts. |
+| Process exclusion | Read the CIM `Win32_Process` PID, image name, executable path and command line. Require a complete entry for the runner. Skip only the runner PID and reject matching telepty text in the fields that Windows reports for other rows. Protected, elevated and other-user processes can omit paths and command lines when those fields are inaccessible to the caller. The image-name check still applies. Renamed binaries, concealed arguments and processes starting later are outside this snapshot. |
+| Default TCP port | Read the System32 `netstat.exe -ano` table. Require the English headings and valid TCP and UDP rows. A TCP listener on port 3848 at any address in either family aborts. |
+| Service descriptors | Inspect `Win32_Service` name, display name and command path, plus `Get-ScheduledTask` name, path and action executable, arguments, working directory and COM class ID. Apply both the name and tag entry-file patterns to the reported text. This also applies to decoded macOS launch plist text. The checks cover registrations visible to the account. They cannot identify unrelated names that indirectly start telepty or what a COM class does. |
+| Ephemeral TCP ranges | Read the start port and count for both `netsh interface ipv4 show dynamicport tcp` and its IPv6 counterpart. Require recognizable English output and valid intervals. A range containing 3848 fails. |
+| Scratch | Resolve absolute `RUNNER_TEMP`, create a fresh canonical directory, and assign a protected DACL with one non-inherited full-control entry for the current SID, inheritable by files and directories. Verify the owner and DACL after applying them. Runner and fixture home, temp and cwd are descendants. An administrative privilege outside the normal ACL model can override that ACL. |
+
+The Windows probes use absolute System32 tools. PowerShell runs without profiles, limits module resolution to the system module directory, and treats cmdlet failures as terminating. Missing tools, abnormal exits, stderr, timeouts, and malformed output abort. The harness records its direct child's `ChildProcess` and PID at spawn and requires that same object and PID to remain live before each listener check. Windows retains the PID while Node holds the process handle through exit. This argument applies only to the harness's own direct children. Each request still takes one fresh native TCP table snapshot and requires exactly one listening socket at the selected port, on IPv4 127.0.0.1 and with that child's PID. Offline and production exclusions use both address families. This replaces two PowerShell starts per live check with one native tool start. Hosted timing is pending.
+
+macOS pins broker identity at spawn, as it does for direct broker children on Linux. Before requests the current macOS check starts `ps`, `netstat` and `lsof`, including the parent check. The first hosted timing will determine whether to reduce that cost.
+
+Node child-process termination on Windows targets the owned process handle. Both SIGTERM and SIGKILL are hard termination, so a daemon's graceful shutdown handler may never run. Descendants can survive and keep a stdio pipe open. Teardown reports that failure and attempts the remaining sockets, terminals and children. PTYs owned through node-pty are closed with its zero-argument Windows API and the POSIX SIGKILL form elsewhere. The rejected signal argument is visible in the locally installed beta.11 source. The tag lockfile resolves beta.18, so its precise ConPTY teardown behavior remains for CI to confirm.
+
+The Windows fixture uses the explicit system directory and Git for Windows tool directory for PATH, with a fixed SystemRoot, WINDIR, ComSpec and PATHEXT. Dependency links use junctions. Existing path confinement checks use the platform separator. Windows bridge argv comes from the owned PID's unflattened CIM command line with Windows quoting for the fixed arguments.
 
 ### What the hosted cell does not isolate
 
-The environment markers are not proof of where the run happens and can be reproduced by hand. They only keep the suite from starting by accident. What protects a machine in use is the set of fail-closed machine checks: no telepty process, nothing on 3848, no `.telepty` and no `.config/aigentry-telepty` in the real home, and no telepty service descriptor, within the inspection limits above. On a clean machine with none of those, a run stays inside a scratch root and loopback. The hosted VM has outbound networking. The fixture keeps its loopback restrictions and disables tailnet auto-discovery. The runner clears inherited `TELEPTY_*` and `AIGENTRY_*` names and uses explicit child environments. The job has `contents: read` and passes no secrets. The filesystem, process and port checks do not reserve the machine against another process starting later.
+The environment markers are not proof of where the run happens and can be reproduced by hand. They only keep the suite from starting by accident. What protects a machine in use is the set of fail-closed machine checks: no telepty process, nothing on 3848, no `.telepty` and no `.config/aigentry-telepty` in the real home, and no telepty service descriptor, within the inspection limits above. On a clean machine with none of those, a run stays inside a scratch root and loopback. The hosted VM has outbound networking. The fixture keeps its loopback restrictions and disables tailnet auto-discovery. The runner clears inherited `TELEPTY_*` and `AIGENTRY_*` names and uses explicit child environments. The job has `contents: read` and passes no secrets. The filesystem, process and port checks do not reserve the machine against another process starting later. Telepty inside WSL is invisible to the native Windows process, profile and service checks. A WSL socket is visible here only if Windows exposes an associated host listener.
 
 ## Cases and gap rows
 
@@ -32,27 +53,37 @@ The tag expectations in this table are derived by reading, first confirmed by CI
 | CT-W2C-009#gap1 | Missing-PID and live-PID CLI diagnostics both return `unknown`, `scheduler_state_unavailable_on_platform`, `unsupported_platform` and an observation time. Existing Linux scheduler vocabulary stays pinned. See `src/diagnostics/process-state.js:8–18` and I1-CLI-146. | macOS and Windows, both Node cells |
 | CT-W2H-029#gap1 | Same scheduler response through HTTP, with both observations captured and live process presence checked independently. See `src/diagnostics/process-state.js:8–18`. | macOS and Windows, both Node cells |
 | CT-W5A-010#gap2 | Exact opt-in `allow-check` emits `ALLOW_CHECK_CREDENTIAL_REFRESH_UNSUPPORTED`. `allow` exits 1 with empty stdout and the exact native platform refusal on stderr. The credential directory and session are absent. Unset and non-exact opt-in still exercise the wrapper. See `cli.js:2367–2370,3003–3010` and `src/session-credential-channel.js:15–20`. | macOS and Windows, both Node cells |
-| CT-W5B-007#gap1 | On macOS the signed discovery assertions still pass, and after orderly hub shutdown the audit file is absent. The backend rejects its write internally. See `src/broker/audit-storage.js:7–10,45–46`, `src/broker/hub.js:46,160–166` and `src/audit/inject-log.js:203–221`. | macOS and Windows, both Node cells. Windows audit writes may be unreachable because the tag's authority reader can refuse earlier. |
-| CT-W5B-008#gap1 | On macOS the routing, receipt, broadcast and reply assertions still pass. The same orderly shutdown and audit-file absence check covers their audit batch. | macOS and Windows, both Node cells, subject to the same Windows prerequisite. |
+| CT-W5B-007#gap1 | On macOS the signed discovery assertions still pass, and after orderly hub shutdown the audit file is absent. The backend rejects its write internally. See `src/broker/audit-storage.js:7–10,45–46`, `src/broker/hub.js:46,160–166` and `src/audit/inject-log.js:203–221`. | macOS, both Node cells. |
+| CT-W5B-008#gap1 | On macOS the routing, receipt, broadcast and reply assertions still pass. The same orderly shutdown and audit-file absence check covers their audit batch. | macOS, both Node cells. |
 | CT-I2-41#gap1 | Existing CLI attach/title and status captures and bound Python fallback replay remain required. No added assertion exercises the native Swift attach selector or its status fallback. The presence of a hosted cell alone does not close this gap. | macOS, both Node cells, with real selector and status fallback evidence |
 
 CT-I2-24 captures the owned bridge's actual `ps` command on macOS. Both bridge verbs should show the expected executable, verb, flag, ID and command, using whitespace-free fixture words, and yield the existing consumer match decisions. Linux continues to capture the NUL-delimited command line.
+
+For CT-W5B-007 and CT-W5B-008 on Windows, expect exit 1 without a signal, empty stdout and stderr `BROKER_START_OR_CHANNEL_FAILED\n`. This is derived by reading, first confirmed by CI. The file reader fails on Windows at `src/principal/authority-file.js:13–26`. The hub command loads the configuration before creating and listening on the server at `src/broker/main.js:9–18,33–42` and the CLI masks it at `cli.js:5796–5797`. The control checks the refusal wire and relies on this source order for the absence of a listener. It does not query the PID after exit or independently observe a transient listener. The existing audit gaps name only macOS.
+
+On Windows the POSIX fixture executable corrections use the verified Git for Windows `cat.exe`, `sh.exe` or `sleep.exe` in cases.mjs and the W2C, W2H and W3H cases. The existing child scripts and expected output bytes are the same. CT-I2-24 uses the Windows bridge command and quotes around paths with spaces. CT-I2-46 uses a Windows-safe package junction and checks the shell's drive-prefixed spelling of the same bin. Both are expected to preserve their existing case decisions. Linux and macOS continue to use their original tool paths.
 
 No runtime cells removed. Gap counts before and after are 73 open gaps, including all six `other-os`, plus one pending case. The seven candidate-only arms remain in the manifest. Removing a gap is an integration step after CI.
 
 ## Linux comparison and fetch list
 
-The Linux TCP table, inode ownership, start tick, scratch allocation, container checks and results projection are unchanged. Linux branches of the updated cases retain their existing assertions. The expected difference from run 47673160237 is confined to the following new `not measured` rows from the approved credential refusal cells: `CT-W5A-010`, `CT-W5A-010#gap1` and `CT-W5A-010#gap2`, each on `macos/node20` and `macos/node26.13.0`. No existing sorted row should change or disappear.
+The Linux TCP table, inode ownership, start tick, scratch allocation, container checks and results projection are unchanged. Linux branches of the updated cases retain their existing assertions. The expected difference from run 47673160237 is confined to the following new `not measured` rows from the approved credential refusal cells: `CT-W5A-010`, `CT-W5A-010#gap1` and `CT-W5A-010#gap2`, each on `macos/node20`, `macos/node26.13.0`, `windows/node20` and `windows/node26.13.0`. Stage 1 adds the six macOS rows and stage 2 adds the six Windows rows. The macOS-only wording in the broker gap notes does not enter the sorted projection. No existing sorted row should change or disappear.
 
-The shared fetch script moved everything from the `base=` assignment through the last file name. Removing the workflow's ten-space indentation gives an empty diff against that portion of the script. The caller supplies the same snapshot directory. The existing consumer loader checks the same hashes.
+The shared fetch script moved everything from the `base=` assignment through the last file name. Removing the workflow's ten-space indentation gives an empty diff for all 53 moved lines. The caller supplies the same snapshot directory. The cross job reads the committed script bytes so Windows checkout line endings cannot change what the shell receives. The existing consumer loader checks the same hashes.
+
+Native evidence and errors replace the subject archive directory and dependency root with `<scratch>`, alongside the suite and runner scratch roots. Windows registers backslash, drive-letter forward-slash, and Git Bash drive-prefix spellings for each root.
+
+Cross checkout sets `core.autocrlf=false` and `core.eol=lf`. The tag archive, the fetch script and the fetched consumer files are consumed from committed or fetched bytes. The tag archive enters tar through stdin, leaving the drive-letter path to shell redirection and the local extraction directory to `-C`. Node hashes the packed subject directly, and Git Bash compares the two sorted jq outputs on the same hosted cell.
 
 The first macOS CI run may expose node-pty spawn-helper packaging under `--ignore-scripts`, Xcode Python availability, and tag tests that assume GNU tools or Linux terminal and signal bytes. The packaged Darwin authority reader must load for the broker audit controls to reach their signed requests. The production-exclusion parsers and exact result agreement require hosted review and CI.
+
+The stage 1 review retains the strict `netstat` parser pending the first hosted macOS output. Unrecognized output still aborts admission. The stage 1 Linux result comparison expects exactly the six new macOS `not measured` rows listed above.
 
 ## Matrix freeze review
 
 Inventory cells below are macOS / Linux / Windows. Each listed platform represents both Node versions. The agreement column flags omitted S or NM cells for the freeze discussion and treats NB as a possible refusal control. Only CT-W5A-010 adds cells in this work. Its NB refusal on both native platforms is supported by Inventory 1 lines 514–516 (I1-ENV-90–92), 620 (I1-FILE-23), 738 (I1-ENV-137), and 758 (I1-FILE-38).
 
-| Case | Inventory rows grouped by OS cells | Declared platforms (stage 1) | Agreement |
+| Case | Inventory rows grouped by OS cells | Declared platforms | Agreement |
 | --- | --- | --- | --- |
 | CT-W1-006 | I1-HTTP-1, I1-HTTP-2, I1-HTTP-3, I1-HTTP-4, I1-HTTP-5, I1-HTTP-28, I1-HTTP-32, I1-HTTP-34, I1-HTTP-36, I1-HTTP-42 (S/S/NM)<br>I1-HTTP-6, I1-HTTP-9, I1-HTTP-10, I1-HTTP-12, I1-HTTP-13, I1-HTTP-14, I1-HTTP-16, I1-HTTP-17, I1-HTTP-18, I1-HTTP-19, I1-HTTP-20, I1-HTTP-21, I1-HTTP-22, I1-HTTP-23, I1-HTTP-24, I1-HTTP-25, I1-HTTP-31, I1-HTTP-35, I1-HTTP-38, I1-HTTP-40, I1-HTTP-41, I1-HTTP-44, I1-HTTP-45, I1-HTTP-46, I1-HTTP-47, I1-HTTP-48, I1-HTTP-49, I1-HTTP-50, I1-HTTP-51, I1-HTTP-52 (S/S/S)<br>I1-HTTP-7 (NM/S/NM)<br>I1-HTTP-15, I1-HTTP-43, I1-WS-1, I1-WS-9 (S/S/NM)<br>I1-HTTP-29, I1-HTTP-30 (S/S/S) | Linux and macOS | Windows S or NM omitted |
 | CT-W1-007 | I1-HTTP-1, I1-HTTP-2, I1-HTTP-3, I1-HTTP-4, I1-HTTP-5, I1-HTTP-28, I1-HTTP-32, I1-HTTP-34, I1-HTTP-36, I1-HTTP-42 (S/S/NM)<br>I1-HTTP-6, I1-HTTP-9, I1-HTTP-10, I1-HTTP-12, I1-HTTP-13, I1-HTTP-14, I1-HTTP-16, I1-HTTP-17, I1-HTTP-18, I1-HTTP-19, I1-HTTP-20, I1-HTTP-21, I1-HTTP-22, I1-HTTP-23, I1-HTTP-24, I1-HTTP-25, I1-HTTP-31, I1-HTTP-35, I1-HTTP-38, I1-HTTP-40, I1-HTTP-41, I1-HTTP-44, I1-HTTP-45, I1-HTTP-46, I1-HTTP-47, I1-HTTP-48, I1-HTTP-49, I1-HTTP-50, I1-HTTP-51, I1-HTTP-52, I1-HTTP-54, I1-WS-12 (S/S/S)<br>I1-HTTP-7 (NM/S/NM)<br>I1-HTTP-15, I1-HTTP-43, I1-WS-1, I1-WS-9 (S/S/NM)<br>I1-HTTP-29, I1-HTTP-30 (S/S/S) | Linux and macOS | Windows S or NM omitted |
@@ -66,9 +97,86 @@ Inventory cells below are macOS / Linux / Windows. Each listed platform represen
 | CT-W5A-007 | I1-CLI-10, I1-CLI-165, I1-CLI-166, I1-CLI-254 (S/S/S) | Linux | macOS and some or all Windows S cells omitted |
 | CT-W5A-008 | I1-CLI-80, I1-CLI-81, I1-CLI-82, I1-CLI-83, I1-CLI-84, I1-CLI-85, I1-CLI-86, I1-CLI-237, I1-CLI-238, I1-CLI-239, I1-CLI-240 (S/S/NB) | Linux | macOS S or NM omitted |
 | CT-W5A-009 | I1-CLI-87, I1-CLI-88, I1-CLI-241, I1-CONFIG-10 (NM/S/NB)<br>I1-CONFIG-9, I1-CONFIG-11, I1-CONFIG-12, I1-CONFIG-13, I1-FILE-24 (S/S/NB) | Linux | macOS S or NM omitted |
-| CT-W5A-010 | I1-ENV-90, I1-ENV-91, I1-ENV-92, I1-ENV-137, I1-FILE-23, I1-FILE-38 (NB/S/NB) | Linux and macOS | macOS NB refusal approved, Windows pending stage 2 |
+| CT-W5A-010 | I1-ENV-90, I1-ENV-91, I1-ENV-92, I1-ENV-137, I1-FILE-23, I1-FILE-38 (NB/S/NB) | All three | NB refusal on macOS and Windows approved |
 | CT-W5A-011 | I1-ENV-67 (S/S/S) | Linux | macOS and some or all Windows S cells omitted |
 | CT-W5A-012 | I1-CLI-80, I1-CLI-81, I1-CLI-82, I1-CLI-83, I1-CLI-84, I1-CLI-85, I1-CLI-86, I1-CLI-237, I1-CLI-238, I1-CLI-239, I1-CLI-240, I1-CONFIG-9, I1-FILE-24 (S/S/NB)<br>I1-CLI-87, I1-CLI-241, I1-CONFIG-10 (NM/S/NB)<br>I1-FILE-7 (NB/S/NB) | Linux | macOS S or NM omitted |
 | CT-W5A-013 | I1-CLI-11, I1-CLI-162, I1-CLI-163, I1-CLI-164, I1-CLI-255, I1-CONFIG-21 (S/S/NB) | Linux | macOS S or NM omitted |
 | CT-W5A-014 | I1-ENV-80 (S/S/NB) | Linux | macOS S or NM omitted |
 | CT-W5A-015 | I1-ENV-138, I1-ENV-139 (NB/S/NB) | Linux | Agrees for the built feature |
+| CT-W5B-007 | I1-BROKER-1, I1-BROKER-2, I1-BROKER-6, I1-BROKER-7 (NM/S/NB, Inventory 1 lines 394–395, 399–400) | All three | Windows NB configuration refusal |
+| CT-W5B-008 | I1-BROKER-3, I1-BROKER-4, I1-BROKER-5, I1-BROKER-8, I1-BROKER-9, I1-BROKER-10, I1-BROKER-11 (NM/S/NB, lines 396–398, 401–404) | All three | Windows NB configuration refusal |
+| CT-I2-24 | I2-24 (S/S/NM, Inventory 2 line 47) | All three | Windows Unix process matcher replay needs CI |
+| CT-I2-32 | I2-32 (S/S/NM, line 55) | All three | Windows shell listing replay needs CI |
+| CT-I2-34 | I2-34 (S/S/NM, line 57) | All three | Windows Python screen binding replay needs CI |
+| CT-I2-41 | I2-41 (S/S/NM, line 182) | All three | Windows cannot run the Swift attach selector. Existing fallback replay and requirements stay in the matrix for owner review. |
+
+## Differences between the inventory and the tag
+
+I1-BROKER-1 through I1-BROKER-11 already say NB on Windows. CT-W5B-007 and CT-W5B-008 now pin the tag's earlier CLI refusal there. The HTTP and WebSocket routes listed for CT-W1-006, CT-W1-007, CT-W1-010 and the W5B startup cases below have Windows S or NM entries where their profile, strict or supervision startup prerequisite is not available on the tag. These are differences in the requested mode. They do not rule out the same routes in legacy mode.
+
+CT-I2-6 and CT-I2-22 exercise application-level refusal on Windows without starting a daemon. Both expect exit 1, empty stderr and exact stdout `{"schema":"telepty.allow-admission/v1","ok":false,"code":"SUPERVISION_CLIENT_INVALID"}\n`. CT-I2-22 also expects the bound boot consumer to refuse the supplied policy. These expectations are derived by reading, first confirmed by CI. See `cli.js:2367–2373`, `src/cli/allow-admission.js:63–77,85–88`, `src/principal/client.js:8–9` and `src/principal/authority-file.js:13–26`.
+
+## Hunks in files owned by others
+
+- `strict-cli.mjs`, `checkedStateFile`: replace `file.startsWith(state + '/')` with `file.startsWith(state + path.sep)`. Keep the absolute path, normalization, parent and leaf realpath, regular file and single-link checks. Reapply this one-line hunk on top of fx-strict if needed.
+- `consumer.mjs`: use platform interpreter and environment resolution in `python` and its two Bash launch sites. `consumer-w0.mjs`: same changes in its shell and Python launch sites. All Linux/macOS calls still launch exactly `/usr/bin/python3` and `/bin/bash` with their original environments. On Windows the environment uses fixed Windows and Git tool directories, the hosted jq package's tools directory, the directories of the resolved Python and current Node executable, and the explicit fixture system variables. It supplies a semicolon-delimited Windows PATH and fixture-local home and temp paths. Consumer bindings, content hashes, scripts and replay assertions remain as before.
+- Windows interpreter lookup tries the installed Git directories and runner Python cache before absolute PATH entries. It resolves the candidate to an existing regular file. Bash must sit in the expected Git directory structure with Git and the MSYS runtime present, and report GNU Bash for MSYS. That excludes the Windows system WSL launcher before invocation. Python must be a non-Store executable reporting Python 3. An absent or wrong interpreter fails setup. The resolved paths and versions appear in `subject.json`, outside the result rows.
+
+## For integration
+
+The negative-boot entry in fx-launch commit `b49271e` is `observeNegativeBoot(suite, scenario)`. The reviewed scenarios currently shown in the commit are `invalid-mode` and `missing-trust`. Neither measures refusal of an existing valid fixture authority file on Windows. Extend that entry with distinct, fixed Windows scenarios using the same fixture-local authority document as each affected arm. Reuse its fixed loopback-port vacancy checks, its no-listener and no-state-claim assertions, and its bounded owned-child exit capture. Do not replace the valid-file control with a missing-file probe.
+
+The shared expected stderr for strict or supervision trust is the stable line `Error: Principal trust is unavailable or unsafe` and the code line `code: 'PRINCIPAL_TRUST_UNAVAILABLE'`. For client profiles it is `Error: the configured client profiles file is unavailable, unsafe or invalid (CLIENT_PROFILES_UNAVAILABLE: platform_unsupported)`, with code `CLIENT_PROFILES_UNAVAILABLE` and reason `platform_unsupported`. Each startup case expects exit 1 and no signal. These expectations are derived by reading, first confirmed by CI. Ignore source excerpts and stack frames in Node's uncaught exception output.
+
+| Case | Prerequisite and tag source | Integration action |
+| --- | --- | --- |
+| CT-W5B-001 | Strict trust at `daemon.js:349`, `src/principal/http.js:6–9,184–192` and supervision trust at `daemon.js:369–371`, `src/principal/http.js:200–207`; both reach `src/principal/authority-file.js:13–26`. | Keep the normal challenge control, then assert both boot refusals. |
+| CT-W5B-003 | Strict trust, same strict tag source. | Assert strict boot refusal before the takeover arm. |
+| CT-W5B-004 | Strict trust, same strict tag source. | Assert strict boot refusal before the lease arm. |
+| CT-W5B-005 | Strict trust, same strict tag source. | Assert strict boot refusal before the signed protocol arms. |
+| CT-W5B-006 | Strict trust, same strict tag source. | Assert strict boot refusal before the publication arm. |
+| CT-W5B-009 | Strict trust, same strict tag source. | Assert strict boot refusal before the handoff arm. |
+| CT-I2-7 | Supervision trust, same supervision tag source. | Keep the ordinary create controls and assert the supervised boot refusal. |
+| CT-FIX-07 | Client profiles at `daemon.js:381–386` and `src/protocol/client-profiles.js:56–64,194–203`. | Keep legacy meta and assert the profile boot refusal. |
+| CT-W5B-002 | Same profile tag source. | Assert the profile boot refusal before the inbox arm. |
+| CT-W1-007, CT-W5A-004, CT-W5A-014 | Same strict tag source. Windows cells are outside these manifests. | If added at freeze, assert strict boot refusal. |
+| CT-W1-010, CT-W5A-003 | Same supervision tag source. Windows cells are outside these manifests. | If added at freeze, assert supervised boot refusal. |
+| CT-W1-006, CT-W5A-002 | Same profile tag source. Windows cells are outside these manifests. | If added at freeze, assert profile boot refusal. |
+
+The per-arm call would have this shape after the new scenario is admitted. The strict and supervised variants share the same stable lines.
+
+```js
+const { rc, signal, stderr } = await observeNegativeBoot(suite, 'windows-strict-authority');
+assert.equal(rc, 1);
+assert.equal(signal, null);
+const lines = String(stderr).split(/\r?\n/).map(line => line.trim());
+assert(lines.includes('Error: Principal trust is unavailable or unsafe'));
+assert(lines.includes("code: 'PRINCIPAL_TRUST_UNAVAILABLE'"));
+capture('windows/strict-boot-refusal', { rc, signal, stdout: Buffer.alloc(0),
+  stderr: Buffer.from(lines.filter(line => line.startsWith('Error:') || line.startsWith('code:')).join('\n') + '\n') });
+```
+
+Use the proposed `windows-supervision-authority` and `windows-client-profiles` scenarios for their respective arms. For profiles pin the profile error, code and final reason instead. Keep the boot observer's verified claims and vacancy controls and capture stdout from the actual child if the observer exposes it.
+
+## First hosted run expectations
+
+These Windows failures are expected by source inspection. Manifest requirements still apply.
+
+| Cases | Expected first-run failure |
+| --- | --- |
+| CT-FIX-07, CT-I2-7, CT-W5B-001 through CT-W5B-006, CT-W5B-009 | Required strict, supervised or profile startup reaches the Windows authority refusal before the existing HTTP arms. See the exact startup expectations above. |
+| CT-W2C-025, CT-W2C-026 | The cases expect Unix graceful signals, escalation and specific signal exits. Windows hard termination does not provide the same signal handling. |
+| CT-W2H-014, CT-W3H-001, CT-W3H-009, CT-W3H-011, CT-W3H-013, CT-W3H-014, CT-W3H-022, CT-W4-001 | POSIX `0600` assertions on fixture or tag files do not express the NTFS ACL. CT-W3H-013 also expects to read the ledger after stopping its daemon. |
+| CT-W4-003 | The fixture's `tailscale` witness is a POSIX shebang script. Windows cannot launch it by name through the tag's executable lookup. |
+
+The following Windows cases have specific remaining verification risks. Their outcome is pending CI.
+
+| Cases | What CI must verify |
+| --- | --- |
+| CT-W2C-012, CT-W2C-018, CT-W3H-028, CT-I2-14 | ConPTY control bytes and readiness, including the handoff prompt, attach picker, recovered menu and raw Enter byte. The three harness PTY cases now use the Windows kill form. |
+| CT-I2-16, CT-I2-30, CT-W3H-024, CT-W2H-004 | Client disconnect, stderr, and owned PTY kill assertions may differ when Windows terminates the process without running a graceful shutdown handler. |
+| CT-I2-24, CT-I2-46 | CIM bridge quoting and the Git Bash path probe, including whether the runner can create the required file symlinks. |
+| CT-I2-18, CT-I2-24, CT-I2-28, CT-I2-32, CT-I2-37, CT-I2-41 | Live POSIX shell declarations now launch with a Windows-valid environment. Command resolution, drive paths and POSIX behavior inside the unchanged replays still need measurement. CT-I2-41 keeps the existing native-selector gap. |
+| CT-FIX-04, CT-I2-2, CT-I2-25, CT-I2-34, CT-I2-41 | Bound Python replays need to confirm toolcache startup, encoding and platform-specific path handling. |
+
+On macOS there is no additional case failure predicted from the stage 2 review fixes. The first run still needs to confirm the netstat table format, repeated listener-check timing, node-pty helper and bundled Darwin authority reader startup, and terminal output and Python or Bash availability for the same hosted PTY and interpreter-dependent cases. On Linux the review commit should add no sorted rows beyond the 12 native CT-W5A-010 rows already documented against run 47673160237. No suite or machine probe was run from this worktree.

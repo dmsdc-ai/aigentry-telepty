@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
 
 const text = bytes => bytes.toString('utf8');
 const spawnResult = ({ rc, stdout, stderr, signal = null }) =>
@@ -259,9 +260,11 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
       assert(start >= 0 && end > start, 'Missing shell declaration: ' + name);
       return source.slice(start, end + 1).join('\n');
     }).join('\n');
-    return execFileSync('/bin/bash', ['--noprofile', '--norc', '-c', body + '\n' + program, 'compat-replay', ...args], {
+    return execFileSync(consumerInterpreter('bash'), ['--noprofile', '--norc', '-c', body + '\n' + program, 'compat-replay', ...args], {
       cwd: suite.root, timeout: 5000,
-      env: { HOME: suite.root, PATH: path.dirname(process.execPath) + ':/usr/bin:/bin', LANG: 'C.UTF-8', ...env },
+      env: consumerEnvironment({
+        HOME: suite.root, PATH: path.dirname(process.execPath) + ':/usr/bin:/bin', LANG: 'C.UTF-8', ...env,
+      }, suite.root),
     }).toString();
   }
 
@@ -385,9 +388,9 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
   }
 
   function python(source, adapter, input) {
-    const output = execFileSync('/usr/bin/python3', ['-I', '-B', '-c', adapter], {
+    const output = execFileSync(consumerInterpreter('python'), ['-I', '-B', '-c', adapter], {
       input: JSON.stringify({ source, ...input }), cwd: suite.root, timeout: 6000,
-      env: { HOME: suite.root, TMPDIR: suite.root, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+      env: consumerEnvironment({ HOME: suite.root, TMPDIR: suite.root, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, suite.root),
     });
     return JSON.parse(text(output));
   }

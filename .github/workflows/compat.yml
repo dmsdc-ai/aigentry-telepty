@@ -59,14 +59,20 @@ jobs:
 
   cross:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [macos-latest, windows-latest]
         node: ['20', '26.13.0']
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.eol
+          GIT_CONFIG_VALUE_1: lf
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -76,6 +82,7 @@ jobs:
       - name: Prepare pristine tag and dependencies
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
           test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
           git diff --exit-code v0.11.4 -- . ':!compat' ':!.github/workflows/compat.yml'
           umask 077
@@ -83,7 +90,7 @@ jobs:
           evidence="$RUNNER_TEMP/telepty-evidence"
           mkdir -p "$input/tag" "$input/dependencies" "$input/home" "$input/tmp" "$evidence"
           git archive v0.11.4 > "$input/tag.tar"
-          tar -xf "$input/tag.tar" -C "$input/tag"
+          tar -xf - -C "$input/tag" < "$input/tag.tar"
           export HOME="$input/home" USERPROFILE="$input/home" TMPDIR="$input/tmp" TMP="$input/tmp" TEMP="$input/tmp"
           cp "$input/tag/package.json" "$input/tag/package-lock.json" "$input/dependencies/"
           (
@@ -97,15 +104,19 @@ jobs:
           ) > "$input/pack.json"
           archive=$(jq -er '.[0].filename | select(test("^[A-Za-z0-9._-]+[.]tgz$"))' "$input/pack.json")
           cp "$input/$archive" "$evidence/subject.tgz"
-          shasum -a 256 "$evidence/subject.tgz" | cut -d ' ' -f 1 > "$input/subject.sha256"
+          node -p 'require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex")' \
+            "$evidence/subject.tgz" > "$input/subject.sha256"
       - name: Fetch pinned public consumer files
         shell: bash
-        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
+          git show HEAD:compat/fetch-consumers.sh | sh -s -- "$RUNNER_TEMP/telepty-consumer"
       - name: Run hosted controls twice
         shell: bash
         env:
           COMPAT_NATIVE_RUNNER: hosted-disposable
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
           evidence="$RUNNER_TEMP/telepty-evidence"
           input="$RUNNER_TEMP/telepty-input"
           digest=$(cat "$input/subject.sha256")

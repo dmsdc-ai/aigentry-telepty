@@ -750,6 +750,17 @@ async function broker(suite, capture, use) {
     });
     const run = await daemon.cliStart(['broker-v1', '--config', config]);
     run.child.stdin.end();
+    if (process.platform === 'win32') {
+      await until(() => run.closed, 'Windows broker config refusal to exit', 5000);
+      const result = { ...await run.done, stdout: run.stdout, stderr: run.stderr };
+      capture('hub/windows-config-refusal', result);
+      assert.equal(result.rc, 1);
+      assert.equal(result.signal, null);
+      assert.equal(String(result.stdout), '');
+      assert.equal(String(result.stderr), 'BROKER_START_OR_CHANNEL_FAILED\n');
+      await daemon.verify();
+      return;
+    }
     const port = await until(() => {
       assert(!run.closed && !run.overflow, 'Broker hub exited or exceeded the output limit');
       const match = /^Broker v1 listening on http:\/\/127\.0\.0\.1:(\d+)$/m.exec(run.stdout.toString());

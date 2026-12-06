@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import vm from 'node:vm';
 import { sha256 } from './isolation.mjs';
 import { wave2Replay } from './consumer-w0.mjs';
+import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
 
 // Keys namespace each pinned path by public repository.
 const sources = {
@@ -168,8 +169,8 @@ export function consumers(suite, root) {
       fs.writeFileSync(copy, consumerSource(name));
       return copy;
     });
-    const result = execFileSync('/usr/bin/python3', ['-I', '-B', '-c', adapter, verifiedCopy, ...extraCopies], {
-      input: JSON.stringify(input), env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+    const result = execFileSync(consumerInterpreter('python'), ['-I', '-B', '-c', adapter, verifiedCopy, ...extraCopies], {
+      input: JSON.stringify(input), env: consumerEnvironment({ PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, suite.root),
       cwd: suite.root, timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'],
     });
     return JSON.parse(result.toString('utf8'));
@@ -223,7 +224,7 @@ except module['ScreenUnavailable'] as error:
     return path.join(suite.root, 'telepty-listing.sh');
   }
   const listTrust = (id, result, httpStatus) => {
-    const verdict = execFileSync('/bin/bash', ['--noprofile', '--norc', '-c', String.raw`
+    const verdict = execFileSync(consumerInterpreter('bash'), ['--noprofile', '--norc', '-c', String.raw`
       . "$1"
       replay_telepty() { printf '%s' "$COMPAT_STDOUT"; return "$COMPAT_EXIT"; }
       replay_curl() { printf '%s' "$COMPAT_HTTP_STATUS"; }
@@ -232,11 +233,11 @@ except module['ScreenUnavailable'] as error:
       telepty_sid_live "$2"
       printf '%s' "$?"
     `, 'compat-listing', listingScript(), id], {
-      cwd: suite.root, timeout: 6000, env: {
+      cwd: suite.root, timeout: 6000, env: consumerEnvironment({
         PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1',
         COMPAT_STDOUT: result.stdout.toString('utf8'), COMPAT_EXIT: String(result.rc),
         COMPAT_HTTP_STATUS: String(httpStatus),
-      },
+      }, suite.root),
     });
     return Number(verdict);
   };
@@ -249,14 +250,16 @@ except module['ScreenUnavailable'] as error:
       }
       assert.equal(cmd, 'bash');
       assert.deepEqual(Array.from(args).slice(0, 4), ['-c', '. "$1"; telepty_listing_trusted "$2"', '_', script]);
-      const run = spawnSync('/bin/bash', ['--noprofile', '--norc', '-c', String.raw`
+      const run = spawnSync(consumerInterpreter('bash'), ['--noprofile', '--norc', '-c', String.raw`
         . "$1"
         replay_curl() { printf '%s' "$COMPAT_HTTP_STATUS"; }
         CURL=replay_curl
         telepty_listing_trusted "$2"
       `, '_', script, args[4]], {
         cwd: suite.root, timeout: 6000, encoding: 'utf8',
-        env: { PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1', COMPAT_HTTP_STATUS: String(httpStatus) },
+        env: consumerEnvironment({
+          PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1', COMPAT_HTTP_STATUS: String(httpStatus),
+        }, suite.root),
       });
       if (run.error) throw run.error;
       assert([0, 1].includes(run.status), 'Unexpected listing adapter status');

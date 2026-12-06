@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture, sha256, until, usingCliPty } from './isolation.mjs';
+import { fixtureTool } from './platform.mjs';
 
 const pathFor = (sid, suffix = '') => `/api/sessions/${sid}${suffix}`;
 const jsonLine = value => `${JSON.stringify(value)}\n`;
@@ -100,7 +101,7 @@ async function closed(run, label) {
   return until(() => result, label);
 }
 
-async function wrapped(daemon, capture, label, verb, sid, childArgs = ['/bin/cat']) {
+async function wrapped(daemon, capture, label, verb, sid, childArgs = [fixtureTool('/bin/cat')]) {
   const run = await daemon.cliStart([verb, '--id', sid, '--', ...childArgs]);
   await until(async () => {
     assert.equal(run.child.exitCode, null, `${verb} wrapper exited`);
@@ -411,7 +412,7 @@ export const casesW2C = {
         + '"${CLAUDECODE-unset}" "${CLAUDECODE_W2C-unset}" "${CODEX_CI-unset}" "${CODEX_THREAD_ID-unset}" '
         + '"${W2C_KEEP-unset}"; exec /bin/cat';
       assert.equal(await command(daemon, capture, 'w2c/spawn/background',
-        ['spawn', '--id', 'env-child', '--background', '--', '/bin/sh', '-c', script]),
+        ['spawn', '--id', 'env-child', '--background', '--', fixtureTool('/bin/sh'), '-c', script]),
       "✅ Session 'env-child' spawned in background.\n");
       const output = await until(async () => {
         const result = await daemon.request(pathFor('env-child', '/screen'));
@@ -421,7 +422,7 @@ export const casesW2C = {
       assert.equal(body(output).screen, 'sid=env-child;env=unset,unset,unset,unset,fixture-parent');
       const row = body(await daemon.request(pathFor('env-child')));
       assert.deepEqual({ id: row.id, type: row.type, command: row.command, cwd: row.cwd },
-        { id: 'env-child', type: 'spawned', command: '/bin/sh', cwd: daemon.cwd });
+        { id: 'env-child', type: 'spawned', command: fixtureTool('/bin/sh'), cwd: daemon.cwd });
     }, { prepare({ env }) {
       for (const name of sentinels) env[name] = 'fixture-parent';
     } });
@@ -765,7 +766,7 @@ export const casesW2C = {
   async 'CT-W2C-014'({ suite, capture }) {
     await using(suite, async daemon => {
       const sid = 'create-options';
-      const args = ['allow-create-v1', '--id', sid, '--idle-ttl', '7m', '--', '/bin/sh', '-c',
+      const args = ['allow-create-v1', '--id', sid, '--idle-ttl', '7m', '--', fixtureTool('/bin/sh'), '-c',
         'printf "argv=%s|%s\\n" "$1" "$2"; exec /bin/cat', '_', '--help', 'two words'];
       const run = await daemon.cliStart(args);
       const output = await until(async () => {
@@ -821,7 +822,7 @@ export const casesW2C = {
   async 'CT-W2C-016'({ suite, capture, submitOutcome }) {
     await using(suite, async peer => {
       const sid = 'immediate-submit';
-      const wrap = await peer.cliStart(['allow-create-v1', '--id', sid, '--', '/bin/cat']);
+      const wrap = await peer.cliStart(['allow-create-v1', '--id', sid, '--', fixtureTool('/bin/cat')]);
       await until(async () => {
         assert.equal(wrap.child.exitCode, null, 'Submit fixture owner exited');
         const reply = await peer.request(pathFor(sid));
@@ -848,7 +849,7 @@ export const casesW2C = {
     await using(suite, async daemon => {
       for (const verb of ['allow', 'enable', 'wrap']) {
         const sid = `alias-${verb}`;
-        const run = await daemon.cliStart([verb, '--id', sid, '--idle-ttl', 'off', '--', '/bin/sh', '-c',
+        const run = await daemon.cliStart([verb, '--id', sid, '--idle-ttl', 'off', '--', fixtureTool('/bin/sh'), '-c',
           'printf "argv=%s|%s\\n" "$1" "$2"; exec /bin/cat', '_', '--help', 'two words']);
         const screen = await until(async () => {
           const result = await daemon.request(pathFor(sid, '/screen'));
@@ -861,7 +862,7 @@ export const casesW2C = {
         assert.equal(body(screen).screen, 'argv=--help|two words');
         const row = body(await daemon.request(pathFor(sid)));
         assert.deepEqual([row.id, row.type, row.command, row.idleTtl, row.idleTtlMs, row.effectiveIdleTtlMs],
-          [sid, 'wrapped', '/bin/sh', 'off', null, null]);
+          [sid, 'wrapped', fixtureTool('/bin/sh'), 'off', null, null]);
       }
     });
   },
@@ -889,7 +890,7 @@ export const casesW2C = {
       }, { sharedToken: owner.token });
       await usingCliPty(suite, owner, ['attach'], async terminal => {
         await until(() => terminal.stdout.includes('Select a session number to attach: '), 'attach picker prompt');
-        assert(terminal.stdout.includes(`  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - /bin/cat`), 'Picker row');
+        assert(terminal.stdout.includes(`  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - ${fixtureTool('/bin/cat')}`), 'Picker row');
         terminal.pty.write('1\r');
         const title = `\x1b]0;⚡ telepty :: ${sid}\x07\x1b[32mEntered room '${sid}'.\x1b[0m\r\n\r\n`;
         await until(() => terminal.stdout.includes(title), 'picker selected viewer');
@@ -910,7 +911,7 @@ export const casesW2C = {
         [{ to: 'enter-box', payload: '', state: 'pending' }]);
       const tty = 'enter-terminal';
       await wrapped(daemon, capture, 'w2c/enter/wrapper', 'allow', tty,
-        ['/bin/sh', '-c', 'IFS= read -r line; printf "enter=<%s>\\n" "$line"; exec /bin/cat']);
+        [fixtureTool('/bin/sh'), '-c', 'IFS= read -r line; printf "enter=<%s>\\n" "$line"; exec /bin/cat']);
       assert.equal(await command(daemon, capture, 'w2c/enter/pty', ['enter', tty]),
         `✅ Enter sent successfully into '\x1b[36m${tty}\x1b[0m'.\n`);
       const screen = await until(async () => {
