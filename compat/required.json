@@ -355,7 +355,7 @@
       ],
       "implementation": "tag-wire",
       "asserts": "Live submit flags and retry forwarding, receiver output, modal park/refusal, immediate 503, and bound inject-ID parsing",
-      "gaps": ["[fixture] The legacy strategy-failed 503 needs a live fixture. CT-I2-30 covers bootstrap readiness timeout."],
+      "gaps": ["[fixture] The legacy strategy-failed 503 needs a live fixture. Bootstrap readiness timeout has its own control."],
       "consumer": true,
       "runtimeCells": [
         "linux/node20",

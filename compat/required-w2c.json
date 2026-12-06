@@ -19,7 +19,7 @@
     "implementation": "tag-wire",
     "gaps": [
       "[policy] I1-CLI-2, I1-CLI-244 — The harness command-admission rule excludes daemon, service, update, uninstall and cleanup-daemons. With --help before --, each word returns from the global interceptor before any lifecycle dispatch (cli.js:2119–2141,2524,2557,2594,2664,2772,2786).",
-      "[fixture] I1-CLI-283 — The W0 CT-I2-37 control replays the pinned devkit probe. This case asserts the exact CLI help bytes and does not replay its own capture."
+      "[fixture] I1-CLI-283 — This case asserts the exact CLI help bytes. Its own capture still needs a replay through the pinned devkit probe, which W0 exercises separately."
     ]
   },
   "CT-W2C-002": {

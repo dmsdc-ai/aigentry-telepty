@@ -29,8 +29,10 @@ for (const id of implementations.keys()) assert(assertions[id]?.implementation, 
 function gapEntry(id, spec, gap, index) {
   const kind = /^\[([\w-]+)\]/.exec(gap)?.[1];
   assert(Object.hasOwn(matrix.counts.gaps, kind), `${id}: unclassified gap`);
-  const rows = [...new Set(gap.match(/\b(?:I1-[A-Z]+|I2)-\d+[a-z]?\b/g))];
-  return [`${id}#gap${index + 1}`, { kind, rows: rows.length ? rows : spec.rows,
+  const namedRows = [...new Set(gap.match(/(?<![\w-])(?:I1-[A-Z]+|I2)-\d+[a-z]?(?![\w-])/g))];
+  const rows = namedRows.length ? namedRows : spec.rows;
+  assert(rows.every(row => spec.rows.includes(row)), `${id}: gap #${index + 1} names inventory rows outside its case`);
+  return [`${id}#gap${index + 1}`, { kind, rows,
     runtimeCells: spec.runtimeCells, note: gap }];
 }
 const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
@@ -38,6 +40,16 @@ const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
 for (const [id, spec] of Object.entries(assertions)) {
   if (spec.implementation) assert(typeof implementations.get(id) === 'function', 'Missing case implementation: ' + id);
 }
+const holds = JSON.parse(fs.readFileSync(new URL('./holds.json', import.meta.url)));
+const gapCounts = {};
+for (const entries of gaps.values()) {
+  for (const [, { kind }] of entries) gapCounts[kind] = (gapCounts[kind] ?? 0) + 1;
+}
+assert.deepEqual(matrix.counts, {
+  implemented: implementations.size, gaps: gapCounts,
+  pending: Object.keys(assertions).length - implementations.size,
+  holds: holds.holds.length, partialHolds: holds.partialHolds.length,
+}, 'Manifest counts');
 for (const [id, candidate] of Object.entries(matrix.candidateAssertions)) {
   const control = assertions[candidate.tagControl];
   assert(control?.implementation, `${id}: missing executable tag control`);
@@ -150,15 +162,15 @@ try {
         produced.push({ label, result, expected });
       } });
       record(id, spec, 'pass', 'tag assertion passed', evidence);
-      if (spec.consumer && !parser.layout) {
-        recordGaps(id, [gapEntry(id, spec, '[fixture] Bound consumer snapshot absent', gaps.get(id).length)]);
-      }
     } catch (error) {
       failures++;
       record(id, spec, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '));
       console.error(scrubText(error.stack ?? String(error)));
     } finally {
       recordGaps(id);
+      if ((spec.consumer || spec.consumerOnly) && !parser.layout) {
+        recordGaps(id, [gapEntry(id, spec, '[fixture] Bound consumer snapshot absent', gaps.get(id).length)]);
+      }
     }
   }
   if (!selected.length) {

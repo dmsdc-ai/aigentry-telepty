@@ -698,22 +698,17 @@ async function strictDaemon(suite, capture, grants, keyId) {
     preparePrincipal({ state }) {
       return {
         trustFile: writeTrust(state, key, grants),
-        async readMeta(request) {
-          if (!challenge) {
-            const result = await request('/api/auth/challenge', { auth: false });
-            challenge = challengeDocument(capture, 'strict/public/challenge', {
-              ...result, headers: Object.fromEntries(result.headers),
-            });
-          }
-          return request('/api/meta', { auth: false, headers: {
-            'x-telepty-principal': assertion(key, challenge, { method: 'GET', target: '/api/meta', action: 'daemon.inspect' }),
-          } });
+        observeChallenge(result) {
+          challenge = challengeDocument(capture, 'strict/public/challenge', {
+            ...result, headers: Object.fromEntries(result.headers),
+          });
         },
+        signMeta: value => assertion(key, value, { method: 'GET', target: '/api/meta', action: 'daemon.inspect' }),
       };
     },
   });
   remember(daemon.token);
-  return { ...daemon, key, challenge };
+  return Object.assign(daemon, { key, challenge });
 }
 
 export const casesW1 = {

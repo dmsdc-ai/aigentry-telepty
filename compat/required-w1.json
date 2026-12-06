@@ -58,7 +58,7 @@
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
     "gaps": [
       "[second-machine] WebSocket peer allowlist arm (403 PEER_NOT_ALLOWED, src/transport/websocket.js:987-991) needs a non-loopback source address; the container has only lo. Owner: W4.",
-      "[policy] Rule: G2-wave3-brief package scope (each package writes only its own rows; rows outside W1 belong to W0, w2h or w2c). CT-INT-1/CT-INT-2 tag controls outside the W1 rows, not measured by this package: the /api/bus upgrade carriers (I1-WS-2, owner W0 CT-I2-16 / w2h), owner DELETE with x-telepty-owner-token or ?owner_token= and the stale or live owner teardown outcome (I1-HTTP-71, owner W0 CT-I2-20 / w2h), the separate CLI streams and exit status of allow, both attach forms and listen (owner W0 / w2c), and nonce and session publication (owner w2h)."
+      "[policy] I1-WS-1, I1-WS-9, I1-WS-12 — W1 covers the session socket controls. Related CT-INT-1 and CT-INT-2 tag controls are assigned separately: bus upgrade carriers and owner DELETE carriers and teardown (W0 / W2H), CLI streams and exit status for allow, both attach forms and listen (W0 / W2C), and nonce and session publication (W2H)."
     ]
   },
   "CT-W1-009": {

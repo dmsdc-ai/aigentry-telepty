@@ -12,7 +12,7 @@ import { evidenceSecrets } from './evidence.mjs';
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
 const defaultPort = 3848;
-const fixtureSuites = new WeakMap();
+const fixtureOwners = new WeakMap();
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 export async function until(probe, description, timeout = 12000) {
@@ -147,7 +147,7 @@ export function openSuite(archive, digest, dependencyRoot) {
     assert.equal(manifest.bin.telepty, 'cli.js');
     fs.symlinkSync(fs.realpathSync(dependencyRoot), path.join(subject, 'node_modules'), 'dir');
     const dependency = createRequire(path.join(subject, 'package.json'));
-    const fixtures = new Set();
+    const fixtures = new Map();
     return { root, cli, daemon, dependency, digest, ...evidence, fixtures,
       close() {
         assert.equal(fixtures.size, 0, 'Retaining scratch for fixture children without a confirmed close');
@@ -221,16 +221,20 @@ async function closeSocket(socket) {
 
 export async function usingCliPty(suite, daemon, args, use) {
   requireContainer();
-  assert(fixtureSuites.get(daemon) === suite && suite.fixtures.has(daemon.root), 'PTY fixture containment');
+  const owner = fixtureOwners.get(daemon);
+  assert(owner?.suite === suite && suite.fixtures.has(daemon.root), 'PTY fixture containment');
   assert((args.length === 1 && args[0] === 'attach') ||
     (args.length === 2 && args[0] === 'handoff' && args[1] === 'drop'), 'PTY command is a reviewed terminal control');
-  await daemon.verify();
+  const { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME,
+    XDG_DATA_HOME, XDG_CACHE_HOME, PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
+    TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR } =
+    await owner.prepareCli(args);
   assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
   const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
     name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
-    env: { HOME: daemon.home, USERPROFILE: daemon.home, PATH: '/usr/bin:/bin', TERM: 'xterm-256color',
-      LANG: 'C.UTF-8', NODE_NO_WARNINGS: '1', TELEPTY_HOST: '127.0.0.1', TELEPTY_PORT: String(daemon.port),
-      TELEPTY_AUTH_TOKEN: daemon.token, TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1' },
+    env: { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME,
+      XDG_CACHE_HOME, PATH, TERM: 'xterm-256color', LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
+      TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR },
   });
   let stdout = '';
   let exit;
@@ -281,8 +285,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const peers = new Map();
   let peerConfiguration;
   const sockets = [];
-  suite.fixtures.add(root);
-  let run, port, tick, identity, strictMeta, trustFile;
+  suite.fixtures.set(root, null);
+  let run, port, tick, identity, principal, principalChallenge, trustFile;
   const close = async () => {
     const errors = [];
     for (const result of await Promise.allSettled(sockets.map(closeSocket))) {
@@ -306,8 +310,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert(state.startsWith(suite.root + '/'), 'Fixture state falls outside the suite directory');
     assert.equal(env.HOME, home);
     assert.equal(env.USERPROFILE, home);
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) assert.equal(env[name], tmp);
+    for (const name of ['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) assert.equal(env[name], home);
     assert.equal(env.TELEPTY_BIND, loopback);
     assert.equal(env.TELEPTY_HOST, loopback);
+    assert.equal(env.TELEPTY_NO_TAILNET_AUTO, '1');
     assert.equal(env.TELEPTY_AUTH_TOKEN, token);
     if (trustFile) {
       assert(trustFile.startsWith(state + '/'), 'Strict trust file must be in fixture state');
@@ -347,7 +354,21 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     return { status: response.status, headers: response.headers, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
   }
   async function verify() {
-    const result = strictMeta ? await strictMeta(request) : await request('/api/meta');
+    let options;
+    if (principal) {
+      if (!principalChallenge) {
+        const challenge = await request('/api/auth/challenge', { auth: false });
+        assert.equal(challenge.status, 200, 'Expected a strict principal challenge');
+        const value = challenge.json().challenge;
+        assert.match(value, /^[A-Za-z0-9_-]{43}$/);
+        principal.observeChallenge(challenge);
+        principalChallenge = value;
+      }
+      const proof = principal.signMeta(principalChallenge);
+      assert.equal(typeof proof, 'string');
+      options = { auth: false, headers: { 'x-telepty-principal': proof } };
+    }
+    const result = await request('/api/meta', options);
     assert.equal(result.status, 200);
     const meta = result.json();
     assert.equal(meta.pid, run.child.pid);
@@ -358,18 +379,78 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (identity) assert.equal(meta.instance_id, identity.instance_id, 'Daemon instance changed');
     return meta;
   }
-  // cli.js:4816–4865 groups recipients by address. Admit named peers written by usePeer().
-  function isFixtureMulticast(target) {
-    const file = path.join(state, 'peers.json');
-    if (!peerConfiguration || fs.realpathSync(file) !== file || fs.readFileSync(file, 'utf8') !== peerConfiguration) return false;
-    return target.split(',').map(ref => ref.trim()).every(ref => /^[\w-]+$/.test(ref) ||
-      (/^[\w-]+@[a-z]+$/.test(ref) && peers.has(ref.split('@')[1])));
+  const peerFile = path.join(state, 'peers.json');
+  function readPeerConfiguration() {
+    const entry = fs.lstatSync(peerFile, { throwIfNoEntry: false });
+    if (!entry) return undefined;
+    assert(entry.isFile() && fs.realpathSync(peerFile) === peerFile, 'Fixture peer configuration was redirected');
+    return fs.readFileSync(peerFile, 'utf8');
   }
-  // cli.js:4629–4638 refuses an unregistered claimed cross-host return before resolution.
-  function isUnknownFixtureReply(row) {
-    return row.lastInjectReplyTo === 'worker@reply-fixture.invalid' &&
-      row.lastInjectReturn?.claimed_cross_host === true &&
-      !peers.size && !fs.existsSync(path.join(state, 'peers.json'));
+  // These two fixed SSH fixtures reach a refusal before a network call (cli.js:4457–4497,
+  // 4780–4791; cross-machine.js:41,159–166,375–392).
+  function isSshRefusal(command, ref, config) {
+    const name = command === 'enter' && ref === 'unused@licensepeer' ? 'licensepeer'
+      : command === 'status-report' && ref === 'remote@statuspeer' ? 'statuspeer' : null;
+    return name !== null && !peers.size &&
+      config === JSON.stringify({ peers: { [name]: { transport: 'ssh', target: '-invalid' } } }) + '\n';
+  }
+  function isAdmittedTarget(command, target, config, peerChecks, claimedCrossHost) {
+    const ref = target?.trim() ?? '';
+    if (!ref.includes('@')) return true;
+    const match = /^[^@]+@([^@]+)$/.exec(ref);
+    if (!match) return false;
+    const [, host] = match;
+    if (command === 'reply' && ref === 'worker@reply-fixture.invalid') {
+      // cli.js:4629–4638 refuses an unregistered claimed return before target resolution.
+      return target === ref && claimedCrossHost && config === undefined;
+    }
+    if (command === 'inject' && ref === 'missing@fixture-invalid') {
+      // cli.js:1380–1386 refuses the file-token control before discovery.
+      return target === ref && cliFileToken && config === undefined;
+    }
+    if (isSshRefusal(command, ref, config)) return true;
+    const namedPeer = peerConfiguration !== undefined && config === peerConfiguration && peers.has(host);
+    if (command === 'multicast') return namedPeer && /^[\w-]+@[a-z]+$/.test(ref);
+    if (['mailbox', 'interaction', 'bound', 'deliberate', 'new-id'].includes(command)) return false;
+    if (host === loopback || host === `${loopback}:${port}`) return true;
+    const directPeer = [...suite.fixtures.values()].find(peer =>
+      peer?.identity && host === `${loopback}:${peer.port}`);
+    if (directPeer) {
+      peerChecks.set(directPeer, directPeer.port);
+      return true;
+    }
+    // Diagnostics and readiness construct URLs directly from the host. Aliases are resolved
+    // only by commands that go through resolveSessionTarget().
+    return namedPeer && !['diagnose', 'readiness', 'wait-ready'].includes(command);
+  }
+
+  function targetForInject(argv) {
+    // Match the tag's removal order (cli.js:4179–4252). Its separate approval-file
+    // parser isn't a fixture control, so it is excluded at this boundary.
+    assert(!argv.includes('--approval-file'), 'Fixture inject does not use approval files');
+    const args = argv.slice();
+    function remove(flag, takesValue = () => false) {
+      const i = args.indexOf(flag);
+      if (i !== -1) args.splice(i, takesValue(args[i + 1]) ? 2 : 1);
+    }
+    remove('--');
+    remove('--ref', file => {
+      if (!file || file.startsWith('--')) return false;
+      let isFile;
+      try { isFile = fs.statSync(path.isAbsolute(file) ? file : `${cwd}/${file}`).isFile(); }
+      catch { return false; }
+      if (isFile) assert(!file.includes('@'), 'Fixture reference file cannot be a qualified target');
+      return isFile;
+    });
+    for (const flag of ['--submit', '--submit-force', '--no-submit-force']) remove(flag);
+    remove('--submit-retry', value => Number.isFinite(Number(value)));
+    for (const flag of ['--from', '--reply-to']) {
+      // The tag leaves either flag in argv when its value is missing.
+      const i = args.indexOf(flag);
+      if (i !== -1 && args[i + 1]) args.splice(i, 2);
+    }
+    remove('--reply-expected');
+    return args[0];
   }
   // cli.js:5274–5283 reads the context file before discovery, including the ENOENT arm.
   function isFixtureContext(args) {
@@ -383,9 +464,100 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     return leaf === undefined || leaf.isFile();
   }
 
-  async function startCli(args, executable) {
-    assert(commands.has(args[0]), 'Command outside this work package');
-    if (args[0] === 'ledger') assert.equal(args[1], 'status', 'Hosted ledger commands only read status');
+  async function checkCliTargets([command, ...args]) {
+    const config = readPeerConfiguration();
+    const peerChecks = new Map([...peers.values()].map(({ peer, port }) => [peer, port]));
+    const flagValue = flag => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
+    function admit(target, mode = command, claimedCrossHost = false) {
+      assert(isAdmittedTarget(mode, target, config, peerChecks, claimedCrossHost),
+        `Unverified target for fixture command ${command}`);
+    }
+    let target = args[0];
+    if (command === 'status-report') target = flagValue('--id') ?? env.TELEPTY_SESSION_ID;
+    if (command === 'enter' || command === 'status-report') admit(target);
+    assert(config === peerConfiguration || isSshRefusal(command, target, config),
+      'Fixture CLI peer configuration must come from usePeer');
+
+    switch (command) {
+      case 'attach': case 'delete': case 'read-screen': case 'send-key': case 'diagnose':
+        admit(target);
+        break;
+      case 'readiness': case 'wait-ready':
+        admit(args.find(value => value !== '--json'));
+        break;
+      case 'status':
+        admit(target || env.TELEPTY_SESSION_ID);
+        break;
+      case 'rename':
+        admit(target);
+        admit(args[1], 'new-id');
+        break;
+      case 'kill': {
+        const timeout = args.indexOf('--timeout');
+        if (timeout !== -1) args.splice(timeout, 2);
+        admit(args.find(value => value !== '--force'));
+        break;
+      }
+      case 'inject':
+        admit(targetForInject(args));
+        break;
+      case 'multicast': {
+        const separator = args.indexOf('--');
+        if (separator !== -1) args.splice(separator, 1);
+        for (const ref of (args[0] ?? '').split(',')) admit(ref);
+        break;
+      }
+      case 'reply': {
+        if (!env.TELEPTY_SESSION_ID) break;
+        const reply = await request('/api/sessions/' + encodeURIComponent(env.TELEPTY_SESSION_ID));
+        if (reply.status === 200) {
+          const row = reply.json();
+          admit(row.lastInjectReplyTo, 'reply', row.lastInjectReturn?.claimed_cross_host === true);
+        }
+        break;
+      }
+      case 'deliberate':
+        assert(!args.includes('--context') || isFixtureContext(args), 'Hosted deliberate context must stay in fixture HOME');
+        for (const ref of (flagValue('--sessions') ?? '').split(',')) admit(ref);
+        break;
+      case 'clean':
+        assert(config === undefined && !args.some(value => value.includes('@')), 'Hosted clean is local only');
+        break;
+      case 'session':
+        if (target === 'info' || target === 'interaction') {
+          admit(args[1], target === 'interaction' ? 'interaction' : command);
+        }
+        break;
+      case 'mailbox':
+        admit(target === 'ack' ? args[1] : target);
+        break;
+      case 'inject-bound-v1': case 'clear-strand-v1':
+        admit(flagValue('--'), 'bound');
+        break;
+      case 'allow': case 'allow-create-v1': case 'enable': case 'wrap':
+        admit(flagValue('--id'), 'new-id');
+        break;
+      case 'spawn': {
+        const separator = args.indexOf('--');
+        const id = args.indexOf('--id');
+        if (id !== -1 && (separator === -1 || id < separator)) admit(args[id + 1], 'new-id');
+        break;
+      }
+    }
+    for (const [peer, configuredPort] of peerChecks) {
+      const owner = fixtureOwners.get(peer);
+      assert(owner?.suite === suite && suite.fixtures.get(peer.root) === peer, 'Fixture peer has already closed');
+      const meta = await owner.verify();
+      assert.equal(meta.host, loopback, 'Fixture peer hostname changed');
+      assert.equal(meta.port, configuredPort, 'Fixture peer port differs from its configuration');
+    }
+    assert(readPeerConfiguration() === config, 'Fixture peer configuration changed before launch');
+  }
+
+  async function prepareCli(args, executable) {
+    const [command] = args;
+    assert(commands.has(command), 'Command outside this work package');
+    if (command === 'ledger') assert.equal(args[1], 'status', 'Hosted ledger commands only read status');
     assert.equal(fs.realpathSync(suite.cli), suite.cli);
     checkPort();
     assert(!preparePrincipal, 'Strict fixtures admit protocol probes only');
@@ -395,30 +567,6 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert(['boot-capabilities', '--version', '--help', 'allow-check', 'allow-create-v1', 'inject-bound-v1'].includes(args[0]),
         `Unexpected daemon-free CLI command: ${args[0]}`);
       assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Unexpected daemon claim in the offline fixture');
-    } else {
-      await verify();
-      for (const { peer, port: configuredPort } of peers.values()) {
-        assert(suite.fixtures.has(peer.root), 'Fixture peer has already closed');
-        const meta = await peer.verify();
-        assert.equal(meta.host, loopback, 'Fixture peer hostname changed');
-        assert.equal(meta.port, configuredPort, 'Fixture peer port differs from its configuration');
-      }
-      if (args[0] === 'status' || args[0] === 'multicast') {
-        const target = args.slice(1).find(arg => arg !== '--') ?? env.TELEPTY_SESSION_ID;
-        assert(!target?.includes('@') || (args[0] === 'multicast' && isFixtureMulticast(target)),
-          'Hosted status and multicast require local session IDs or an admitted fixture multicast');
-      }
-      if (args[0] === 'deliberate') {
-        assert(!args.includes('--context') || isFixtureContext(args), 'Hosted deliberate context must stay in fixture HOME');
-      }
-      if (args[0] === 'reply' && env.TELEPTY_SESSION_ID) {
-        const reply = await request('/api/sessions/' + encodeURIComponent(env.TELEPTY_SESSION_ID));
-        if (reply.status === 200) {
-          const row = reply.json();
-          assert(!row.lastInjectReplyTo?.includes('@') || isUnknownFixtureReply(row),
-            'Hosted reply requires a local return locator or the unregistered fixture refusal');
-        }
-      }
     }
     const childEnv = { ...env };
     if (cliFileToken) delete childEnv.TELEPTY_AUTH_TOKEN;
@@ -428,6 +576,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(fs.realpathSync(file), file);
       childEnv.TELEPTY_SUPERVISION_CLIENT_FILE = file;
     }
+    if (!offline) await verify();
     if (offline && ['allow-create-v1', 'inject-bound-v1'].includes(args[0])) {
       const ipv6 = '/proc/net/tcp6';
       assert(listenersOnPort('/proc/net/tcp', port).length === 0 &&
@@ -435,6 +584,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         'Unexpected listener on the offline fixture port');
     }
     if (executable) childEnv.PATH = path.dirname(executable) + ':' + childEnv.PATH;
+    await checkCliTargets(args);
+    return childEnv;
+  }
+  async function startCli(args, executable) {
+    const childEnv = await prepareCli(args, executable);
     const child = executable ? launch(executable, args, childEnv, cwd)
       : launch(process.execPath, [suite.cli, ...args], childEnv, cwd);
     children.push(child);
@@ -534,11 +688,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (cliFileToken) fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ authToken: token }), { mode: 0o600 });
     if (prepare) prepare({ env, home, state, registerSecret });
     if (preparePrincipal) {
-      const principal = preparePrincipal({ state });
+      principal = preparePrincipal({ state });
       trustFile = principal.trustFile;
-      strictMeta = principal.readMeta;
       assert.equal(typeof trustFile, 'string');
-      assert.equal(typeof strictMeta, 'function');
+      assert.equal(typeof principal.signMeta, 'function');
+      assert.equal(typeof principal.observeChallenge, 'function');
       env.TELEPTY_PRINCIPAL_MODE = 'strict';
       env.TELEPTY_PRINCIPAL_TRUST_FILE = trustFile;
       assert.deepEqual(Object.keys(env).filter(name => /^(TELEPTY|AIGENTRY)_/.test(name)).sort(), [
@@ -587,7 +741,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     env.TELEPTY_PORT = String(port);
     function usePeer(name, peer, credential = peer.token) {
       assert.match(name, /^[a-z]+$/);
-      assert(fixtureSuites.get(peer) === suite && suite.fixtures.has(peer.root) && peer.identity &&
+      assert(fixtureOwners.get(peer)?.suite === suite && suite.fixtures.has(peer.root) && peer.identity &&
         peer.root !== root && peer.root.startsWith(suite.root + '/'), 'Peer must be another live fixture in this suite');
       assert.notEqual(peer.port, defaultPort);
       registerSecret(credential);
@@ -605,7 +759,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       get stdout() { return run?.stdout ?? Buffer.alloc(0); } };
-    fixtureSuites.set(handle, suite);
+    fixtureOwners.set(handle, { suite, prepareCli, verify });
+    suite.fixtures.set(root, handle);
     return handle;
   } catch (error) {
     try { await close(); } catch (cleanupError) {
