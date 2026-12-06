@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { register, until, using, wrap } from './isolation.mjs';
+import { assertBrokerListener, register, until, using, wrap } from './isolation.mjs';
+import { credentialWitness, interactionWitness, wrongHubSchema } from './strict-cli.mjs';
 
 const machine = 'compat-fixture';
 const target = 'w5a-target';
@@ -132,22 +133,6 @@ const brokerPoint = [
   ['broker-discover-v1', ['fixture-node'], '<exact-node>', 'BROKER_DISCOVERY_UNAVAILABLE'],
 ];
 
-function assertBrokerListener(run, port) {
-  assert.equal(run.child.exitCode, null, 'owned broker process running');
-  assert.equal(run.child.signalCode, null, 'owned broker process not signalled');
-  assert(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 3848, 'broker ephemeral port');
-  const endpoint = '0100007F:' + port.toString(16).toUpperCase().padStart(4, '0');
-  const listeners = fs.readFileSync('/proc/net/tcp', 'utf8').trim().split('\n').slice(1)
-    .map(row => row.trim().split(/\s+/)).filter(row => row[1] === endpoint && row[3] === '0A');
-  assert.equal(listeners.length, 1, 'unique broker IPv4 loopback listener');
-  const directory = '/proc/' + run.child.pid + '/fd';
-  const inode = 'socket:[' + listeners[0][9] + ']';
-  assert(fs.readdirSync(directory).some(fd => {
-    try { return fs.readlinkSync(path.join(directory, fd)) === inode; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
-  }), 'broker listener owned by the fixture CLI child');
-}
-
 async function startBroker(daemon, capture, label, config) {
   const file = write(daemon.state, 'hub-config.json', config);
   const run = await daemon.cliStart(['broker-v1', '--config', file]);
@@ -199,26 +184,7 @@ async function credentialChannel(suite, capture, label, value, tempVariable) {
       'allow-check refuses credential refresh');
     }
     const tmp = path.join(daemon.root, 'tmp');
-    const child = `
-      const fs = require('node:fs');
-      const path = require('node:path');
-      const os = require('node:os');
-      const file = process.env.TELEPTY_SESSION_CREDENTIAL_PATH;
-      const instance = process.env.TELEPTY_SESSION_CREDENTIAL_INSTANCE;
-      if (!file && !instance) console.log('W5A-CREDENTIAL {"enabled":false}');
-      else {
-        const record = JSON.parse(fs.readFileSync(file, 'utf8'));
-        console.log('W5A-CREDENTIAL ' + JSON.stringify({
-          enabled: true, instanceMatches: instance === record.wrapper_instance,
-          pathMatches: file === path.join(os.tmpdir(), 'telepty-credential-' + instance, 'credential.json'),
-          ambientMatches: process.env.TELEPTY_SESSION_TOKEN === record.session_token,
-          pidMatches: process.ppid === record.wrapper_pid,
-          higherTempVariablesAbsent: ${tempVariable === 'TEMP' ? '!process.env.TMPDIR && !process.env.TMP'
-            : tempVariable === 'TMP' ? '!process.env.TMPDIR' : 'true'}
-        }));
-      }
-      setInterval(() => {}, 1000);
-    `;
+    const child = credentialWitness(tempVariable);
     constructed(capture, 'credential/' + label + '/child', child);
     const run = await wrap(daemon, target, 'allow', ['--', process.execPath, '-e', child]);
     const witness = await until(() => {
@@ -238,6 +204,7 @@ async function credentialChannel(suite, capture, label, value, tempVariable) {
       const file = path.join(dir, 'credential.json');
       const record = JSON.parse(fs.readFileSync(file, 'utf8'));
       daemon.registerSecret(record.session_token);
+      daemon.registerSecret(record.wrapper_instance);
       assert.deepEqual(fs.readdirSync(dir), ['credential.json'], 'credential directory entries');
       assert.equal(fs.statSync(dir).mode & 0o777, 0o700, 'credential directory mode');
       const stat = fs.lstatSync(file);
@@ -526,6 +493,7 @@ export const casesW5A = {
         const body = JSON.parse(String(result.stdout));
         const nonce = secret(body.nonce);
         const daemonChallenge = secret(body.daemon_challenge);
+        secret(JSON.stringify(body));
         assert.match(nonce, /^[A-Za-z0-9_-]{32}$/, 'approval nonce');
         assert.match(daemonChallenge, /^[A-Za-z0-9_-]{43}$/, 'approval daemon challenge');
         assert(Number.isSafeInteger(body.expires_at) && body.expires_at >= before + 60000
@@ -588,7 +556,7 @@ export const casesW5A = {
       const broker = await startBroker(daemon, capture, 'broker-config/hub-accepted', hub);
       for (const [label, config] of [
         ['invalid-key', { ...hub, private_key_path: write(daemon.state, 'invalid.pem', 'invalid fixture key') }],
-        ['wrong-schema', { ...hub, schema: 'invalid' }],
+      ['wrong-schema', { ...hub, schema: wrongHubSchema }],
         ['same-signing-key', { ...hub, private_key_path: nodeKey }],
         ['bad-limit', { ...hub, limits: { [node]: { ...hub.limits[node], max_requests: 0 } } }],
       ]) {
@@ -658,7 +626,7 @@ export const casesW5A = {
       ['codex', 'codex-0.144.1-captured-update-v1', '0.144.1'],
     ]) {
       await using(suite, { prepare({ env }) { if (profile) env.TELEPTY_INTERACTION_PROFILE = profile; } }, async daemon => {
-        const child = "process.stdout.write('update available'); process.stdin.resume();";
+        const child = interactionWitness;
         constructed(capture, 'interaction/' + label + '/input', { profile, output: 'update available' });
         const bridge = await wrap(daemon, target, 'allow', ['--', process.execPath, '-e', child]);
         await until(() => String(bridge.stdout).includes('update available'), 'constructed PTY frame emitted');
@@ -796,11 +764,6 @@ export const casesW5A = {
       await daemon.verify();
     });
   },
-};
-
-// run.mjs requires every loaded implementation to have a truthy manifest implementation.
-// Enable each entry here and in the manifest together when its fixture admission lands.
-export const pendingCasesW5A = {
   async 'CT-W5A-013'({ suite, capture }) {
     const signer = authority(suite);
     await using(suite, {}, async daemon => {

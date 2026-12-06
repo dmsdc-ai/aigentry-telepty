@@ -54,6 +54,8 @@ Long-running CLI observations record that the process was still running when cap
 
 Each open arm has its own `<case ID>#gap<n>` row with the manifest note and named inventory rows. If the note names none, the row inherits the case's inventory rows. The kinds are `class-d`, `other-os`, `second-machine`, `person`, `non-public`, `policy`, `fixture` and `candidate-only`. Candidate assertions and candidate-only arms use the `candidate-only` result and are excluded from the tag verdict. Other gaps are `not measured`. A failed case still fails the job. CI compares the sorted test IDs, inventory rows, runtime cells and results across both runs, including gap and candidate-only rows.
 
+Record an unrun operating system in `runtimeCells` alone. Use an `[other-os]` gap only for a distinct arm that exists on another operating system.
+
 ## Implemented assertions
 
 The 22 additional W0 cases and their remaining gaps are listed in [WAVE2B.md](WAVE2B.md).

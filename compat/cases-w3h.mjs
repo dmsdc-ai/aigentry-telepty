@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { register, sha256, until, using, version, wrap } from './isolation.mjs';
+import { register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
 
 const sessions = '/api/sessions';
 const unauthorized = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
@@ -880,6 +880,8 @@ export const casesW3H = {
 
   async 'CT-W3H-024'({ suite, capture }) {
     let baseline;
+    let baselineStderr;
+    const warning = '[CONFIG] reportTimeoutSecs is deprecated (removed in 0.2.0) — ignored\n';
     for (const [label, value] of [['unset', undefined], ['empty', ''], ['nonempty', '7']]) {
       await using(suite, { prepare({ env }) {
         if (value !== undefined) env.reportTimeoutSecs = value;
@@ -898,8 +900,35 @@ export const casesW3H = {
         assert.equal(await cli(daemon, capture, 'report-timeout/' + label + '-ready', ['list', '--json']), '[]\n');
         const meta = await daemon.verify();
         assert.deepEqual([meta.version, meta.host, meta.port], [version, '127.0.0.1', daemon.port]);
+        if (label === 'nonempty') await until(() => String(daemon.stderr).includes(warning), 'deprecation warning');
+        await daemon.stopDaemon();
+        const stderr = String(daemon.stderr);
+        const matching = (stderr.match(/[^\n]*\n/g) ?? []).filter(line => line.includes('reportTimeoutSecs'));
+        assert.deepEqual(matching, label === 'nonempty' ? [warning] : []);
+        const remainder = stderr.replace(warning, '').replaceAll(String(daemon.port), '<port>')
+          .replaceAll(String(meta.pid), '<pid>').replaceAll(meta.instance_id, '<instance>')
+          .replace(/<scratch>\/fixture-[A-Za-z0-9]+/g, '<fixture>');
+        if (label === 'unset') baselineStderr = remainder;
+        else assert.equal(remainder, baselineStderr);
+        capture('w3h/report-timeout/' + label + '-stderr', { stdout: '', stderr, rc: null });
       });
     }
+  },
+
+  async 'CT-W3H-028'({ suite, capture }) {
+    await using(suite, {}, async daemon => {
+      await usingCliPty(suite, daemon, [], async terminal => {
+        const warning = 'Terminal input was interrupted. Returning to the telepty menu...';
+        const banner = 'Telepty Agent Manager';
+        await until(() => {
+          assert.equal(terminal.exit, undefined, 'Interactive menu exited instead of recovering');
+          return terminal.stdout.includes('What would you like to do?');
+        }, 'interactive menu after simulated EIO', 5000);
+        assert.deepEqual(terminal.stdout.split(warning).map(part => part.split(banner).length - 1), [1, 1]);
+        capture('w3h/prompt-eio', { stdout: terminal.stdout, stderr: '', rc: null, running: true });
+      });
+      await daemon.verify();
+    });
   },
 
   async 'CT-W3H-025'({ suite, capture }) {

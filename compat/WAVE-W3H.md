@@ -29,10 +29,11 @@ The final test cell in `A-inventory-1.md` selected 34 ENV, 21 FILE and 5 CONFIG 
 | CT-W3H-021 | I1-ENV-59, I1-ENV-89, I1-ENV-96 | Seeded ownerless record reports stale or disconnected according to thresholds and is removed from HTTP and disk when eligible. | — |
 | CT-W3H-022 | I1-FILE-12 | CT-INS-10 data control. Forwarding between verified fixtures writes the exact outbound receipt to a private file; lookup reads it back. | [fixture] I1-FILE-12 — Strict-effect and broker receipts share the directory but require their own wire controls. |
 | CT-W3H-023 | I1-FILE-5 | A fixture child's natural nonzero exit produces an exact bridge death log and retires the session. | [class-d] I1-FILE-5 — The daemon restart log requires an actual lifecycle restart or repair branch. |
-| CT-W3H-024 | I1-ENV-28 | CT-RM-1 tag control. Unset, empty and nonempty values preserve normalized startup stdout, verified identity and successful CLI readiness. | [fixture] I1-ENV-28 — The fixture needs a bounded daemon stderr getter for the exact nonempty-only warning. [candidate-only] I1-ENV-28 — CT-RM-1 compares the changed build after removing only the approved warning line. |
+| CT-W3H-024 | I1-ENV-28 | CT-RM-1 tag control. Unset, empty and nonempty values preserve normalized startup stdout, verified identity and successful CLI readiness. The scrubbed stderr contains the exact deprecation warning only for the nonempty value. | [candidate-only] I1-ENV-28 — CT-RM-1 compares the changed build after removing only the approved warning line. |
 | CT-W3H-025 | I1-ENV-10, I1-ENV-11, I1-ENV-12 | CT-RM-2 tag control. Pending report summaries use default limits, honor configured limits, floor zero and disappear when query summaries are switched off. | [candidate-only] I1-ENV-10, I1-ENV-11, I1-ENV-12 — CT-RM-2 checks that removed overrides no longer affect the default summary. |
 | CT-W3H-026 | I1-ENV-40, I1-ENV-52 | CT-RM-2 tag control. Mailbox silence emits a durable nonterminal observation at the default and shortened thresholds. Source push is suppressed by default and enabled only by the override. | [candidate-only] I1-ENV-40, I1-ENV-52 — CT-RM-2 checks the default observation threshold and push disposition on the changed build. |
 | CT-W3H-027 | I1-ENV-41 | CT-RM-2 tag control. With submit expected, an owner ready frame defers the nonterminal observation to the default or configured dwell floor. | [candidate-only] I1-ENV-41 — CT-RM-2 checks the default ready dwell after the override is removed. |
+| CT-W3H-028 | I1-ENV-122 | A read-only CLI PTY shows one simulated EIO warning and the recovered interactive menu. | — |
 
 ## Rows without a hosted case
 
@@ -44,7 +45,6 @@ The final test cell in `A-inventory-1.md` selected 34 ENV, 21 FILE and 5 CONFIG 
 | I1-ENV-76 | [policy] The fixture requires a loopback-only network and loopback listener. Loopback always passes peer reachability regardless of the list. Testing the setting's effect requires a non-loopback caller and listener (`src/protocol/http-auth.js:109–125,205–208`). |
 | I1-ENV-100 | [class-d] The flag changes the automatic daemon repair branch (`cli.js:1159–1175`). |
 | I1-ENV-101, I1-ENV-124 | [class-d] Both affect package updating (`src/cli/security-actions.js:137–149`). |
-| I1-ENV-122 | [fixture] The simulated EIO is in the no-command interactive prompt. The launcher requires an admitted command word and the PTY helper omits the test variable. Integration needs admission of the exact empty argument vector and forwarding of the flag to that PTY (`cli.js:1080–1096`, `compat/isolation.mjs:222–237,557–561`). |
 | I1-FILE-4 | [class-d] Restart suppression, supervisor deferral and restart leases need a restart/repair scenario (`cli.js:709,1554–1566`, `daemon-control.js:352`, `src/supervisor.js:44`). |
 | I1-FILE-34 | [class-d] Uninstall retention and purge run on a disposable OS instance (`src/uninstall.js:25`). |
 
@@ -68,7 +68,7 @@ CT-INS-10's installer and upgrade comparisons stay in class D. The cases labelle
 
 ## Helpers that belong in isolation.mjs
 
-CT-W3H-003 uses a case-local HTTP client with explicit Origin and the same verified loopback endpoint as the fixture. The standard request helper uses Fetch. The EIO gap needs harness-owner changes. For fallback bind coverage a fixture variant would need to validate a legacy loopback bind and port 0 before launch, then keep the same listener ownership and identity checks.
+CT-W3H-003 uses a case-local HTTP client with explicit Origin and the same verified loopback endpoint as the fixture. The standard request helper uses Fetch. The empty-argv PTY admission supplies the EIO flag and exposes only output and exit state. For fallback bind coverage a fixture variant would need to validate a legacy loopback bind and port 0 before launch, then keep the same listener ownership and identity checks.
 
 For CT-RM-1, expose the daemon's captured stderr through a read-only getter backed by the same bounded pipe collector as stdout (`compat/isolation.mjs:82–98,759–761`). Pass stderr evidence through the existing scrubber. In CT-W3H-024, after the ready CLI probe and verified meta assertion in each arm, split complete stderr lines while retaining their newlines. Assert the exact matching lines are `[]` for unset and empty, and `["[CONFIG] reportTimeoutSecs is deprecated (removed in 0.2.0) — ignored\n"]` for the nonempty value (`daemon.js:444–445`). Use a bounded poll for the nonempty line before comparing the complete matching lines, and keep the stderr comparison after a confirmed close or drain if the harness supplies one. The other stderr bytes should compare equal across all three runs after removing exactly that line and normalizing any runtime paths or IDs.
 

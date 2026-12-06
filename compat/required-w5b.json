@@ -5,58 +5,50 @@
     "implementation": "tag-wire",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
     "gaps": [
-      "[candidate-only] I1-HTTP-55, CT-INT-3 observer timing and pre-parser auth ordering first exist on the candidate. CT-W1-009 covers the broader tag parser matrix.",
-      "[other-os] Native macOS and Windows challenge and parser behavior needs a native fixture, including the platform-specific strict and supervision trust readers."
+      "[candidate-only] I1-HTTP-55, CT-INT-3 observer timing and pre-parser auth ordering first exist on the candidate. CT-W1-009 covers the broader tag parser matrix."
     ]
   },
   "CT-W5B-002": {
     "rows": ["I1-HTTP-61"],
     "asserts": "A profile list projects only the existing granted target and the profile's own fresh inbox to exact {id} objects, omitting the hidden and absent targets. The full inbox registration reports wrapped, while host-authenticated read-back reports aterm at the same epoch and endpoint. Mixed credentials return 400 CREDENTIAL_AMBIGUOUS.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows profile registration, stored type and list projection need native fixtures."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-003": {
     "rows": ["I1-HTTP-53", "I1-HTTP-56", "I1-HTTP-57"],
     "asserts": "Strict epoch-bound routes refuse an absent session before checking the proof. The host token alone cannot read an existing handoff. Signed GET exposes exact absent handoff state. Signed POSTs refuse unsupported cooperative handoff and wrapped mailbox takeover with their separate response bodies.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows strict principal and handoff responses need native trust fixtures."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-004": {
     "rows": ["I1-HTTP-53"],
     "asserts": "Mailbox takeover refuses a mismatched expected epoch, rotates the epoch, bearer and credential generation after the issued lease expires with empty custody, exposes the exact authority audit and refuses a subsequent proof bound to the superseded epoch.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows authority-file and mailbox custody behavior need native fixtures."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-005": {
     "rows": ["I1-WS-3", "I1-WS-4", "I1-WS-5", "I1-WS-6", "I1-WS-7", "I1-WS-8"],
     "asserts": "All six strict transports give their own exact 401 upgrade refusal with the host token alone and emit their route-specific greeting when signed with the session epoch. The owner also requires its bearer and its entire greeting includes guarded policy, input generation 1 and geometry generation 0. A bus state report yields an accepted receipt and a trusted session event, a signed input rejected by the approval gate yields a persisted failed receipt, and an observer receives the live owner output. Client data on each read-only stream terminates it with close code 1006.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows strict upgrades and payload exchanges need native fixtures and their trust readers."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-006": {
     "rows": ["I1-HTTP-39", "I1-WS-6"],
     "asserts": "Strict signed publication refuses an invalid topic and acknowledges matching one application-event subscriber without a delivery acknowledgment. The subscriber sees the same publication identity and exact actor, topic, data and trust flags.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows strict publication and subscription need native fixtures and their trust readers."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-007": {
     "rows": ["I1-BROKER-1", "I1-BROKER-2", "I1-BROKER-6", "I1-BROKER-7"],
     "asserts": "The broker serves a public no-store challenge and a signed SSE stream with a connected comment and duplicate refusal. Discovery is unavailable before a valid stream-bound advertisement, publishes the exact node-reported snapshot, refuses the inconsistent count, and removes the snapshot after stream close.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows broker challenge, stream and discovery need native fixtures. The tag broker audit storage backend is Linux-only."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-008": {
     "rows": ["I1-BROKER-3", "I1-BROKER-4", "I1-BROKER-5", "I1-BROKER-8", "I1-BROKER-9", "I1-BROKER-10", "I1-BROKER-11"],
     "asserts": "Signed inject, result, broadcast and reply exercise broker SSE envelopes and exact durable receipt projections. Check missing receipt, missing proof, ungranted fan-out, conflicting replays, same-input replays, responder context and outcome_unknown on loss of the reply destination stream.",
     "implementation": "tag-wire",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] Native macOS and Windows broker routing and receipts need native fixtures. The tag broker audit storage backend is Linux-only."]
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W5B-009": {
     "rows": ["I1-HTTP-56", "I1-HTTP-57", "I1-WS-3"],
@@ -64,8 +56,7 @@
     "implementation": "tag-wire",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
     "gaps": [
-      "[fixture] I1-HTTP-57 startup recovery refusal HANDOFF_PENDING_OR_UNKNOWN is handled as a setup condition. There is no fixture control that holds and releases ledger recovery at a predictable point in this case.",
-      "[other-os] Native macOS and Windows cooperative handoff and owner closure need native trust and custody fixtures."
+      "[fixture] I1-HTTP-57 startup recovery refusal HANDOFF_PENDING_OR_UNKNOWN is handled as a setup condition. There is no fixture control that holds and releases ledger recovery at a predictable point in this case."
     ]
   }
 }

@@ -252,9 +252,8 @@
       "linux/node20",
       "linux/node26.13.0"
     ],
-    "implementation": null,
+    "implementation": "tag-wire",
     "gaps": [
-      "[fixture] Pending dedicated approval-file inject admission, including a bare target and a checked proof file under the fixture state directory.",
       "[fixture] Successful owner delivery and cryptographic signature rejection on a live enrolled owner need a protected wrapped-owner fixture."
     ]
   },
@@ -267,10 +266,7 @@
       "linux/node20",
       "linux/node26.13.0"
     ],
-    "implementation": null,
-    "gaps": [
-      "[fixture] Pending the checked strict-fixture replayCapacity option."
-    ]
+    "implementation": "tag-wire"
   },
   "CT-W5A-015": {
     "rows": [
@@ -282,9 +278,6 @@
       "linux/node20",
       "linux/node26.13.0"
     ],
-    "implementation": null,
-    "gaps": [
-      "[fixture] Pending the checked fixture tempVariable option for TMP and TEMP."
-    ]
+    "implementation": "tag-wire"
   }
 }

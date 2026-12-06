@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { sha256, until, using, register } from './isolation.mjs';
+import { assertBrokerListener, sha256, until, using, register } from './isolation.mjs';
 
 const audience = 'compat-fixture';
 const sid = 'wire-session';
@@ -68,8 +68,11 @@ function key(suite, id, grants, authority = 'operator') {
     grants: Object.entries(grants).map(([action, targets]) => ({ action, targets })) } };
 }
 
-function trust(keys, targetAudience = audience) {
-  return { schema: 'telepty.principals/v1', audience: targetAudience, keys: keys.map(item => item.entry) };
+function trust(suite, keys, targetAudience = audience) {
+  const document = { schema: 'telepty.principals/v1', audience: targetAudience, keys: keys.map(item => item.entry) };
+  suite.registerSecret(JSON.stringify(document));
+  suite.registerSecret(canonical(document));
+  return document;
 }
 
 function proof(suite, signer, challenge, method, target, action, { body, epoch, transport = 'http', targetAudience = audience } = {}) {
@@ -149,7 +152,7 @@ async function strict(suite, capture, id, grants, action) {
   let challenge;
   await using(suite, { preparePrincipal({ state }) {
     return {
-      trustFile: write(path.join(state, 'wire-trust.json'), trust([signer])),
+      trustFile: write(path.join(state, 'wire-trust.json'), trust(suite, [signer])),
       observeChallenge(reply) {
         challenge = challengeDocument(suite, capture, 'strict/challenge', reply);
       },
@@ -217,6 +220,7 @@ async function socketProbe(suite, daemon, route, headers, use) {
         res.once('error', reject);
         res.once('end', () => {
           const bytes = Buffer.concat(chunks);
+          suite.registerJson(bytes);
           resolve({ status: res.statusCode, headers: new Headers(res.headers), bytes,
             json: () => JSON.parse(bytes.toString()) });
         });
@@ -291,7 +295,7 @@ const cases = {
     });
     const supervisor = key(suite, 'wire-supervisor', { 'session.register': [sid] });
     await using(suite, { prepare({ env, state }) {
-      env.TELEPTY_SUPERVISION_TRUST_FILE = write(path.join(state, 'wire-supervision.json'), trust([supervisor]));
+      env.TELEPTY_SUPERVISION_TRUST_FILE = write(path.join(state, 'wire-supervision.json'), trust(suite, [supervisor]));
     } }, async daemon => {
       challengeDocument(suite, capture, 'challenge/supervision-foreign-origin', await daemon.request(challengeRoute,
         { auth: false, headers: { origin: 'https://fixture.invalid' } }));
@@ -313,7 +317,7 @@ const cases = {
     await using(suite, { prepare({ env, state }) {
       env.TELEPTY_CLIENT_PROFILES_FILE = write(path.join(state, 'wire-profiles.json'), {
         schema: 'telepty.client-profiles/v1', profiles: [{ profile: 'wire', inbox_prefix: 'wire',
-          targets: ['visible', 'missing'], generation: 1, token_verifier: 'sha256:' + sha256(token),
+          targets: ['visible', 'missing'], generation: 1, token_verifier: suite.registerSecret('sha256:' + sha256(token)),
           not_before: '2020-01-01T00:00:00Z' }],
       });
     } }, async daemon => {
@@ -727,29 +731,6 @@ function receipt(id, source, target, sessionId, epoch) {
     state: 'pending', code: null, remote_inject_id: null, remote_queued: false, foreign_session_identity_verified: false };
 }
 
-// The launcher owns the child. Verify its announced listener before every wire call.
-function checkBrokerListener(run, port, start) {
-  const pid = run.child.pid;
-  assert.equal(run.child.exitCode, null);
-  assert.equal(run.child.signalCode, null);
-  assert.equal(procStart(pid), start);
-  assert(Number.isInteger(port) && port > 0 && port <= 65535 && port !== 3848);
-  const address = '0100007F:' + port.toString(16).toUpperCase().padStart(4, '0');
-  const rows = fs.readFileSync('/proc/net/tcp', 'utf8').trim().split('\n').slice(1)
-    .map(line => line.trim().split(/\s+/)).filter(row => row[1] === address && row[3] === '0A');
-  assert.equal(rows.length, 1, 'Expected one IPv4 loopback broker listener');
-  const fds = '/proc/' + pid + '/fd';
-  assert(fs.readdirSync(fds).some(fd => {
-    try { return fs.readlinkSync(path.join(fds, fd)) === 'socket:[' + rows[0][9] + ']'; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
-  }), 'Broker child must own the listener');
-}
-
-function procStart(pid) {
-  const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
-  return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-}
-
 async function broker(suite, capture, use) {
   const hubAudience = 'wire-hub';
   const hub = key(suite, 'hub', {});
@@ -765,11 +746,10 @@ async function broker(suite, capture, use) {
     const config = write(path.join(daemon.state, 'wire-hub.json'), { schema: 'telepty.broker-hub/v1',
       principal_id: hub.id, key_id: hub.id, private_key_path: privateFile, listen: { host: '127.0.0.1', port: 0 },
       audience: hubAudience, nodes: { source: { audience: 'wire-source' }, target: { audience: 'wire-target' } },
-      trust: trust([source, target], hubAudience), stream_ms: 60000, limits: { source: limit, target: limit },
+      trust: trust(suite, [source, target], hubAudience), stream_ms: 60000, limits: { source: limit, target: limit },
     });
     const run = await daemon.cliStart(['broker-v1', '--config', config]);
     run.child.stdin.end();
-    const start = procStart(run.child.pid);
     const port = await until(() => {
       assert(!run.closed && !run.overflow, 'Broker hub exited or exceeded the output limit');
       const match = /^Broker v1 listening on http:\/\/127\.0\.0\.1:(\d+)$/m.exec(run.stdout.toString());
@@ -777,7 +757,7 @@ async function broker(suite, capture, use) {
     }, 'broker hub to announce its loopback port', 5000);
     assert.notEqual(port, daemon.port);
     const open = (method, route, body, headers, signal = AbortSignal.timeout(6000)) => {
-      checkBrokerListener(run, port, start);
+      assertBrokerListener(run, port);
       assert.match(route, /^\/v1\/[A-Za-z0-9/_-]+$/);
       return fetch('http://127.0.0.1:' + port + route, { method, headers, signal, redirect: 'error',
         body: body === undefined ? undefined : JSON.stringify(body) });

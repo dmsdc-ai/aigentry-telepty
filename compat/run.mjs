@@ -6,6 +6,10 @@ import { casesB } from './cases-b.mjs';
 import { casesW1 } from './cases-w1.mjs';
 import { casesW2H } from './cases-w2h.mjs';
 import { casesW2C } from './cases-w2c.mjs';
+import { casesW3H } from './cases-w3h.mjs';
+import { casesW4 } from './cases-w4.mjs';
+import { casesW5A } from './cases-w5a.mjs';
+import { casesW5B } from './cases-w5b.mjs';
 import { consumers, classifySends } from './consumer.mjs';
 import { openSuite } from './isolation.mjs';
 
@@ -19,7 +23,8 @@ for (const file of matrix.packages) {
   }
 }
 const implementations = new Map();
-for (const module of [cases, casesB, casesW1, casesW2H, casesW2C, { 'CT-I2-31': classifySends }]) {
+for (const module of [cases, casesB, casesW1, casesW2H, casesW2C, casesW3H, casesW4, casesW5A,
+  casesW5B, { 'CT-I2-31': classifySends }]) {
   for (const [id, run] of Object.entries(module)) {
     assert(!implementations.has(id), 'Duplicate case implementation: ' + id);
     implementations.set(id, run);

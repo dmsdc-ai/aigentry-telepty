@@ -27,7 +27,7 @@
       "I1-CLI-226",
       "I1-CLI-242"
     ],
-    "asserts": "Exact disconnect usage and named refusal, zero count for --all, HTTP peer listing and token marker, forwarding with the retained token and grant after disconnect, and removal followed by an empty daemon peer view.",
+    "asserts": "Exact disconnect usage, HTTP peer display, named and all disconnect, forwarding after disconnect, and removal. A saved SSH record exercises disconnected listing, disconnect and removal in fresh CLI processes.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -36,10 +36,7 @@
       "windows/node20",
       "windows/node26.13.0"
     ],
-    "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CLI-72, I1-CLI-89, I1-CLI-90, I1-CLI-226, I1-CLI-242 — The CLI guard must admit the single fixed saved SSH record for offline listing, disconnect and removal."
-    ]
+    "implementation": "tag-wire"
   },
   "CT-W4-003": {
     "rows": [
@@ -66,7 +63,7 @@
       "I1-CONFIG-19",
       "I1-CLI-271"
     ],
-    "asserts": "Session info routes a duplicate ID to the explicitly selected peer name or loopback endpoint and emits the exact ambiguous-session JSON refusal, stderr and exit.",
+    "asserts": "Session info routes a duplicate ID to a verified peer by name, numeric endpoint, dnsName or magicDnsName. Exact CLI streams and exit pin ambiguous session, ambiguous peer alias and unregistered read-screen peer refusals.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -75,12 +72,7 @@
       "windows/node20",
       "windows/node26.13.0"
     ],
-    "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-CONFIG-19 — The CLI guard needs fixture-enrolled dnsName and magicDnsName aliases with verified endpoints.",
-      "[fixture] I1-CONFIG-19, I1-CLI-271 — The ambiguous-peer refusal needs two fixture-enrolled records with a colliding alias.",
-      "[fixture] I1-CLI-271 — The file-token unregistered-host exception is only implemented for inject, which has a human-only catch. The JSON control needs session info or read-screen admitted for the same fixed unregistered host."
-    ]
+    "implementation": "tag-wire"
   },
   "CT-W4-005": {
     "rows": [

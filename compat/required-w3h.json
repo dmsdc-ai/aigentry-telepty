@@ -413,7 +413,7 @@
     "rows": [
       "I1-ENV-28"
     ],
-    "asserts": "CT-RM-1 tag control. Unset, empty and nonempty values preserve normalized startup stdout, verified identity and successful CLI readiness.",
+    "asserts": "CT-RM-1 tag control. Unset, empty and nonempty values preserve normalized startup stdout, verified identity and successful CLI readiness. Only the nonempty value emits the exact deprecation line on stderr.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -424,9 +424,14 @@
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[fixture] I1-ENV-28 — The fixture needs a bounded daemon stderr getter for the exact nonempty-only warning.",
       "[candidate-only] I1-ENV-28 — CT-RM-1 compares the changed build after removing only the approved warning line."
     ]
+  },
+  "CT-W3H-028": {
+    "rows": ["I1-ENV-122"],
+    "asserts": "An empty CLI invocation in a bounded read-only PTY shows the simulated EIO warning once, then redisplays the menu.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
+    "implementation": "tag-wire"
   },
   "CT-W3H-025": {
     "rows": [

@@ -2,18 +2,19 @@
   "version": "0.11.4",
   "tagCommit": "60c5a8be669127977acd74bd1dea618d37882fce",
   "scope": "W0, the named CT-FIX cases, W1 and W2. A null implementation is pending, not a hold.",
-  "packages": ["required-w1.json", "required-w2h.json", "required-w2c.json"],
+  "packages": ["required-w1.json", "required-w2h.json", "required-w2c.json",
+    "required-w3h.json", "required-w4.json", "required-w5a.json", "required-w5b.json"],
   "counts": {
-    "implemented": 125,
+    "implemented": 187,
     "gaps": {
-      "candidate-only": 1,
-      "class-d": 2,
-      "fixture": 21,
+      "candidate-only": 7,
+      "class-d": 5,
+      "fixture": 34,
       "non-public": 5,
-      "other-os": 3,
-      "person": 3,
-      "policy": 4,
-      "second-machine": 6
+      "other-os": 4,
+      "person": 4,
+      "policy": 9,
+      "second-machine": 10
     },
     "pending": 1,
     "holds": 121,

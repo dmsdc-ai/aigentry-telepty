@@ -4,7 +4,8 @@ const redacted = '<redacted>';
 const scratch = '<scratch>';
 const credentialFields = new Set([
   'authorization', 'token', 'authtoken', 'hosttoken', 'sessiontoken', 'mailboxtoken', 'ownertoken',
-  'bearer', 'challenge', 'daemonchallenge', 'nonce', 'sessionnonce', 'provenancenonce',
+  'bearer', 'jwt', 'challenge', 'daemonchallenge', 'streamchallenge', 'nonce', 'sessionnonce', 'provenancenonce',
+  'readinessnonce', 'tokenverifier', 'endpointkey', 'wrapperinstance',
   'signature', 'assertion', 'principalproof', 'inputpolicycapability',
   'publickeyspki', 'privatekey', 'privatekeypkcs8',
   'xteleptyprincipal', 'xteleptyinputpolicycapability',

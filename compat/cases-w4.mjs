@@ -50,8 +50,7 @@ const grant = {
   timeout_ms: 10000,
 };
 
-// The destination and credential come from usePeer. The disconnect case
-// also needs the integration guard to admit this exact forwarding grant.
+// HTTP-only forwarding arms vary the grant after enrolling the fixture peer.
 function setForwardGrant(local, forwarding) {
   const config = readPeers(local);
   config.peers[peerName].forwarding = forwarding;
@@ -138,7 +137,7 @@ async function withHeldDelivery(peer, action) {
 // Only the CT-RM-3 legacy directory route exists on this case-owned listener.
 // The integration guard must authorize this listener and the paired file
 // snapshots before letting the CLI discover it.
-async function withLegacyDirectory(token, rows, action) {
+async function withLegacyDirectory(daemon, token, rows, action) {
   const requests = [];
   const server = createHttpServer((request, response) => {
     const authorized = request.headers.authorization === 'Bearer ' + token;
@@ -148,12 +147,14 @@ async function withLegacyDirectory(token, rows, action) {
       { 'content-type': 'application/json' });
     response.end(JSON.stringify(directory && authorized ? { sessions: rows } : { error: 'refused' }));
   });
-  server.listen(0, '127.0.0.1');
+  const bind = new AbortController();
+  server.listen({ host: '127.0.0.1', port: 0, signal: bind.signal });
   try {
     await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
     const { address, port } = server.address();
     assert.equal(address, '127.0.0.1');
     assert.notEqual(port, 3848);
+    daemon.registerDirectory(server, token);
     await action('http://127.0.0.1:' + port, requests);
   } finally {
     if (server.listening) {
@@ -162,6 +163,7 @@ async function withLegacyDirectory(token, rows, action) {
       server.closeAllConnections();
       await closed;
     }
+    bind.abort();
   }
 }
 
@@ -214,8 +216,7 @@ export const casesW4 = {
       assert.equal(fs.existsSync(peerFile(local)), false);
 
       await register(peer, sid, { delivery_type: 'mailbox', lease_seconds: 300 });
-      local.usePeer(peerName, peer);
-      setForwardGrant(local, grant);
+      local.usePeer(peerName, peer, peer.token, { forwarding: grant });
       const original = readPeers(local);
       const prefix = '\x1b[1mConnected Peers (SSH ControlMaster):\x1b[0m\n  (none)\n';
       const list = await local.cli(['peers']);
@@ -242,6 +243,26 @@ export const casesW4 = {
       assert.deepEqual(httpJson(listing, 200), { active: [], known: {} });
       await peer.verify();
     }));
+    await using(suite, {}, async local => {
+      const saved = JSON.stringify({ peers: {
+        sshfixture: { transport: 'ssh', target: '-invalid', lastConnected: '2020-01-01T00:00:00.000Z' },
+      } }) + '\n';
+      fs.writeFileSync(peerFile(local), saved, { mode: 0o600 });
+      capture('w4/saved-ssh-record', { bytes: Buffer.from(saved) }, 'constructed');
+      for (const [args, stdout, stderr] of [
+        [['peers'], '\x1b[1mConnected Peers (SSH ControlMaster):\x1b[0m\n  (none)\n' +
+          '\n\x1b[1mKnown Peers (disconnected):\x1b[0m\n  \x1b[90m○\x1b[0m sshfixture (-invalid) — last: 2020-01-01T00:00:00.000Z\n', ''],
+        [['disconnect', 'sshfixture'], '', '\x1b[31m❌ Not connected to sshfixture\x1b[0m\n'],
+        [['disconnect', '--all'], '\x1b[32m✅ Disconnected from 0 peer(s)\x1b[0m\n', ''],
+        [['peers', '--remove', 'sshfixture'], '\x1b[32m✅ Removed peer sshfixture\x1b[0m\n', ''],
+      ]) {
+        const result = await local.cli(args);
+        capture('w4/saved-ssh-' + args.join('-'), result);
+        assert.equal(cliResult(result, 0, stderr), stdout);
+        if (args[1] === '--remove') assert.deepEqual(readPeers(local), { peers: {} });
+        else assert.equal(fs.readFileSync(peerFile(local), 'utf8'), saved);
+      }
+    });
   },
 
   async 'CT-W4-003'({ suite, capture }) {
@@ -293,8 +314,11 @@ export const casesW4 = {
     await using(suite, {}, async local => using(suite, { sharedToken: local.token }, async peer => {
       await register(local, 'twin', { command: 'local-fixture' });
       await register(peer, 'twin', { command: 'peer-fixture' });
-      local.usePeer(peerName, peer);
-      for (const [label, suffix] of [['name', peerName], ['endpoint', endpoint(peer)]]) {
+      local.usePeer(peerName, peer, peer.token, {
+        dnsName: 'w4-dns.fixture.invalid', magicDnsName: 'w4-magic.fixture.invalid',
+      });
+      for (const [label, suffix] of [['name', peerName], ['endpoint', endpoint(peer)],
+        ['dns', 'w4-dns.fixture.invalid'], ['magic-dns', 'w4-magic.fixture.invalid']]) {
         const result = await local.cli(['session', 'info', 'twin@' + suffix, '--json']);
         capture('w4/qualified-' + label, result);
         const row = JSON.parse(cliResult(result, 0));
@@ -305,7 +329,15 @@ export const casesW4 = {
       await routingRefusal(local, capture, ['session', 'info', ' twin ', '--json'], 'AMBIGUOUS_SESSION',
         "Session 'twin' exists on multiple hosts: 127.0.0.1, " + endpoint(peer) +
         '. Use <session_id>@<host> or set TELEPTY_HOST.');
+      local.usePeer(peerName, peer, peer.token, { dnsName: 'w4-shared.fixture.invalid' });
+      local.usePeer('fixtureother', peer, peer.token, { dnsName: 'w4-shared.fixture.invalid', append: true });
+      await routingRefusal(local, capture, ['session', 'info', 'twin@w4-shared.fixture.invalid', '--json'],
+        'AMBIGUOUS_PEER', "Peer 'w4-shared.fixture.invalid' is ambiguous: fixtureother, fixturepeer. Use a registered address:port.");
     }));
+    await using(suite, { cliFileToken: true }, async local => {
+      await routingRefusal(local, capture, ['read-screen', 'missing@fixture-invalid', '--json'], 'PEER_NOT_REGISTERED',
+        "No peer registered with machine id or address 'fixture-invalid'; known: (none). Use telepty connect-http or telepty connect to register it.");
+    });
   },
 
   async 'CT-W4-005'({ suite, capture }) {
@@ -489,7 +521,7 @@ export const casesW4 = {
         healthStatus: 'CONNECTED', cwd: '/fixture', active_clients: 0,
         idleSeconds: 0, createdAt: '2020-01-01T00:00:00.000Z' };
       capture('w4/rm3-directory-response', { bytes: Buffer.from(JSON.stringify({ sessions: [row] })) }, 'constructed');
-      await withLegacyDirectory(token, [row], async (url, requests) => {
+      await withLegacyDirectory(local, token, [row], async (url, requests) => {
         const file = path.join(local.state, 'broker.json');
         const config = JSON.stringify({ url, node, jwt: token, pin: null, accept_from: null });
         fs.writeFileSync(file, config, { mode: 0o600 });

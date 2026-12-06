@@ -8,11 +8,15 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { evidenceSecrets } from './evidence.mjs';
+import { admitApproval, admitStrictCli, checkedStateFile, requestsApprovalFile, strictCliCommands } from './strict-cli.mjs';
 
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
 const defaultPort = 3848;
 const fixtureOwners = new WeakMap();
+const brokerRuns = new WeakMap();
+const disconnectGrant = { enabled: true, operations: ['inject'], sessions: ['w4-worker'],
+  hop_limit: 1, max_payload_bytes: 64, max_requests: 1, window_ms: 86400000, timeout_ms: 10000 };
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 export async function until(probe, description, timeout = 12000) {
@@ -58,6 +62,16 @@ function ownsListener(pid, port) {
     try { return fs.readlinkSync(path.join(fds, fd)) === `socket:[${listeners[0][9]}]`; }
     catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
   });
+}
+
+export function assertBrokerListener(run, port) {
+  const owner = brokerRuns.get(run);
+  assert(owner && !run.closed && !run.overflow && run.child.exitCode === null && run.child.signalCode === null,
+    'Expected a live fixture broker child');
+  assert(Number.isInteger(port) && port > 0 && port <= 65535 && port !== defaultPort && port !== owner.daemonPort,
+    'Unsafe broker listener port');
+  assert.equal(startTick(run.child.pid), owner.tick, 'Fixture broker process changed');
+  assert(ownsListener(run.child.pid, port), 'Fixture broker child does not own the IPv4 loopback listener');
 }
 
 function launch(file, argv, env, cwd) {
@@ -160,6 +174,7 @@ export function openSuite(archive, digest, dependencyRoot) {
 }
 
 const commands = new Set(['boot-capabilities', '--version', '--help', 'allow-check', 'allow-create-v1', 'allow',
+  ...strictCliCommands, 'connect-http', 'disconnect', 'peers', 'discover',
   'attach', 'spawn', 'list', 'session', 'read-screen', 'inject', 'inject-bound-v1', 'injects',
   'broadcast', 'send-key', 'listen',
   'deliberate', // cli.js:5193–5422 manages threads and delivers fixture prompts through HTTP.
@@ -223,26 +238,29 @@ export async function usingCliPty(suite, daemon, args, use) {
   requireContainer();
   const owner = fixtureOwners.get(daemon);
   assert(owner?.suite === suite && suite.fixtures.has(daemon.root), 'PTY fixture containment');
-  assert((args.length === 1 && args[0] === 'attach') ||
+  const promptRecovery = args.length === 0;
+  assert(promptRecovery || (args.length === 1 && args[0] === 'attach') ||
     (args.length === 2 && args[0] === 'handoff' && args[1] === 'drop'), 'PTY command is a reviewed terminal control');
   const { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME,
     XDG_DATA_HOME, XDG_CACHE_HOME, PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
     TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR } =
-    await owner.prepareCli(args);
+    await owner.prepareCli(args, undefined, promptRecovery);
   assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
   const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
     name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
     env: { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME,
       XDG_CACHE_HOME, PATH, TERM: 'xterm-256color', LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
-      TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR },
+      TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR,
+      ...(promptRecovery ? { TELEPTY_TEST_TRIGGER_PROMPT_EIO_ONCE: '1' } : {}) },
   });
   let stdout = '';
   let exit;
-  const data = pty.onData(chunk => { if (stdout.length < 65536) stdout += chunk; });
+  const data = pty.onData(chunk => { stdout += chunk.slice(0, 65536 - stdout.length); });
   const ended = pty.onExit(event => { exit = event; });
   let useFailed = false;
   try {
-    await use({ pty, get stdout() { return stdout; }, get exit() { return exit; } });
+    // The empty invocation exposes lifecycle actions in its menu. Supply no input.
+    await use({ ...(promptRecovery ? {} : { pty }), get stdout() { return stdout; }, get exit() { return exit; } });
   } catch (error) {
     useFailed = true;
     throw error;
@@ -263,9 +281,12 @@ export async function usingCliPty(suite, daemon, args, use) {
 }
 
 export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
-  sharedToken, cliFileToken = false } = {}) {
+  sharedToken, cliFileToken = false, replayCapacity, tempVariable } = {}) {
   requireContainer();
   assert(!(offline && preparePrincipal), 'Strict principal mode requires a live fixture');
+  assert(replayCapacity === undefined || (preparePrincipal && Number.isSafeInteger(replayCapacity) &&
+    replayCapacity >= 2 && replayCapacity <= 65536), 'Invalid strict fixture replay capacity');
+  assert([undefined, 'TMP', 'TEMP'].includes(tempVariable), 'Invalid fixture temp variable');
   const root = fs.mkdtempSync(path.join(suite.root, 'fixture-'));
   const home = path.join(root, 'home');
   const state = path.join(home, '.telepty');
@@ -282,8 +303,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     TELEPTY_PORT: '0',
   };
   const children = [];
+  const brokers = [];
   const peers = new Map();
+  const aliases = new Set();
   let peerConfiguration;
+  let directory;
   const sockets = [];
   suite.fixtures.set(root, null);
   let run, port, tick, identity, principal, principalChallenge, trustFile;
@@ -310,12 +334,15 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert(state.startsWith(suite.root + '/'), 'Fixture state falls outside the suite directory');
     assert.equal(env.HOME, home);
     assert.equal(env.USERPROFILE, home);
-    for (const name of ['TMPDIR', 'TMP', 'TEMP']) assert.equal(env[name], tmp);
+    assert.equal(env.TMPDIR, tempVariable === undefined ? tmp : undefined);
+    assert.equal(env.TMP, tempVariable === 'TEMP' ? undefined : tmp);
+    assert.equal(env.TEMP, tmp);
     for (const name of ['XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) assert.equal(env[name], home);
     assert.equal(env.TELEPTY_BIND, loopback);
     assert.equal(env.TELEPTY_HOST, loopback);
     assert.equal(env.TELEPTY_NO_TAILNET_AUTO, '1');
     assert.equal(env.TELEPTY_AUTH_TOKEN, token);
+    assert.equal(env.TELEPTY_PRINCIPAL_REPLAY_CAPACITY, replayCapacity === undefined ? undefined : String(replayCapacity));
     if (trustFile) {
       assert(trustFile.startsWith(state + '/'), 'Strict trust file must be in fixture state');
       assert.equal(fs.realpathSync(trustFile), trustFile);
@@ -404,7 +431,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       // cli.js:4629–4638 refuses an unregistered claimed return before target resolution.
       return target === ref && claimedCrossHost && config === undefined;
     }
-    if (command === 'inject' && ref === 'missing@fixture-invalid') {
+    if (['inject', 'read-screen'].includes(command) && ref === 'missing@fixture-invalid') {
       // cli.js:1380–1386 refuses the file-token control before discovery.
       return target === ref && cliFileToken && config === undefined;
     }
@@ -422,6 +449,59 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     // Diagnostics and readiness construct URLs directly from the host. Aliases are resolved
     // only by commands that go through resolveSessionTarget().
     return namedPeer && !['diagnose', 'readiness', 'wait-ready'].includes(command);
+  }
+
+  function admitPeerCommand(command, args, config, peerChecks, childEnv) {
+    if (command === 'connect-http') {
+      assert.equal(config, undefined);
+      if (!args.length) return;
+      const peer = [...suite.fixtures.values()].find(candidate =>
+        candidate?.identity && candidate.root !== root && args[0] === loopback + ':' + candidate.port);
+      assert(peer && peer.port !== defaultPort, 'Enrollment requires a different live loopback fixture');
+      if (args.length !== 1) assert.deepEqual(args, [args[0], '--name', 'fixturepeer', '--token', peer.token]);
+      peerChecks.set(peer, peer.port);
+    } else if (command === 'discover') {
+      assert.equal(config, undefined);
+      assert.deepEqual(args, args[0] === '--refresh' ? ['--refresh', '--json'] : args.length ? ['--json'] : []);
+      const provider = path.join(home, 'tailscale');
+      assert.equal(childEnv.PATH.split(':')[0], home);
+      assert(fs.lstatSync(provider).isFile() && fs.realpathSync(provider) === provider, 'Expected fixture Tailscale provider');
+      fs.accessSync(provider, fs.constants.X_OK);
+    } else if (command === 'disconnect' || command === 'peers') {
+      const name = isSavedSshRecord(config) ? 'sshfixture' : 'fixturepeer';
+      if (command === 'disconnect' && !args.length) assert.equal(config, undefined);
+      else {
+        assert(config !== undefined && (name === 'sshfixture' || peers.size === 1 && peers.has(name)));
+        if (name === 'fixturepeer') assert.deepEqual(JSON.parse(config).peers[name].forwarding, disconnectGrant);
+        if (command === 'disconnect') assert.deepEqual(args, [args[0] === '--all' ? '--all' : name]);
+        else if (args.length) assert.deepEqual(args, ['--remove', name]);
+      }
+    }
+  }
+
+  function isSavedSshRecord(config) {
+    return peers.size === 0 && config === JSON.stringify({ peers: {
+      sshfixture: { transport: 'ssh', target: '-invalid', lastConnected: '2020-01-01T00:00:00.000Z' },
+    } }) + '\n';
+  }
+
+  function checkLegacyDirectory(command, args, config) {
+    const file = path.join(state, 'broker.json');
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return false;
+    assert(directory && directory.server.listening, 'Legacy directory requires a live case-owned listener');
+    assert(command === 'list' && (args.length === 0 || args.length === 1 && args[0] === '--json') ||
+      command === 'session' && args.length === 3 && args[0] === 'info' &&
+        ['w4-directory-only', 'w4-directory'].includes(args[1]) && args[2] === '--json');
+    const { address, port: directoryPort } = directory.server.address();
+    assert(address === loopback && directoryPort > 0 && directoryPort !== defaultPort && directoryPort !== port &&
+      ownsListener(process.pid, directoryPort), 'Legacy directory listener must belong to this runner');
+    assert.equal(fs.readFileSync(checkedStateFile(state, file), 'utf8'), JSON.stringify({
+      url: 'http://' + loopback + ':' + directoryPort, node: 'w4directory', jwt: directory.token, pin: null, accept_from: null,
+    }));
+    assert(config === undefined || config === JSON.stringify({ peers: {
+      w4directory: { transport: 'broker', node: 'w4directory', machineId: 'w4directory' },
+    } }));
+    return true;
   }
 
   function targetForInject(argv) {
@@ -464,7 +544,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     return leaf === undefined || leaf.isFile();
   }
 
-  async function checkCliTargets([command, ...args]) {
+  async function checkCliTargets([command, ...args], childEnv) {
     const config = readPeerConfiguration();
     const peerChecks = new Map([...peers.values()].map(({ peer, port }) => [peer, port]));
     const flagValue = flag => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
@@ -475,8 +555,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     let target = args[0];
     if (command === 'status-report') target = flagValue('--id') ?? env.TELEPTY_SESSION_ID;
     if (command === 'enter' || command === 'status-report') admit(target);
-    assert(config === peerConfiguration || isSshRefusal(command, target, config),
+    const savedSsh = ['disconnect', 'peers'].includes(command) && isSavedSshRecord(config);
+    const legacyDirectory = checkLegacyDirectory(command, args, config);
+    assert(config === peerConfiguration || isSshRefusal(command, target, config) || savedSsh || legacyDirectory,
       'Fixture CLI peer configuration must come from usePeer');
+    admitPeerCommand(command, args, config, peerChecks, childEnv);
+    if (command === 'read-screen' && target === 'missing@fixture-invalid') assert.deepEqual(args, [target, '--json']);
 
     switch (command) {
       case 'attach': case 'delete': case 'read-screen': case 'send-key': case 'diagnose':
@@ -499,7 +583,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         break;
       }
       case 'inject':
-        admit(targetForInject(args));
+        if (requestsApprovalFile(args)) admitApproval(command, args, state);
+        else admit(targetForInject(args));
         break;
       case 'multicast': {
         const separator = args.indexOf('--');
@@ -525,7 +610,9 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         break;
       case 'session':
         if (target === 'info' || target === 'interaction') {
-          admit(args[1], target === 'interaction' ? 'interaction' : command);
+          const alias = /^twin@(.+)$/.exec(args[1] ?? '')?.[1];
+          if (config === peerConfiguration && aliases.has(alias)) assert.deepEqual(args, ['info', 'twin@' + alias, '--json']);
+          else admit(args[1], target === 'interaction' ? 'interaction' : command);
         }
         break;
       case 'mailbox':
@@ -552,11 +639,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(meta.port, configuredPort, 'Fixture peer port differs from its configuration');
     }
     assert(readPeerConfiguration() === config, 'Fixture peer configuration changed before launch');
+    if (legacyDirectory) checkLegacyDirectory(command, args, config);
   }
 
-  async function prepareCli(args, executable) {
+  async function prepareCli(args, executable, promptRecovery = false) {
     const [command] = args;
-    assert(commands.has(command), 'Command outside this work package');
+    assert(commands.has(command) || promptRecovery && args.length === 0, 'Command outside this work package');
     if (command === 'ledger') assert.equal(args[1], 'status', 'Hosted ledger commands only read status');
     assert.equal(fs.realpathSync(suite.cli), suite.cli);
     checkPort();
@@ -584,7 +672,17 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         'Unexpected listener on the offline fixture port');
     }
     if (executable) childEnv.PATH = path.dirname(executable) + ':' + childEnv.PATH;
-    await checkCliTargets(args);
+    await checkCliTargets(args, childEnv);
+    admitStrictCli(args, { state, localOrigin: 'http://' + loopback + ':' + port, env: childEnv, tempVariable,
+      registerFields, checkBroker(origin) {
+        const broker = brokers.find(candidate => {
+          if (candidate.closed) return false;
+          const match = /^Broker v1 listening on http:\/\/127\.0\.0\.1:(\d+)$/m.exec(String(candidate.stdout));
+          return match && origin === 'http://' + loopback + ':' + match[1];
+        });
+        assert(broker, 'Expected a broker origin owned by this fixture');
+        assertBrokerListener(broker, Number(origin.slice(origin.lastIndexOf(':') + 1)));
+      } });
     return childEnv;
   }
   async function startCli(args, executable) {
@@ -592,6 +690,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const child = executable ? launch(executable, args, childEnv, cwd)
       : launch(process.execPath, [suite.cli, ...args], childEnv, cwd);
     children.push(child);
+    if (args[0] === 'broker-v1' && args.length === 3) {
+      brokerRuns.set(child, { tick: startTick(child.child.pid), daemonPort: port });
+      brokers.push(child);
+    }
     return child;
   }
   const cliStart = args => startCli(args);
@@ -687,6 +789,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   try {
     if (cliFileToken) fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ authToken: token }), { mode: 0o600 });
     if (prepare) prepare({ env, home, state, registerSecret });
+    if (tempVariable) delete env.TMPDIR;
+    if (tempVariable === 'TEMP') delete env.TMP;
     if (preparePrincipal) {
       principal = preparePrincipal({ state });
       trustFile = principal.trustFile;
@@ -695,9 +799,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(typeof principal.observeChallenge, 'function');
       env.TELEPTY_PRINCIPAL_MODE = 'strict';
       env.TELEPTY_PRINCIPAL_TRUST_FILE = trustFile;
+      if (replayCapacity !== undefined) env.TELEPTY_PRINCIPAL_REPLAY_CAPACITY = String(replayCapacity);
       assert.deepEqual(Object.keys(env).filter(name => /^(TELEPTY|AIGENTRY)_/.test(name)).sort(), [
         'TELEPTY_AUTH_TOKEN', 'TELEPTY_BIND', 'TELEPTY_CLIENT_RESTART', 'TELEPTY_HOST', 'TELEPTY_MACHINE_ID',
-        'TELEPTY_NO_TAILNET_AUTO', 'TELEPTY_PORT', 'TELEPTY_PRINCIPAL_MODE', 'TELEPTY_PRINCIPAL_TRUST_FILE',
+        'TELEPTY_NO_TAILNET_AUTO', 'TELEPTY_PORT', 'TELEPTY_PRINCIPAL_MODE',
+        ...(replayCapacity === undefined ? [] : ['TELEPTY_PRINCIPAL_REPLAY_CAPACITY']), 'TELEPTY_PRINCIPAL_TRUST_FILE',
         'TELEPTY_SKIP_DAEMON_REPAIR',
       ]);
     }
@@ -739,17 +845,37 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       }
     }
     env.TELEPTY_PORT = String(port);
-    function usePeer(name, peer, credential = peer.token) {
+    function usePeer(name, peer, credential = peer.token, w4Options) {
       assert.match(name, /^[a-z]+$/);
       assert(fixtureOwners.get(peer)?.suite === suite && suite.fixtures.has(peer.root) && peer.identity &&
         peer.root !== root && peer.root.startsWith(suite.root + '/'), 'Peer must be another live fixture in this suite');
       assert.notEqual(peer.port, defaultPort);
       registerSecret(credential);
-      peers.clear();
-      peers.set(name, { peer, port: peer.port });
-      peerConfiguration = JSON.stringify({ peers: { [name]: {
+      const records = w4Options?.append ? JSON.parse(peerConfiguration).peers : {};
+      if (!w4Options?.append) { peers.clear(); aliases.clear(); }
+      const record = {
         transport: 'http', host: loopback, port: peer.port, token: credential, machineId: name,
-      } } });
+      };
+      if (w4Options) {
+        assert(['fixturepeer', 'fixtureother'].includes(name));
+        if (w4Options.append) assert(name === 'fixtureother' && peers.size === 1 && peers.has('fixturepeer'));
+        if (w4Options.forwarding) {
+          assert.deepEqual(w4Options.forwarding, disconnectGrant);
+          record.forwarding = w4Options.forwarding;
+        }
+        for (const [key, allowed] of Object.entries({
+          dnsName: ['w4-dns.fixture.invalid', 'w4-shared.fixture.invalid'],
+          magicDnsName: ['w4-magic.fixture.invalid'],
+        })) {
+          if (!w4Options[key]) continue;
+          assert(allowed.includes(w4Options[key]));
+          record[key] = w4Options[key];
+          aliases.add(w4Options[key]);
+        }
+      }
+      peers.set(name, { peer, port: peer.port });
+      records[name] = record;
+      peerConfiguration = JSON.stringify({ peers: records });
       fs.writeFileSync(path.join(state, 'peers.json'), peerConfiguration, { mode: 0o600 });
     }
     async function stopDaemon() {
@@ -758,7 +884,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
-      get stdout() { return run?.stdout ?? Buffer.alloc(0); } };
+      registerDirectory(server, token) {
+        assert(!directory && server.listening, 'Expected one case-owned directory server');
+        directory = { server, token: registerSecret(token) };
+      },
+      get stdout() { return run?.stdout ?? Buffer.alloc(0); },
+      get stderr() { return suite.scrubBytes(run?.stderr ?? Buffer.alloc(0)); } };
     fixtureOwners.set(handle, { suite, prepareCli, verify });
     suite.fixtures.set(root, handle);
     return handle;
