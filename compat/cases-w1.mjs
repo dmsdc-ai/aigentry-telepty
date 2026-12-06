@@ -284,7 +284,7 @@ function send(daemon, method, route, { headers = {}, body, raw, contentType = 'a
   return new Promise((resolve, reject) => {
     const fail = (reason, cause) => {
       const error = new Error(`HTTP ${method} ${redact(route)} ${reason}`, { cause });
-      daemon.diagnoseRequest(error, 'http');
+      daemon.diagnoseRequest(error, 'http-direct');
       reject(error);
     };
     const request = http.request({ host: loopback, port: daemon.port, method, path: route, agent: false, signal: requestSignal(),
@@ -294,7 +294,10 @@ function send(daemon, method, route, { headers = {}, body, raw, contentType = 'a
       response.on('data', (chunk) => chunks.push(chunk));
       response.on('error', error => fail('response failed', error));
       response.on('aborted', () => fail('response aborted'));
-      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) }));
+      response.on('end', () => {
+        daemon.noteHttpCompletion();
+        resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) });
+      });
     });
     request.setTimeout(12000, () => request.destroy(Object.assign(new Error('timeout'), { code: 'TIMEOUT' })));
     request.on('error', (error) => fail(`failed (${/^[A-Z_]{2,32}$/.test(error.code ?? '') ? error.code : 'error'})`, error));
@@ -342,6 +345,7 @@ async function exchange(daemon, first, second) {
       if (!Number.isSafeInteger(length)) { finish('unframed'); return false; }
       if (buffer.length < end + 4 + length) return false;
       responses.push({ status: Number(statusLine.split(' ')[1]), headers, bytes: buffer.subarray(end + 4, end + 4 + length) });
+      daemon.noteHttpCompletion();
       buffer = buffer.subarray(end + 4 + length);
       return true;
     }

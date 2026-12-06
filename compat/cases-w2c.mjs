@@ -1058,7 +1058,7 @@ export const casesW2C = {
       const current = await scriptedOwner(daemon, id, registration, capture, 'w2c/attach/header');
       assert.equal(old.binding.input_generation, 1);
       assert.equal(current.binding.input_generation, 2);
-      assert.notEqual(current.binding.owner_generation, old.binding.owner_generation);
+      assert(current.binding.owner_generation !== old.binding.owner_generation, 'Owner generation changed');
       assert.deepEqual(await old.closed(), { code: 4001, reason: 'Owner replaced' });
       const stale = await daemon.request(pathFor(id, `?owner_token=${encodeURIComponent(old.token)}`), { method: 'DELETE' });
       capture('w2c/attach/query-stale-delete', stale);
@@ -1173,9 +1173,15 @@ export const casesW2C = {
       assert.equal(await cli('missing-task-value', ['--phase', 'working', '--task'], 1, '❌ --task requires a value.\n'), '');
       // An HTTP peer is intentionally NOT remote under isRemoteSession(). The synthetic SSH
       // entry makes the CLI take the refusal before any SSH command or network request.
-      fs.writeFileSync(path.join(daemon.state, 'peers.json'), jsonLine({ peers: { statuspeer: { transport: 'ssh', target: '-invalid' } } }));
-      assert.equal(await cli('remote-refused', ['--id', 'remote@statuspeer', '--phase', 'working'], 1,
-        '❌ telepty status-report currently supports local daemon sessions only.\n'), '');
+      const peerFile = path.join(daemon.state, 'peers.json');
+      fs.writeFileSync(peerFile, jsonLine({ peers: { statuspeer: { transport: 'ssh', target: '-invalid' } } }),
+        { flag: 'wx', mode: 0o600 });
+      try {
+        assert.equal(await cli('remote-refused', ['--id', 'remote@statuspeer', '--phase', 'working'], 1,
+          '❌ telepty status-report currently supports local daemon sessions only.\n'), '');
+      } finally {
+        fs.unlinkSync(peerFile);
+      }
 
       const { scriptedOwner } = await import('./owner.mjs');
       const liveId = 'activity-owner';

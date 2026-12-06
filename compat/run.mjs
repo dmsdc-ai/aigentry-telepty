@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
+import { enterNativeScratch, macChildOpenFileLimit, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
 import { checkCaseActive, errorCodes, runFixtureCase } from './case-scope.mjs';
 
 const hostedCaseSeconds = 300;
@@ -10,12 +10,20 @@ const resolveArg = value => native && value && value !== '-' ? path.resolve(valu
 const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selection] = process.argv.slice(2);
 const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, outputArg, consumerArg].map(resolveArg);
 const lifecycle = selection[0] === '--class-d';
-const selected = lifecycle ? selection.slice(1) : selection;
+const diagnose = selection.includes('--diagnose-w1');
+const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
+if (diagnose) {
+  assert.deepEqual(selection, ['--diagnose-w1'], 'Diagnostic selection accepts no other cases or modes');
+  assert(runtime === 'macos/node20' && process.env.GITHUB_JOB === 'diagnose',
+    'Diagnostic selection requires the macOS Node 20 diagnose job');
+}
+const selected = diagnose ? ['CT-W1-006', 'CT-W1-007', 'CT-W1-008'] : lifecycle ? selection.slice(1) : selection;
 assert(!lifecycle || !native, 'Class D requires the Linux lifecycle container');
+assert(!native || diagnose || !selected.length, 'Hosted cross runs require the complete class-H suite');
 const requireConsumer = native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1';
 const scratch = native ? enterNativeScratch() : requireEnvironment();
+const childOpenFileLimit = macChildOpenFileLimit();
 const interpreters = prepareConsumerInterpreters(process.cwd());
-const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
 
 const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3H }, { casesW4 },
   { casesW5A }, { casesW5B }, { consumers, classifySends }, { openSuite }, { openLifecycle }, { casesINS }] = await Promise.all([
@@ -185,6 +193,7 @@ try {
   writeText(path.join(destination, 'subject.json'), JSON.stringify({
     commit: matrix.tagCommit, version: matrix.version, sha256: digest,
     ...(interpreters ? { interpreters } : {}),
+    childOpenFileLimit,
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];
@@ -220,7 +229,8 @@ try {
           },
         });
         return true;
-      }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren });
+      }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren,
+        sampleRequestProgress: process.platform === 'darwin' && id === 'CT-W1-007' });
       if (!measured) {
         record(id, spec, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;

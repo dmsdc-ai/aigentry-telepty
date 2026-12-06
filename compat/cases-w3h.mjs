@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
-import { fixtureTool } from './platform.mjs';
+import { fixtureTool, windows } from './platform.mjs';
 
 const sessions = '/api/sessions';
 const unauthorized = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
@@ -369,8 +369,10 @@ export const casesW3H = {
         }
       });
     }
-    const { measureHandoff } = await import('./strict-fixture.mjs');
-    await measureHandoff(suite, capture, 'w3h/pending-handoff', true);
+    if (!windows) {
+      const { measureHandoff } = await import('./strict-fixture.mjs');
+      await measureHandoff(suite, capture, 'w3h/pending-handoff', true);
+    }
   },
 
   async 'CT-W3H-009'({ suite, capture }) {

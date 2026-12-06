@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { caseCommandTimeout } from './case-scope.mjs';
+import { evidenceSecrets } from './evidence.mjs';
 
 export const defaultPort = 3848;
 export const windows = process.platform === 'win32';
@@ -59,37 +60,53 @@ function linuxOwnsListener(pid, port, singleIPv4) {
   });
 }
 
-function macCommand(file, args) {
-  const result = spawnSync(file, args, {
-    encoding: 'utf8', timeout: caseCommandTimeout(10000), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
-    env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
-  });
-  assert(!result.error && result.status === 0 && result.stderr === '', `Could not inspect machine with ${file}`);
-  return result.stdout;
+function inspectionOutput(file, result, started) {
+  const reasons = [
+    result.error?.code === 'ETIMEDOUT' ? 'timed out' : result.error ? 'could not complete (' + result.error.code + ')' : '',
+    result.status !== null && result.status !== 0 ? 'exit ' + result.status : '',
+    result.signal ? 'signal ' + result.signal : '',
+    result.stderr ? 'wrote to stderr' : '',
+  ].filter(Boolean);
+  if (!result.error && result.status === 0 && result.stderr === '') return result.stdout;
+  const roots = [os.userInfo().homedir, os.homedir(), process.env.RUNNER_TEMP, process.env.GITHUB_WORKSPACE, admittedRoot]
+    .filter(Boolean).flatMap(scratchSpellings);
+  const { scrubText } = evidenceSecrets(file, ...roots);
+  const excerpt = scrubText(result.stderr ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 512);
+  assert.fail(`Could not inspect machine with ${path.basename(file)} after ${Math.round(performance.now() - started)} ms`
+    + `: ${reasons.join(', ') || 'missing command result'}${excerpt ? ' | ' + excerpt : ''}`);
 }
 
-function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32) {
+function macCommand(file, args, timeout = caseCommandTimeout(10000)) {
+  const started = performance.now();
   const result = spawnSync(file, args, {
-    encoding: 'utf8', timeout: caseCommandTimeout(15000), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, windowsHide: true, cwd,
+    encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
+    env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
+  });
+  return inspectionOutput(file, result, started);
+}
+
+function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32, timeout = 15000) {
+  const started = performance.now();
+  const result = spawnSync(file, args, {
+    encoding: 'utf8', timeout: caseCommandTimeout(timeout), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, windowsHide: true, cwd,
     env: { ...fixtureSystemEnvironment, PATH: systemPath,
       PSModulePath: path.join(system32, 'WindowsPowerShell', 'v1.0', 'Modules'),
       ...(admittedRoot ? { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
         TMP: process.env.TMP, TEMP: process.env.TEMP } : {}) },
   });
-  assert(!result.error && result.status === 0 && result.stderr === '', `Could not inspect machine with ${file}`);
-  return result.stdout.trim();
+  return inspectionOutput(file, result, started).trim();
 }
 
 const psLiteral = value => "'" + value.replace(/'/g, "''") + "'";
-function powershell(script) {
+function powershell(script, timeout) {
   const executable = path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return winCommand(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
     "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; " +
-    '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); ' + script]);
+    '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); ' + script], undefined, timeout);
 }
 
-function winRows(script) {
-  const output = powershell(script + '; ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress');
+function winRows(script, timeout) {
+  const output = powershell(script + '; ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress', timeout);
   const rows = JSON.parse(output);
   assert(Array.isArray(rows), 'Expected a Windows inspection result array');
   return rows;
@@ -141,6 +158,69 @@ function macListeners(port) {
     }
   }
   return listeners;
+}
+
+function macDiagnostic(read) {
+  try { return read(); } catch { return null; } // Preserve the original request outcome and omit raw command output.
+}
+
+export function macChildOpenFileLimit() {
+  if (process.platform !== 'darwin') return undefined;
+  assert(admittedRoot, 'macOS diagnostics require admitted runner scratch');
+  return macDiagnostic(() => {
+    const limits = macCommand('/bin/sh', ['-c', 'ulimit -Sn && ulimit -Hn'], 2000).trim().split('\n');
+    assert(limits.length === 2 && limits.every(value => /^(?:\d+|unlimited)$/.test(value)));
+    const [soft, hard] = limits.map(value => value === 'unlimited' ? value : Number(value));
+    return { soft, hard };
+  });
+}
+
+const tcpState = /^(?:LISTEN|CLOSED|SYN_SENT|SYN_RCVD|ESTABLISHED|CLOSE_WAIT|FIN_WAIT_1|CLOSING|LAST_ACK|FIN_WAIT_2|TIME_WAIT)$/;
+const countState = (counts, state) => { counts[state] = (counts[state] ?? 0) + 1; };
+
+export function macFixtureNetworkSnapshot(child, port, completedRequests) {
+  assert(process.platform === 'darwin' && admittedRoot, 'macOS diagnostics require admitted runner scratch');
+  assert(Number.isSafeInteger(child.pid) && child.pid > 0 && child.pid !== process.pid);
+  assert(Number.isSafeInteger(port) && port > 0 && port <= 65535 && port !== defaultPort);
+  const suffix = '.' + port;
+  const daemonDescriptors = macDiagnostic(() => {
+    const fields = macCommand('/usr/sbin/lsof', ['-nP', '-p', String(child.pid), '-Ff'], 2000);
+    return fields.split('\n').filter(line => /^f\d+$/.test(line)).length;
+  });
+  const listenQueue = macDiagnostic(() => {
+    const table = macCommand('/usr/sbin/netstat', ['-Lan', '-p', 'tcp'], 2000);
+    const rows = table.split('\n').map(line => line.trim().split(/\s+/));
+    const match = rows.find(([protocol, queue, local]) => protocol === 'tcp4' && local === '127.0.0.1' + suffix
+      && /^\d+\/\d+\/\d+$/.test(queue));
+    if (!match) return null;
+    const [current, incomplete, maximum] = match[1].split('/').map(Number);
+    return { current, incomplete, maximum };
+  });
+  const portTcpByState = macDiagnostic(() => {
+    const table = macCommand('/usr/sbin/netstat', ['-an', '-p', 'tcp'], 2000);
+    const states = {};
+    for (const line of table.trimEnd().split('\n').slice(2)) {
+      const [protocol, , , local, remote, state] = line.trim().split(/\s+/);
+      assert(/^tcp[46]+$/.test(protocol) && local && remote && tcpState.test(state));
+      if (local.endsWith(suffix) || remote.endsWith(suffix)) countState(states, state);
+    }
+    return states;
+  });
+  const harnessTcp = macDiagnostic(() => {
+    const fields = macCommand('/usr/sbin/lsof', ['-nP', '-p', String(process.pid), '-FfnPT', '-Ts'], 2000);
+    const all = {}, fixturePort = {};
+    for (const descriptor of fields.split(/^f/m).slice(1)) {
+      const lines = descriptor.split('\n');
+      if (!lines.includes('PTCP')) continue;
+      const state = lines.find(line => line.startsWith('TST='))?.slice(4);
+      assert(tcpState.test(state));
+      countState(all, state);
+      const endpoints = lines.find(line => line.startsWith('n'))?.slice(1).split('->') ?? [];
+      if (endpoints.some(endpoint => endpoint.endsWith(':' + port))) countState(fixturePort, state);
+    }
+    return { all, fixturePort };
+  });
+  return { completedRequests, daemonDescriptors, listenQueue, portTcpByState, harnessTcp };
 }
 
 export function portIsVacant(port) {
@@ -254,7 +334,8 @@ function assertPortRange(first, count) {
 }
 
 function requireCleanWindows() {
-  const homes = winRows('$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ' +
+  const inspect = script => winRows(script, 60000);
+  const homes = inspect('$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ' +
     '$rows = Get-CimInstance Win32_UserProfile -Filter ("SID=\'{0}\'" -f $sid) | Select-Object SID,LocalPath');
   assert(homes.length === 1 && /^S-1-[\d-]+$/.test(homes[0].SID) && typeof homes[0].LocalPath === 'string' &&
     path.isAbsolute(homes[0].LocalPath), 'Could not identify the account’s Windows profile');
@@ -262,7 +343,7 @@ function requireCleanWindows() {
   const effectiveHome = os.homedir();
   assert(path.isAbsolute(effectiveHome), 'The effective Windows home must be absolute');
   assertCleanHome(fs.realpathSync(effectiveHome));
-  const processes = winRows('$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,CommandLine');
+  const processes = inspect('$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,Name,ExecutablePath,CommandLine');
   for (const row of processes) {
     assert(Number.isSafeInteger(row.ProcessId) && row.ProcessId >= 0 && typeof row.Name === 'string' && row.Name.length &&
       [row.ExecutablePath, row.CommandLine].every(value => value === null || typeof value === 'string'),
@@ -274,14 +355,14 @@ function requireCleanWindows() {
   assert(processes.some(row => row.ProcessId === process.pid && row.ExecutablePath && row.CommandLine),
     'Process table did not include the compatibility runner');
   assert(portIsVacant(defaultPort), 'TCP 3848 already has a listener');
-  const services = winRows('$rows = Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName');
+  const services = inspect('$rows = Get-CimInstance Win32_Service | Select-Object Name,DisplayName,PathName');
   assert(services.length > 0, 'Windows service table was empty');
   for (const row of services) {
     assert([row.Name, row.DisplayName, row.PathName].every(value => typeof value === 'string' && value.length),
       'Unrecognized Windows service descriptor');
     assert(![row.Name, row.DisplayName, row.PathName].some(namesTeleptyProcess), 'Found a telepty service');
   }
-  const tasks = winRows('$rows = Get-ScheduledTask | Select-Object TaskName,TaskPath,' +
+  const tasks = inspect('$rows = Get-ScheduledTask | Select-Object TaskName,TaskPath,' +
     '@{Name="Actions";Expression={, @($_.Actions | Select-Object Execute,Arguments,WorkingDirectory,ClassId)}}');
   assert(tasks.length > 0, 'Windows scheduled task table was empty');
   for (const row of tasks) {

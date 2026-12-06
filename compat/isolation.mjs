@@ -8,10 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { checkCaseActive, noteRequestFailure, noteRequestProgress, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
-  native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
+  macFixtureNetworkSnapshot, native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
   strictOperator } from './strict-cli.mjs';
 
@@ -651,6 +651,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const ptys = new Set();
   suite.fixtures.set(root, null);
   let run, port, tick, identity, principal, principalChallenge, trustFile;
+  let completedRequests = 0;
   const close = ownCaseResource(async () => {
     const errors = [];
     for (const result of await Promise.allSettled([
@@ -741,10 +742,16 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (!windows) assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
     assert(ownsListener(pid, port, { singleIPv4: launcher === 'legacy-host' }), 'Fixture child does not own the listener');
   }
-  function diagnoseRequest(error, phase) {
-    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0));
+  const networkSnapshot = () => macFixtureNetworkSnapshot(run.child, port, completedRequests);
+  function noteHttpCompletion() {
+    if (process.platform === 'darwin') noteRequestProgress(++completedRequests, networkSnapshot);
   }
-  async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}) {
+  function diagnoseRequest(error, phase) {
+    const network = process.platform === 'darwin' && run?.child.pid && Number.isSafeInteger(port) &&
+      phase !== 'daemon-startup' ? networkSnapshot() : undefined;
+    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0), network);
+  }
+  async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}, phase = 'http') {
     checkCaseActive();
     try { checkListener(); }
     catch (error) { diagnoseRequest(error, 'listener-check'); throw error; }
@@ -763,11 +770,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       });
       raw = Buffer.from(await response.arrayBuffer());
     } catch (error) {
-      diagnoseRequest(error, 'http');
+      diagnoseRequest(error, phase);
       throw error;
     }
     registerFields(Object.fromEntries(response.headers));
     registerJson(raw);
+    noteHttpCompletion();
     return { status: response.status, headers: response.headers, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
   }
   async function verify() {
@@ -785,7 +793,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(typeof proof, 'string');
       options = { auth: false, headers: { 'x-telepty-principal': proof } };
     }
-    const result = await request('/api/meta', options);
+    const result = await request('/api/meta', options, 'http-identity');
     assert.equal(result.status, 200);
     const meta = result.json();
     assert.equal(meta.pid, run.child.pid);
@@ -1471,7 +1479,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       await run.stop();
     }
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
-      startStrictHandoff, diagnoseRequest,
+      startStrictHandoff, diagnoseRequest, noteHttpCompletion,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       registerDirectory, configureDiscoveryProvider,
       ...(cmuxStandIn ? { standIns: Object.freeze({ cmux: cmuxStandIn.handle }) } : {}),

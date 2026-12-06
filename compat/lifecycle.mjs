@@ -65,7 +65,7 @@ function inspectServices(home) {
       const file = path.join(directory, entry.name);
       const target = entry.isSymbolicLink() ? fs.readlinkSync(file) : null;
       const nested = entry.isDirectory() ? inspect(file) : null;
-      const stat = !nested && absent(file, fs.statSync);
+      const stat = nested ? null : absent(file, fs.statSync);
       const contents = stat?.isFile() ? fs.readFileSync(file, 'utf8') : null;
       const telepty = /telepty/i.test(entry.name) || /telepty/i.test(target ?? '') || /telepty/i.test(contents ?? '');
       entries.push({ name: entry.name, target, contentsRead: contents !== null, telepty, ...(nested && { directory: nested }) });

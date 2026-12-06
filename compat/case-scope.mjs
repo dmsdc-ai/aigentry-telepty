@@ -74,7 +74,7 @@ export function errorCodes(error) {
   return visit(error);
 }
 
-export function noteRequestFailure(suite, error, phase, child, stderr) {
+export function noteRequestFailure(suite, error, phase, child, stderr, network) {
   const scope = currentCase.getStore();
   if (!scope || scope.finished) return;
   const { exitCode = null, signalCode = null } = child ?? {};
@@ -82,15 +82,22 @@ export function noteRequestFailure(suite, error, phase, child, stderr) {
     phase, error: errorCodes(error),
     daemon: { exited: child?.exited ?? (exitCode !== null || signalCode !== null), exitCode, signal: signalCode },
     stderrTail: stderr === null ? null : suite.scrubText(String(stderr)).slice(-4096),
+    ...(network && { network }),
   });
 }
 
-export async function runFixtureCase(action, { seconds, report, countAdditionalChildren }) {
+export function noteRequestProgress(completed, snapshot) {
+  const scope = currentCase.getStore();
+  if (scope?.progress && completed % 25 === 0) scope.progress.push(snapshot());
+}
+
+export async function runFixtureCase(action, { seconds, report, countAdditionalChildren, sampleRequestProgress }) {
   const controller = new AbortController();
   const deadline = seconds ? performance.now() + seconds * 1000 : Infinity;
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
-  const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [], finished: false };
+  const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [], finished: false,
+    progress: sampleRequestProgress ? [] : null };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -115,6 +122,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const after = scope.resources.filter(resource => resource.isAlive?.()).length + (countAdditionalChildren?.() ?? 0);
   scope.finished = true;
   report({ childrenBeforeTeardown: before, childrenAfterTeardown: after, requestFailures: scope.requests,
+    ...(scope.progress && { requestProgress: scope.progress }),
     ...(errors.length ? { teardownErrors: errors.map(errorCodes) } : {}) });
   if (after) errors.push(new Error('Fixture children survived case teardown'));
   if (errors.length) throw new AggregateError(failure ? [failure, ...errors] : errors,

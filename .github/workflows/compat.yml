@@ -44,10 +44,18 @@ jobs:
               --mount "type=bind,src=$output,dst=/evidence" \
               telepty-compat /bin/sh /worktree/compat/container.sh || status=1
           done
+          missing=0
           for n in 1 2; do
+            output="$RUNNER_TEMP/telepty-evidence/$n"
+            if [ ! -s "$output/run/results.jsonl" ]; then
+              printf 'Baseline repetition %s produced no results\n' "$n" >&2
+              missing=1
+              continue
+            fi
             jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
-              "$RUNNER_TEMP/telepty-evidence/$n/run/results.jsonl" > "$RUNNER_TEMP/telepty-evidence/$n/results-sorted.json"
+              "$output/run/results.jsonl" > "$output/results-sorted.json"
           done
+          test "$missing" -eq 0
           diff -u "$RUNNER_TEMP/telepty-evidence/1/results-sorted.json" "$RUNNER_TEMP/telepty-evidence/2/results-sorted.json"
           exit "$status"
       - name: Keep tag evidence
@@ -59,7 +67,7 @@ jobs:
 
   cross:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 110
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.node == '20' && 60 || 110 }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,31 +89,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Prepare pristine tag and dependencies
         shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
-          test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
-          git diff --exit-code v0.11.4 -- . ':!compat' ':!.github/workflows/compat.yml'
-          umask 077
-          input="$RUNNER_TEMP/telepty-input"
-          evidence="$RUNNER_TEMP/telepty-evidence"
-          mkdir -p "$input/tag" "$input/dependencies" "$input/home" "$input/tmp" "$evidence"
-          git archive v0.11.4 > "$input/tag.tar"
-          tar -xf - -C "$input/tag" < "$input/tag.tar"
-          export HOME="$input/home" USERPROFILE="$input/home" TMPDIR="$input/tmp" TMP="$input/tmp" TEMP="$input/tmp"
-          cp "$input/tag/package.json" "$input/tag/package-lock.json" "$input/dependencies/"
-          (
-            cd "$input/dependencies"
-            npm ci --ignore-scripts --no-audit --no-fund
-            node -e "require('node-pty')"
-          )
-          (
-            cd "$input/tag"
-            npm pack --ignore-scripts --offline --pack-destination "$input" --json
-          ) > "$input/pack.json"
-          archive=$(jq -er '.[0].filename | select(test("^[A-Za-z0-9._-]+[.]tgz$"))' "$input/pack.json")
-          cp "$input/$archive" "$evidence/subject.tgz"
-          node -p 'require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync(process.argv[1])).digest("hex")' \
-            "$evidence/subject.tgz" > "$input/subject.sha256"
+        run: sh compat/prepare-native.sh
       - name: Fetch pinned public consumer files
         shell: bash
         run: |
@@ -133,6 +117,7 @@ jobs:
               /v TcpTimedWaitDelay 2>/dev/null || printf 'TCP timed-wait override unavailable\n'
           fi
       - name: Run hosted controls twice
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.node == '20' && 50 || 110 }}
         shell: bash
         env:
           COMPAT_NATIVE_RUNNER: hosted-disposable
@@ -147,10 +132,17 @@ jobs:
             node compat/run.mjs "$evidence/subject.tgz" "$digest" "$input/dependencies/node_modules" \
               "$evidence/$n/run" "$RUNNER_TEMP/telepty-consumer" || status=1
           done
+          missing=0
           for n in 1 2; do
+            if [ ! -s "$evidence/$n/run/results.jsonl" ]; then
+              printf 'Cross repetition %s produced no results\n' "$n" >&2
+              missing=1
+              continue
+            fi
             jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
               "$evidence/$n/run/results.jsonl" > "$evidence/$n/results-sorted.json"
           done
+          test "$missing" -eq 0
           diff -u "$evidence/1/results-sorted.json" "$evidence/2/results-sorted.json"
           exit "$status"
       - name: Keep tag evidence
@@ -158,6 +150,38 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compat-0.11.4-${{ matrix.os }}-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/telepty-evidence
+
+  diagnose:
+    name: Temporary macOS Node 20 diagnostics
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+      - name: Prepare pristine tag and dependencies
+        run: sh compat/prepare-native.sh
+      - name: Fetch pinned public consumer files
+        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
+      - name: Run the three W1 cases once
+        timeout-minutes: 17
+        env:
+          COMPAT_NATIVE_RUNNER: hosted-disposable
+        run: |
+          evidence="$RUNNER_TEMP/telepty-evidence"
+          input="$RUNNER_TEMP/telepty-input"
+          node compat/run.mjs "$evidence/subject.tgz" "$(cat "$input/subject.sha256")" \
+            "$input/dependencies/node_modules" "$evidence/run" "$RUNNER_TEMP/telepty-consumer" --diagnose-w1
+      - name: Keep diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-diagnose-macos-node-20
           path: ${{ runner.temp }}/telepty-evidence
 
   lifecycle:

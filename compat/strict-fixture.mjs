@@ -190,7 +190,23 @@ export async function measureHandoff(suite, capture, prefix, settle = false) {
       }
       const server = createServer({ allowHalfOpen: true }, socket => {
         sockets.add(socket);
-        socket.once('data', () => { held = socket; });
+        // Both writers half-close. Read the complete frame before distinguishing the
+        // notification from the Inject connection that requires a positive receipt.
+        let frame = '';
+        socket.setEncoding('utf8');
+        socket.on('data', chunk => {
+          frame += chunk;
+          if (frame.length > 4096) socket.destroy();
+        });
+        socket.once('end', () => {
+          let message;
+          try { message = JSON.parse(frame); } catch { socket.destroy(); return; }
+          if (!held && message?.action === 'Inject' && message.workspace === blocker && typeof message.text === 'string') {
+            held = socket;
+          } else {
+            socket.end();
+          }
+        });
         socket.on('error', () => {});
         socket.once('close', () => sockets.delete(socket));
       });
