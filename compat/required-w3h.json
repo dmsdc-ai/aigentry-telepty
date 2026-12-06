@@ -1,0 +1,488 @@
+{
+  "CT-W3H-001": {
+    "rows": [
+      "I1-CONFIG-1",
+      "I1-FILE-1"
+    ],
+    "asserts": "CT-INS-10 data control. File-token CLI listing and daemon environment override, first-run UUID publication and 401, corrupt-file refusal and preserved bytes.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-002": {
+    "rows": [
+      "I1-CONFIG-5",
+      "I1-FILE-2"
+    ],
+    "asserts": "JSON, YAML, YML, missing and invalid-first precedence through effective idle TTL, with a registered-session control.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-003": {
+    "rows": [
+      "I1-ENV-31"
+    ],
+    "asserts": "Exact Origin admission and suffix refusal on a verified loopback socket with explicit HTTP headers.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-004": {
+    "rows": [
+      "I1-ENV-68"
+    ],
+    "asserts": "Generated HS256 bearer admitted only when configured, and expired bearer refused with 401.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-005": {
+    "rows": [
+      "I1-ENV-59",
+      "I1-ENV-89",
+      "I1-ENV-96"
+    ],
+    "asserts": "Startup announces the default poll and cleanup values and both configured floors.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-006": {
+    "rows": [
+      "I1-ENV-62"
+    ],
+    "asserts": "Reaper startup mode normalization, fallback and off. Warn retains an expired PID-less record in HTTP and on disk; enforce removes it.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-007": {
+    "rows": [
+      "I1-ENV-15",
+      "I1-ENV-25",
+      "I1-ENV-43",
+      "I1-ENV-70",
+      "I1-FILE-3",
+      "I1-FILE-36"
+    ],
+    "asserts": "CT-INS-10 data control. Explicit bind and port win over legacy settings, custom and OS-default identity appear in meta, and startup publishes a complete state claim.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-ENV-15 — The launcher forces TELEPTY_BIND to 127.0.0.1, precluding an independent HOST fallback probe.",
+      "[fixture] I1-ENV-25 — The launcher forces TELEPTY_PORT=0, precluding a PORT-only ephemeral fixture.",
+      "[second-machine] I1-ENV-43 — Automatic tailnet binding requires a tailnet address outside the loopback-only fixture.",
+      "[class-d] I1-FILE-3 — State reuse by restart and upgrade belongs to the lifecycle matrix."
+    ]
+  },
+  "CT-W3H-008": {
+    "rows": [
+      "I1-ENV-1",
+      "I1-FILE-20"
+    ],
+    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-FILE-20 — Dedicated probes for lock ticket transitions and a durable handoff settlement still need an authored contention and strict handoff fixture."
+    ]
+  },
+  "CT-W3H-009": {
+    "rows": [
+      "I1-ENV-36",
+      "I1-FILE-6"
+    ],
+    "asserts": "CT-INS-10 data control. Hash-only and four-character preview modes, private permissions, exact rotated row, active-only query and viewer-input audit.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-010": {
+    "rows": [
+      "I1-CONFIG-15",
+      "I1-FILE-9"
+    ],
+    "asserts": "CT-INS-10 data control. Absent and malformed peer state, exact public projection, credential omission and byte preservation.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CONFIG-15, I1-FILE-9 — Durable broker peer creation still needs a broker fixture.",
+      "[second-machine] I1-CONFIG-15, I1-FILE-9 — SSH peer creation needs an SSH server."
+    ]
+  },
+  "CT-W3H-011": {
+    "rows": [
+      "I1-ENV-99",
+      "I1-FILE-13",
+      "I1-FILE-25"
+    ],
+    "asserts": "CT-INS-10 data control. User-file staging, delivery and pruning, deliberate context refusal and publication, and handoff stdin preservation.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[second-machine] I1-FILE-13 — SSH reference transfer needs an SSH server."
+    ]
+  },
+  "CT-W3H-012": {
+    "rows": [
+      "I1-ENV-56"
+    ],
+    "asserts": "Multicast refuses above default, floor and configured caps with exact count, code and error.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-013": {
+    "rows": [
+      "I1-ENV-123",
+      "I1-FILE-16",
+      "I1-FILE-17",
+      "I1-FILE-18",
+      "I1-FILE-19"
+    ],
+    "asserts": "CT-INS-10 data control. Lock relocation, populated migration and indexes, interrupted publication recovery and conflict refusal, confined export and clean fact checkpoint.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-014": {
+    "rows": [
+      "I1-FILE-15"
+    ],
+    "asserts": "CT-INS-10 data control. Restored TTL and metadata survive another registration, which commits a private new snapshot without storing the bearer.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-015": {
+    "rows": [
+      "I1-CONFIG-16",
+      "I1-FILE-22"
+    ],
+    "asserts": "CT-INS-10 and CT-AC-1 tag data controls. Missing, corrupt and old licences refuse, while pro in grace and team reach safe SSH validation. Licence bytes are preserved.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[second-machine] I1-CONFIG-16, I1-FILE-22 — A successful entitled SSH operation needs an SSH server."
+    ]
+  },
+  "CT-W3H-016": {
+    "rows": [
+      "I1-FILE-27"
+    ],
+    "asserts": "Bundled snippets match all three tag blob hashes and the complete JSON lines.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-017": {
+    "rows": [
+      "I1-ENV-42",
+      "I1-ENV-95"
+    ],
+    "asserts": "A wrapped fixture child observes availability, session ID and a credential origin matching its local daemon.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-ENV-95 — Explicit mismatched origin and absence need a separate verified two-endpoint carrier probe."
+    ]
+  },
+  "CT-W3H-018": {
+    "rows": [
+      "I1-ENV-110"
+    ],
+    "asserts": "Default and off gate responses and CR frames for a legacy owner. Extends WX-5 in CT-I2-30 with the forced mailbox 500 content type and HTML title.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-019": {
+    "rows": [
+      "I1-ENV-2"
+    ],
+    "asserts": "Default sender refusal, admission after configuring the sender, and whitespace-only fail-open, all checked at the receiver.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-020": {
+    "rows": [
+      "I1-FILE-21"
+    ],
+    "asserts": "Startup quarantines a seeded previous-bridge row under the bridge subtree while the daemon mailbox stays empty.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-021": {
+    "rows": [
+      "I1-ENV-59",
+      "I1-ENV-89",
+      "I1-ENV-96"
+    ],
+    "asserts": "Seeded ownerless record reports stale or disconnected according to thresholds and is removed from HTTP and disk when eligible.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W3H-022": {
+    "rows": [
+      "I1-FILE-12"
+    ],
+    "asserts": "CT-INS-10 data control. Forwarding between verified fixtures writes the exact outbound receipt to a private file; lookup reads it back.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-FILE-12 — Strict-effect and broker receipts share the directory but require their own wire controls."
+    ]
+  },
+  "CT-W3H-023": {
+    "rows": [
+      "I1-FILE-5"
+    ],
+    "asserts": "A fixture child's natural nonzero exit produces an exact bridge death log and retires the session.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[class-d] I1-FILE-5 — The daemon restart log requires an actual lifecycle restart or repair branch."
+    ]
+  },
+  "CT-W3H-024": {
+    "rows": [
+      "I1-ENV-28"
+    ],
+    "asserts": "CT-RM-1 tag control. Unset, empty and nonempty values preserve normalized startup stdout, verified identity and successful CLI readiness.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-ENV-28 — The fixture needs a bounded daemon stderr getter for the exact nonempty-only warning.",
+      "[candidate-only] I1-ENV-28 — CT-RM-1 compares the changed build after removing only the approved warning line."
+    ]
+  },
+  "CT-W3H-025": {
+    "rows": [
+      "I1-ENV-10",
+      "I1-ENV-11",
+      "I1-ENV-12"
+    ],
+    "asserts": "CT-RM-2 tag control. Pending report summaries use default limits, honor configured limits, floor zero and disappear when query summaries are switched off.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[candidate-only] I1-ENV-10, I1-ENV-11, I1-ENV-12 — CT-RM-2 checks that removed overrides no longer affect the default summary."
+    ]
+  },
+  "CT-W3H-026": {
+    "rows": [
+      "I1-ENV-40",
+      "I1-ENV-52"
+    ],
+    "asserts": "CT-RM-2 tag control. Mailbox silence emits a durable nonterminal observation at the default and shortened thresholds. Source push is suppressed by default and enabled only by the override.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[candidate-only] I1-ENV-40, I1-ENV-52 — CT-RM-2 checks the default observation threshold and push disposition on the changed build."
+    ]
+  },
+  "CT-W3H-027": {
+    "rows": [
+      "I1-ENV-41"
+    ],
+    "asserts": "CT-RM-2 tag control. With submit expected, an owner ready frame defers the nonterminal observation to the default or configured dwell floor.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[candidate-only] I1-ENV-41 — CT-RM-2 checks the default ready dwell after the override is removed."
+    ]
+  }
+}

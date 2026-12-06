@@ -1,0 +1,290 @@
+{
+  "CT-W5A-001": {
+    "rows": [
+      "I1-CLI-8",
+      "I1-CLI-9",
+      "I1-CLI-176",
+      "I1-CLI-177",
+      "I1-CLI-178",
+      "I1-FILE-24"
+    ],
+    "asserts": "Local profile mint binds generation to the private token and verifier, prints one JSON line, refuses overwrite and generation zero, and reports an absent policy.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W5A-002": {
+    "rows": [
+      "I1-CLI-9",
+      "I1-CLI-179",
+      "I1-ENV-50",
+      "I1-CONFIG-4",
+      "I1-CONFIG-6",
+      "I1-FILE-24"
+    ],
+    "asserts": "Explicit profile file, nonempty environment override and unset or empty environment fallback. Scoped meta, entry validation and revocation.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W5A-003": {
+    "rows": [
+      "I1-ENV-113",
+      "I1-CONFIG-3",
+      "I1-CONFIG-7",
+      "I1-FILE-24"
+    ],
+    "asserts": "Unset or empty environment falls back to config. Nonempty override selects a different supervision audience. Both sources preserve host authentication and allow signed owner registration.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W5A-004": {
+    "rows": [
+      "I1-ENV-79",
+      "I1-ENV-81",
+      "I1-CONFIG-7",
+      "I1-FILE-24"
+    ],
+    "asserts": "Strict rejects the host token, authenticates an operator, denies replay, missing grants and default-authority registration, and pins absent legacy challenge routes.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-ENV-79, I1-ENV-81 — An invalid mode or missing strict trust file aborts startup before listening. These arms need a negative-boot observation interface."
+    ]
+  },
+  "CT-W5A-005": {
+    "rows": [
+      "I1-ENV-53",
+      "I1-ENV-58",
+      "I1-ENV-78",
+      "I1-CONFIG-8",
+      "I1-CONFIG-22",
+      "I1-FILE-24"
+    ],
+    "asserts": "Local allow-check pins strict selection, the exact cooperative opt-in, one-at-a-time handoff document validation, and absence of registration.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-ENV-53, I1-ENV-58, I1-ENV-78, I1-CONFIG-22 — Live strict cooperative handoff adoption requires CLI admission on a strictly verified fixture. The fixture currently prohibits strict CLI launches."
+    ]
+  },
+  "CT-W5A-006": {
+    "rows": [
+      "I1-CLI-74",
+      "I1-CLI-75",
+      "I1-CLI-76",
+      "I1-CLI-77",
+      "I1-CLI-78",
+      "I1-CLI-79",
+      "I1-CLI-229",
+      "I1-CLI-230",
+      "I1-CLI-231",
+      "I1-CLI-232",
+      "I1-CLI-233",
+      "I1-CLI-234",
+      "I1-CLI-235",
+      "I1-CLI-236",
+      "I1-CONFIG-8",
+      "I1-FILE-24"
+    ],
+    "asserts": "Exact CLI usage, valid private configuration through the legacy challenge refusal, and client schema refusal.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] Signed effects, receipts, readiness, and observer success need strict fixture CLI admission with validation of the configured daemon URL and session target."
+    ]
+  },
+  "CT-W5A-007": {
+    "rows": [
+      "I1-CLI-10",
+      "I1-CLI-165",
+      "I1-CLI-166",
+      "I1-CLI-254"
+    ],
+    "asserts": "Protected-target approval challenge emits the ten-key document, including the digest of literal flag-like payload tokens, and exact CLI refusals.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W5A-008": {
+    "rows": [
+      "I1-CLI-80",
+      "I1-CLI-81",
+      "I1-CLI-82",
+      "I1-CLI-83",
+      "I1-CLI-84",
+      "I1-CLI-85",
+      "I1-CLI-86",
+      "I1-CLI-237",
+      "I1-CLI-238",
+      "I1-CLI-239",
+      "I1-CLI-240"
+    ],
+    "asserts": "Broker source verbs print exact usage and return fixed command-specific diagnostics for an existing config missing required key configuration.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W5A-009": {
+    "rows": [
+      "I1-CLI-87",
+      "I1-CLI-88",
+      "I1-CLI-241",
+      "I1-CONFIG-9",
+      "I1-CONFIG-10",
+      "I1-CONFIG-11",
+      "I1-CONFIG-12",
+      "I1-CONFIG-13",
+      "I1-FILE-24"
+    ],
+    "asserts": "Accept a loopback broker and connect a relay through its signed stream, verify disconnection, and require each safe one-field invalid config to exit before announcing startup.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CONFIG-11, I1-CONFIG-12, I1-CONFIG-13 — Signed local delivery, live reconnect after a dropped stream, and observed discovery advertisements remain unmeasured.",
+      "[policy] I1-CONFIG-10 — Foreground test brokers must bind exactly 127.0.0.1:0 without TLS. Non-loopback and other listen forms are outside fixture admission."
+    ]
+  },
+  "CT-W5A-010": {
+    "rows": [
+      "I1-ENV-90",
+      "I1-ENV-91",
+      "I1-ENV-92",
+      "I1-ENV-137",
+      "I1-FILE-23",
+      "I1-FILE-38"
+    ],
+    "asserts": "Exact 1 opt-in and its allow-check refusal. Measure initial child credential publication, TMPDIR layout, binding, and owned exit cleanup.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[class-d] I1-FILE-23 — Re-registration after a daemon loss without its prior session state requires a daemon replacement to exercise running-child credential rotation.",
+      "[other-os] I1-ENV-90, I1-ENV-91, I1-ENV-92, I1-FILE-23 — The publication backend is Linux-only. This case needs native runners to record the platform refusal."
+    ]
+  },
+  "CT-W5A-011": {
+    "rows": [
+      "I1-ENV-67"
+    ],
+    "asserts": "An inert PTY frame maps each recognized profile to its provider and version and reports permission/trust without an available action. Unset and unknown values leave the provider absent.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[person] I1-ENV-67 — Native interaction on real supported Claude and Codex screens and user selection from those screens require the corresponding real CLI and terminal."
+    ]
+  },
+  "CT-W5A-012": {
+    "rows": [
+      "I1-CLI-80",
+      "I1-CLI-81",
+      "I1-CLI-82",
+      "I1-CLI-83",
+      "I1-CLI-84",
+      "I1-CLI-85",
+      "I1-CLI-86",
+      "I1-CLI-87",
+      "I1-CLI-237",
+      "I1-CLI-238",
+      "I1-CLI-239",
+      "I1-CLI-240",
+      "I1-CLI-241",
+      "I1-CONFIG-9",
+      "I1-CONFIG-10",
+      "I1-FILE-7",
+      "I1-FILE-24"
+    ],
+    "asserts": "Verified loopback broker and signed source results, including durable offline receipt. Private audit output and graceful flush rotate at the default size and leave an unsafe rotation and its target untouched.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[policy] I1-CONFIG-10, I1-FILE-24 — The fixture admits no TLS block. TLS key and certificate reads are outside fixture admission.",
+      "[fixture] I1-CLI-80, I1-CLI-81, I1-CLI-82, I1-CLI-83, I1-CLI-84, I1-CLI-85, I1-CLI-86 — Connected-node delivery, results and live routing success are still owed."
+    ]
+  },
+  "CT-W5A-013": {
+    "rows": [
+      "I1-CLI-11",
+      "I1-CLI-162",
+      "I1-CLI-163",
+      "I1-CLI-164",
+      "I1-CLI-255",
+      "I1-CONFIG-21"
+    ],
+    "asserts": "Approval file parser, literal payload and no-enter binding, expiry, outer file and signature shape refusals, and accepted parsing through the daemon's disconnected-owner refusal.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": null,
+    "gaps": [
+      "[fixture] Pending dedicated approval-file inject admission, including a bare target and a checked proof file under the fixture state directory.",
+      "[fixture] Successful owner delivery and cryptographic signature rejection on a live enrolled owner need a protected wrapped-owner fixture."
+    ]
+  },
+  "CT-W5A-014": {
+    "rows": [
+      "I1-ENV-80"
+    ],
+    "asserts": "With replay capacity 2, the boot proof and one new proof fill the map. Repeat returns replay and a distinct valid proof returns capacity exhausted. Public health still answers.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": null,
+    "gaps": [
+      "[fixture] Pending the checked strict-fixture replayCapacity option."
+    ]
+  },
+  "CT-W5A-015": {
+    "rows": [
+      "I1-ENV-138",
+      "I1-ENV-139"
+    ],
+    "asserts": "The credential wrapper publishes and removes its private channel under TMP or TEMP when higher-priority roots are unset.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0"
+    ],
+    "implementation": null,
+    "gaps": [
+      "[fixture] Pending the checked fixture tempVariable option for TMP and TEMP."
+    ]
+  }
+}

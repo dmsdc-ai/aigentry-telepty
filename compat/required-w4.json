@@ -1,0 +1,187 @@
+{
+  "CT-W4-001": {
+    "rows": [
+      "I1-CLI-71",
+      "I1-CLI-224",
+      "I1-CLI-225"
+    ],
+    "asserts": "Exact connect-http usage refusal, explicit and default registration, metadata admission with a shared environment token and name fallback on refusal, persisted token fields and peers.json mode under umask 077.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[policy] I1-CLI-71 — Bare HOST uses port 3848. The offline fixture guard requires a suite-owned ephemeral port and excludes 3848."
+    ]
+  },
+  "CT-W4-002": {
+    "rows": [
+      "I1-CLI-72",
+      "I1-CLI-89",
+      "I1-CLI-90",
+      "I1-CLI-226",
+      "I1-CLI-242"
+    ],
+    "asserts": "Exact disconnect usage and named refusal, zero count for --all, HTTP peer listing and token marker, forwarding with the retained token and grant after disconnect, and removal followed by an empty daemon peer view.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CLI-72, I1-CLI-89, I1-CLI-90, I1-CLI-226, I1-CLI-242 — The CLI guard must admit the single fixed saved SSH record for offline listing, disconnect and removal."
+    ]
+  },
+  "CT-W4-003": {
+    "rows": [
+      "I1-CLI-73",
+      "I1-CLI-227",
+      "I1-CLI-228"
+    ],
+    "asserts": "A fake tailscale provider pins text and JSON output, identical projected JSON with and without an accepted --refresh flag, candidate filtering, provider failure and lack of enrollment.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[policy] I1-CLI-227 — Each public CLI invocation constructs a fresh discovery cache. Directly exercising cache invalidation would require importing a product module, which the compatibility brief prohibits."
+    ]
+  },
+  "CT-W4-004": {
+    "rows": [
+      "I1-CONFIG-19",
+      "I1-CLI-271"
+    ],
+    "asserts": "Session info routes a duplicate ID to the explicitly selected peer name or loopback endpoint and emits the exact ambiguous-session JSON refusal, stderr and exit.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[fixture] I1-CONFIG-19 — The CLI guard needs fixture-enrolled dnsName and magicDnsName aliases with verified endpoints.",
+      "[fixture] I1-CONFIG-19, I1-CLI-271 — The ambiguous-peer refusal needs two fixture-enrolled records with a colliding alias.",
+      "[fixture] I1-CLI-271 — The file-token unregistered-host exception is only implemented for inject, which has a human-only catch. The JSON control needs session info or read-screen admitted for the same fixed unregistered host."
+    ]
+  },
+  "CT-W4-005": {
+    "rows": [
+      "I1-CLI-276"
+    ],
+    "asserts": "Exact incomplete list output when the environment credential is refused despite a valid saved peer token, successful listing when the peer accepts the environment credential despite an invalid saved token, and local discovery refusal with a surviving daemon.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W4-006": {
+    "rows": [
+      "I1-CONFIG-20",
+      "I1-HTTP-79"
+    ],
+    "asserts": "Exact unknown-peer and forwarding-grant errors for the absent grant, each missing leaf, malformed values and UTF-8 byte overflow, plus admission at every inclusive lower bound.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W4-007": {
+    "rows": [
+      "I1-CONFIG-20",
+      "I1-HTTP-79"
+    ],
+    "asserts": "An allowed forward at the payload limit writes one mailbox row; accepted replay returns the same receipt, changed payload conflicts, and a fresh key exceeds budget.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W4-008": {
+    "rows": [
+      "I1-HTTP-79"
+    ],
+    "asserts": "Exact terminal receipts and identical replay for remote missing session, epoch mismatch and bad credential, with the grant at the inclusive upper limits.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W4-009": {
+    "rows": [
+      "I1-HTTP-79"
+    ],
+    "asserts": "A held receiver request permits a pending replay. A negative delivery response produces remote 502 and outbound outcome_unknown, which replays as 202 without a second receiver write. A separate transport deadline produces the exact PEER_OUTCOME_UNKNOWN replay.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": []
+  },
+  "CT-W4-010": {
+    "rows": [
+      "I1-CONFIG-14",
+      "I1-FILE-10"
+    ],
+    "asserts": "CT-RM-3 tag control. A saved legacy configuration alone makes zero directory requests. Enrollment reads the configured URL and bearer, adds the unique directory session to human and JSON lists and exact and prefix lookup, and preserves both files and the local HTTP list.",
+    "runtimeCells": [
+      "linux/node20",
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0",
+      "windows/node20",
+      "windows/node26.13.0"
+    ],
+    "implementation": "tag-wire",
+    "gaps": [
+      "[policy] I1-CONFIG-14, I1-FILE-10 — The old configuration writer has no public caller on the tag. The compatibility brief prohibits importing product modules, so the public read path uses a constructed file.",
+      "[candidate-only] I1-CONFIG-14, I1-FILE-10 — CT-RM-3 changed-build comparison requires directory queries and directory-only lookup to disappear while existing configuration and surviving peer paths are preserved."
+    ]
+  }
+}
