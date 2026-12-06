@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -50,6 +51,19 @@ export const strictCliCommands = ['client-profile', 'approval-challenge', 'broke
 const bare = value => typeof value === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/.test(value);
 const exact = (args, shape) => args.length === shape.length &&
   shape.every((word, i) => word === null ? typeof args[i] === 'string' && args[i].length > 0 : args[i] === word);
+const strictTarget = 'w5a-target';
+export const handoffArgv = Object.freeze(['allow', '--id', strictTarget, '--', process.execPath, '-e', [
+  "const fs = require('node:fs');",
+  "const file = require('node:path').join(process.env.HOME, 'handoff-witness');",
+  "fs.writeFileSync(file + '.tmp', process.env.TELEPTY_SESSION_TOKEN, { mode: 0o600, flag: 'wx' });",
+  "fs.renameSync(file + '.tmp', file);",
+  "process.stdin.setRawMode(true);",
+  "const flags = fs.constants.O_APPEND | fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW;",
+  "process.stdin.on('data', bytes => { fs.appendFileSync(file + '.input', bytes, { mode: 0o600, flag: flags }); process.stdout.write('> '); });",
+  "process.stdout.write('> ');",
+  'process.stdin.resume();',
+  'setInterval(() => {}, 1000);',
+].join('\n')]);
 
 export function checkedStateFile(state, file, { output = false } = {}) {
   assert(typeof file === 'string' && path.isAbsolute(file) && path.normalize(file) === file &&
@@ -59,6 +73,45 @@ export function checkedStateFile(state, file, { output = false } = {}) {
   if (output && !stat) return file;
   assert(stat?.isFile() && stat.nlink === 1 && fs.realpathSync(file) === file, 'Fixture file was redirected');
   return file;
+}
+
+export function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+}
+
+export function strictOperator(state, registerSecret, grants) {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const audience = 'compat-fixture';
+  const identity = { principal_id: 'fixture-operator', key_id: 'fixture-operator-key', audience };
+  const publicPem = registerSecret(publicKey.export({ type: 'spki', format: 'pem' }));
+  function write(leaf, bytes) {
+    const file = checkedStateFile(state, path.join(state, leaf), { output: true });
+    fs.writeFileSync(file, bytes, { mode: 0o600, flag: 'wx' });
+    return file;
+  }
+  const keyFile = write('strict-operator.pem', registerSecret(privateKey.export({ type: 'pkcs8', format: 'pem' })));
+  const trust = { schema: 'telepty.principals/v1', audience, keys: [{
+    principal_id: identity.principal_id, key_id: identity.key_id, public_key_spki: publicPem,
+    authority: 'operator', grants: [{ action: 'daemon.inspect', targets: ['daemon'] }, ...grants],
+  }] };
+  const trustFile = write('strict-operator-trust.json', JSON.stringify(trust));
+  function assertion(challenge, route, action, { body, epoch, transport = 'http' } = {}) {
+    const issued = Math.floor(Date.now() / 1000);
+    const proof = canonical({ v: 1, ...identity, challenge, target: route, action, transport,
+      method: transport === 'websocket' || body === undefined ? 'GET' : 'POST',
+      body_sha256: createHash('sha256').update(body === undefined ? '' : canonical(body)).digest('hex'),
+      ...(epoch === undefined ? {} : { session_epoch: epoch }),
+      nonce: registerSecret(randomBytes(24).toString('base64url')), issued_at: issued, expires_at: issued + 60 });
+    const signature = sign(null, Buffer.from('telepty.principal-assertion/v1\n' + proof), privateKey);
+    return registerSecret('v1.' + Buffer.from(proof).toString('base64url') + '.' + signature.toString('base64url'));
+  }
+  const localPrincipal = Object.freeze({ ...identity, private_key_path: keyFile });
+  return { trustFile, assertion, localPrincipal,
+    writeClient: origin => write('strict-operator-client.json', JSON.stringify({
+      schema: 'telepty.principal-client/v1', daemon_url: origin, ...localPrincipal,
+    })) };
 }
 
 // Mirrors the tag dispatcher (src/cli/external-approval.js:12–21).
@@ -100,7 +153,8 @@ export function admitApproval(command, args, state) {
   if (command === 'inject') checkedStateFile(state, file);
 }
 
-export function admitStrictCli([command, ...args], { state, localOrigin, env, checkBroker, tempVariable, registerFields }) {
+export function admitStrictCli([command, ...args], { state, localOrigin, env, checkBroker, tempVariable, registerFields,
+  strict, handoff }) {
   const file = (value, options) => checkedStateFile(state, value, options);
   const read = value => {
     const config = JSON.parse(fs.readFileSync(file(value), 'utf8'));
@@ -110,8 +164,25 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
   };
   const checkPrincipal = config => {
     assert.equal(config.daemon_url, localOrigin, 'Principal client must target its fixture daemon');
-    file(config.private_key_path);
+    const key = fs.statSync(file(config.private_key_path));
+    if (strict) assert((key.mode & 0o077) === 0 && key.size <= 16384, 'Expected a private fixture operator key');
   };
+  if (strict) {
+    assert(Object.hasOwn(principalSuffixes, command) || Object.hasOwn(brokerSuffixes, command) ||
+      ['broker-v1', 'relay-node-v1'].includes(command) || (command === 'allow' && handoff),
+    'Command is outside strict fixture admission');
+    if (handoff) {
+      assert.deepEqual([command, ...args], handoffArgv);
+      assert.equal(env.TELEPTY_COOPERATIVE_HANDOFF, '1');
+      checkPrincipal(read(env.TELEPTY_PRINCIPAL_CLIENT_FILE));
+      if (env.TELEPTY_HANDOFF_CREDENTIAL_FILE !== undefined) {
+        const credential = read(env.TELEPTY_HANDOFF_CREDENTIAL_FILE);
+        assert.equal(credential.origin, localOrigin);
+        assert.equal(credential.session_id, strictTarget);
+      }
+      return;
+    }
+  }
 
   if (command === 'client-profile') {
     // src/cli/client-profile.js:48–94 and src/principal/supervision-config.js:50–64.
@@ -153,8 +224,20 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
     const complete = exact(args, shape);
     assert(complete || exact(args, shape.slice(0, -1)));
     assert(bare(args[3]) && (!args[5] || bare(args[5])));
+    if (strict) {
+      assert(complete, 'Strict fixture requires a complete command');
+      assert.equal(args[3], strictTarget);
+    }
     checkPrincipal(read(args[1]));
-    if (complete && args[6] === '--request') read(args[7]);
+    if (complete && args[6] === '--request') {
+      const request = read(args[7]);
+      if (strict) {
+        assert.equal(request.body.expected_epoch, args[5]);
+        assert.equal(request.body.exact_target, true);
+        assert.equal(request.body.no_enter, true);
+        if (command === 'principal-bus-v1') assert.equal(request.effect, 'routed_turn');
+      }
+    }
     if (complete && args.includes('--key')) assert(bare(args.at(-1)));
   }
 
@@ -174,8 +257,14 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
       assert.equal(config.local_daemon_url, localOrigin);
       checkBroker(config.hub_url);
       assert.equal(config.principal_id, 'fixture-node');
-      assert.deepEqual(config.discovery.sessions, []);
-      if (config.local_principal !== undefined) assert.deepEqual(config.local_principal, {});
+      assert.deepEqual(config.discovery.sessions, strict ? [strictTarget] : []);
+      if (strict) {
+        assert.deepEqual(Object.keys(config.local_principal).sort(),
+          ['audience', 'key_id', 'principal_id', 'private_key_path']);
+        assert.equal(config.local_principal.audience, 'compat-fixture');
+        const localKey = fs.statSync(file(config.local_principal.private_key_path));
+        assert((localKey.mode & 0o077) === 0 && localKey.size <= 16384);
+      } else if (config.local_principal !== undefined) assert.deepEqual(config.local_principal, {});
     }
   }
 
@@ -185,10 +274,18 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
     const tail = args.slice(2);
     if (tail.includes('--request')) {
       const request = read(tail.at(-1));
-      if (command === 'broker-broadcast-v1') assert.deepEqual(request, {});
-      else if (Object.keys(request).length !== 0) {
+      if (command === 'broker-broadcast-v1') {
+        if (strict) {
+          assert.deepEqual(Object.keys(request).sort(), ['idempotency_key', 'no_enter', 'prompt', 'targets']);
+          assert.equal(request.targets.length, 1);
+          const [target] = request.targets;
+          assert(bare(target.expected_epoch));
+          assert.deepEqual(target, { node: 'fixture-node', session: strictTarget, expected_epoch: target.expected_epoch });
+        } else assert.deepEqual(request, {});
+      } else if (Object.keys(request).length !== 0) {
         assert.equal(request.target_node, 'fixture-node');
         assert.equal(request.return_session, 'w5a-target');
+        if (strict) assert(bare(request.expected_epoch));
         assert.deepEqual(Object.keys(request).sort(),
           ['expected_epoch', 'idempotency_key', 'no_enter', 'prompt', 'return_session', 'target_node']);
       }
@@ -202,7 +299,8 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
     // The checked empty configuration refuses at the missing private_key_path.
     if (Object.keys(config).length === 0) return;
     assert.equal(config.schema, 'telepty.broker-source/v1');
-    file(config.private_key_path);
+    const key = fs.statSync(file(config.private_key_path));
+    if (strict) assert((key.mode & 0o077) === 0 && key.size <= 16384, 'Expected a private fixture broker source key');
     checkBroker(config.hub_url);
   }
 }

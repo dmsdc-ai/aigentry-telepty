@@ -128,7 +128,7 @@
       "I1-ENV-1",
       "I1-FILE-20"
     ],
-    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data.",
+    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data. Contention exercises choosing and published tickets, retirement, and recovery. A strict pending handoff settles one transferred message on disk after the successor writes it.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -138,9 +138,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-FILE-20 — Dedicated probes for lock ticket transitions and a durable handoff settlement still need an authored contention and strict handoff fixture."
-    ]
+    "gaps": []
   },
   "CT-W3H-009": {
     "rows": [
@@ -175,7 +173,7 @@
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[fixture] I1-CONFIG-15, I1-FILE-9 — Durable broker peer creation still needs a broker fixture.",
+      "[policy] proposed partial hold: I1-CONFIG-15, I1-FILE-9 — Durable legacy broker enrollment exists only in the undispatched helper at cross-machine.js:629–664. The CLI and HTTP routes expose no enrollment entry. The peer-file read control remains covered.",
       "[second-machine] I1-CONFIG-15, I1-FILE-9 — SSH peer creation needs an SSH server."
     ]
   },
@@ -373,7 +371,7 @@
     "rows": [
       "I1-FILE-12"
     ],
-    "asserts": "CT-INS-10 data control. Forwarding between verified fixtures writes the exact outbound receipt to a private file; lookup reads it back.",
+    "asserts": "CT-INS-10 data control. Forwarding between verified fixtures writes the exact outbound receipt to a private file; lookup reads it back. Signed input, bus and broker requests each pair an accepted wire receipt with a private on-disk record.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -383,9 +381,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-FILE-12 — Strict-effect and broker receipts share the directory but require their own wire controls."
-    ]
+    "gaps": []
   },
   "CT-W3H-023": {
     "rows": [

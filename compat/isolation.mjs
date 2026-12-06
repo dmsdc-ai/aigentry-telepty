@@ -11,7 +11,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
-import { admitApproval, admitStrictCli, checkedStateFile, requestsApprovalFile, strictCliCommands } from './strict-cli.mjs';
+import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
+  strictOperator } from './strict-cli.mjs';
 
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
@@ -236,6 +237,29 @@ async function withCleanup(action, cleanup) {
       throw new AggregateError([failure, error], `${failure.message} | cleanup failed: ${error.message}`);
     }
   }
+}
+
+export async function usingStrict(suite, grants, action, { deliveryTimeoutMs } = {}) {
+  let operator, challenge;
+  await using(suite, { strictCli: true, strictDeliveryTimeoutMs: deliveryTimeoutMs, preparePrincipal({ state }) {
+    operator = strictOperator(state, suite.registerSecret, grants);
+    return { trustFile: operator.trustFile,
+      observeChallenge: result => { challenge = suite.registerSecret(result.json().challenge); },
+      signMeta: value => operator.assertion(value, '/api/meta', 'daemon.inspect') };
+  } }, async daemon => {
+    const origin = 'http://' + loopback + ':' + daemon.port;
+    const client = operator.writeClient(origin);
+    const request = (route, action, { body, epoch, bearer } = {}) => daemon.request(route, {
+      auth: false, method: body === undefined ? 'GET' : 'POST', body,
+      headers: { 'x-telepty-principal': operator.assertion(challenge, route, action, { body, epoch }),
+        ...(bearer === undefined ? {} : { 'x-telepty-session-token': bearer }) },
+    });
+    const websocket = (route, action, { epoch, bearer } = {}) => daemon.websocket(route, {
+      'x-telepty-principal': operator.assertion(challenge, route, action, { body: {}, epoch, transport: 'websocket' }),
+      ...(bearer === undefined ? {} : { 'x-telepty-session-token': bearer }),
+    });
+    await action(daemon, { client, origin, request, websocket, localPrincipal: operator.localPrincipal });
+  });
 }
 
 export async function register(daemon, id, options = {}) {
@@ -575,8 +599,9 @@ export function observeNegativeBoot(suite, scenario) {
 
 export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
   sharedToken, cliFileToken = false, replayCapacity, tempVariable,
-  launcher, [negativeBootScenario]: negativeBoot, standIns } = {}) {
+  strictCli = false, strictDeliveryTimeoutMs, launcher, [negativeBootScenario]: negativeBoot, standIns } = {}) {
   requireAdmittedSuite(suite);
+  assert(!strictCli || preparePrincipal, 'Strict CLI requires strict principal verification');
   if (standIns !== undefined) {
     assert(!native, 'The cmux stand-in requires the Linux container');
     assert(!offline && !negativeBoot, 'Stand-ins require a live daemon fixture');
@@ -589,6 +614,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   assert(!(offline && preparePrincipal), 'Strict principal mode requires a live fixture');
   assert(replayCapacity === undefined || (preparePrincipal && Number.isSafeInteger(replayCapacity) &&
     replayCapacity >= 2 && replayCapacity <= 65536), 'Invalid strict fixture replay capacity');
+  assert(strictDeliveryTimeoutMs === undefined || (strictCli && Number.isSafeInteger(strictDeliveryTimeoutMs) &&
+    strictDeliveryTimeoutMs > 4000 && strictDeliveryTimeoutMs < 12000), 'Invalid strict fixture delivery timeout');
   assert([undefined, 'TMP', 'TEMP'].includes(tempVariable), 'Invalid fixture temp variable');
   const root = fs.mkdtempSync(path.join(suite.root, 'fixture-'));
   const home = path.join(root, 'home');
@@ -688,6 +715,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(fs.realpathSync(trustFile), trustFile);
       assert.equal(env.TELEPTY_PRINCIPAL_MODE, 'strict');
       assert.equal(env.TELEPTY_PRINCIPAL_TRUST_FILE, trustFile);
+      assert.equal(env.TELEPTY_DELIVERY_TIMEOUT_MS,
+        strictDeliveryTimeoutMs === undefined ? undefined : String(strictDeliveryTimeoutMs));
     }
   }
   function checkPort() {
@@ -1043,13 +1072,15 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (legacyDirectory) checkLegacyDirectory(command, args, config);
   }
 
-  async function prepareCli(args, executable, promptRecovery = false) {
+  async function prepareCli(args, executable, promptRecovery = false, handoff) {
     const [command] = args;
     assert(commands.has(command) || promptRecovery && args.length === 0, 'Command outside this work package');
     if (command === 'ledger') assert.equal(args[1], 'status', 'Hosted ledger commands only read status');
     assert.equal(fs.realpathSync(suite.cli), suite.cli);
     checkPort();
-    assert(!preparePrincipal, 'Strict fixtures admit protocol probes only');
+    assert(!preparePrincipal || (strictCli && !executable && !promptRecovery),
+      'Strict fixtures require a named CLI admission');
+    if (preparePrincipal) assert.equal(readPeerConfiguration(), undefined, 'Strict CLI fixture is local only');
     assert.equal(env.TELEPTY_PORT, String(port));
     if (offline) {
       // The two versioned verbs only probe or send to the assigned loopback port.
@@ -1058,6 +1089,15 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Unexpected daemon claim in the offline fixture');
     }
     const childEnv = { ...env };
+    if (handoff) {
+      assert(strictCli);
+      for (const file of ['handoff-witness', 'handoff-witness.tmp', 'handoff-witness.input']) {
+        checkedStateFile(home, path.join(home, file), { output: true });
+      }
+      childEnv.TELEPTY_PRINCIPAL_CLIENT_FILE = handoff.client;
+      childEnv.TELEPTY_COOPERATIVE_HANDOFF = '1';
+      if (handoff.credential) childEnv.TELEPTY_HANDOFF_CREDENTIAL_FILE = handoff.credential;
+    }
     if (cliFileToken) delete childEnv.TELEPTY_AUTH_TOKEN;
     if (prepareClient) {
       const file = await prepareClient({ home, state, port, registerSecret });
@@ -1073,6 +1113,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (command === 'discover') childEnv.PATH = discoveryBin;
     await checkCliTargets(args, childEnv);
     admitStrictCli(args, { state, localOrigin: 'http://' + loopback + ':' + port, env: childEnv, tempVariable,
+      strict: Boolean(preparePrincipal), handoff: Boolean(handoff),
       registerFields, checkBroker(origin) {
         const broker = brokers.find(candidate => {
           if (candidate.closed) return false;
@@ -1084,8 +1125,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       } });
     return childEnv;
   }
-  async function startCli(args, executable) {
-    const childEnv = await prepareCli(args, executable);
+  async function startCli(args, executable, handoff) {
+    const childEnv = await prepareCli(args, executable, false, handoff);
     if (cmuxStandIn && ['allow', 'allow-create-v1', 'enable', 'wrap'].includes(args[0])) {
       cmuxStandIn.check();
       Object.assign(childEnv, cmuxStandIn.selectors);
@@ -1101,6 +1142,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     return child;
   }
   const cliStart = args => startCli(args);
+  const startStrictHandoff = (client, credential) => startCli(handoffArgv, undefined, { client, credential });
   function linkPackedBin() {
     checkHome();
     const bin = path.join(home, 'bin');
@@ -1235,8 +1277,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       env.TELEPTY_PRINCIPAL_MODE = 'strict';
       env.TELEPTY_PRINCIPAL_TRUST_FILE = trustFile;
       if (replayCapacity !== undefined) env.TELEPTY_PRINCIPAL_REPLAY_CAPACITY = String(replayCapacity);
+      if (strictDeliveryTimeoutMs !== undefined) env.TELEPTY_DELIVERY_TIMEOUT_MS = String(strictDeliveryTimeoutMs);
       assert.deepEqual(Object.keys(env).filter(name => /^(TELEPTY|AIGENTRY)_/.test(name)).sort(), [
-        'TELEPTY_AUTH_TOKEN', 'TELEPTY_BIND', 'TELEPTY_CLIENT_RESTART', 'TELEPTY_HOST', 'TELEPTY_MACHINE_ID',
+        'TELEPTY_AUTH_TOKEN', 'TELEPTY_BIND', 'TELEPTY_CLIENT_RESTART',
+        ...(strictDeliveryTimeoutMs === undefined ? [] : ['TELEPTY_DELIVERY_TIMEOUT_MS']),
+        'TELEPTY_HOST', 'TELEPTY_MACHINE_ID',
         'TELEPTY_NO_TAILNET_AUTO', 'TELEPTY_PORT', 'TELEPTY_PRINCIPAL_MODE',
         ...(replayCapacity === undefined ? [] : ['TELEPTY_PRINCIPAL_REPLAY_CAPACITY']), 'TELEPTY_PRINCIPAL_TRUST_FILE',
         'TELEPTY_SKIP_DAEMON_REPAIR',
@@ -1371,6 +1416,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       await stop(run);
     }
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
+      startStrictHandoff,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       registerDirectory, configureDiscoveryProvider,
       ...(cmuxStandIn ? { standIns: Object.freeze({ cmux: cmuxStandIn.handle }) } : {}),

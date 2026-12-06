@@ -310,8 +310,67 @@ export const casesW3H = {
         const journal = fs.readFileSync(path.join(dir, 'state.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
         assert.deepEqual(journal.map(row => [row.msg_id, row.state]), [[sent.msg_id, 'pending'], [sent.msg_id, 'acked']]);
         assert.deepEqual(reply(capture, 'mailbox/' + label + '-drained', await daemon.request(route + '/mailbox', auth)).pending, []);
+        if (custom) {
+          const { setTimeout: sleep } = await import('node:timers/promises');
+          const lock = path.join(dir, '.lock');
+          assert.deepEqual(fs.readdirSync(lock), []);
+          const owner = daemon.identity.pid;
+          const competing = process.pid + '-' + '0'.repeat(32);
+          const ticket = path.join(lock, competing);
+          fs.mkdirSync(ticket, { mode: 0o700 });
+          fs.writeFileSync(path.join(ticket, 'draft'), '1', { mode: 0o600, flag: 'wx' });
+          try {
+            for (const [state, ownNumber] of [['choosing', '1'], ['published', '2']]) {
+              if (state === 'published') fs.renameSync(path.join(ticket, 'draft'), path.join(ticket, 'number'));
+              record(capture, 'mailbox/lock-' + state + '/input', { fixture_ticket: state, number: state === 'published' ? 1 : null },
+                'constructed');
+              let settled = false;
+              const deadline = performance.now() + 2000;
+              const call = post(daemon, route + '/inject', { prompt: 'fixture contended ' + state })
+                .finally(() => { settled = true; });
+              void call.catch(() => {});
+              try {
+                let number;
+                while (number === undefined && !settled && performance.now() < deadline) {
+                  for (const name of fs.readdirSync(lock)) {
+                    if (name === competing) continue;
+                    assert.match(name, new RegExp('^' + owner + '-[a-f0-9]{32}$'));
+                    try { number = fs.readFileSync(path.join(lock, name, 'number'), 'utf8'); }
+                    catch (error) { if (error.code !== 'ENOENT') throw error; }
+                  }
+                  if (number === undefined && !settled) await sleep(5);
+                }
+                assert(number !== undefined, 'precondition: lock-ticket window missed for ' + state);
+                assert.equal(number, ownNumber);
+                const result = await call;
+                const injectId = result.json().inject_id;
+                assert.match(injectId, /^[a-f0-9-]{36}$/);
+                daemon.registerSecret(injectId);
+                assert.deepEqual(reply(capture, 'mailbox/lock-' + state + '/refusal', result, 503),
+                  { success: false, code: 'MAILBOX_ENQUEUE_FAILED', error: 'Mailbox enqueue failed.',
+                    tracking_state: 'unavailable', inject_id: injectId });
+                assert.deepEqual(fs.readdirSync(lock), [competing]);
+                record(capture, 'mailbox/lock-' + state + '/tag-ticket', { published_number: number, retired_after_refusal: true });
+              } finally {
+                await call.catch(() => {});
+              }
+            }
+          } finally {
+            fs.rmSync(ticket, { recursive: true });
+          }
+          const recovered = reply(capture, 'mailbox/lock-recovered', await post(daemon, route + '/inject',
+            { prompt: 'fixture after contention' }));
+          assert.deepEqual([recovered.success, recovered.strategy, recovered.queued, recovered.delivered],
+            [true, 'mailbox', true, false]);
+          assert.deepEqual(fs.readdirSync(lock), []);
+          const mailbox = await daemon.request(route + '/mailbox', auth);
+          assert.equal(mailbox.status, 200);
+          assert.deepEqual(mailbox.json().pending.map(row => row.payload), ['fixture after contention']);
+        }
       });
     }
+    const { measureHandoff } = await import('./strict-fixture.mjs');
+    await measureHandoff(suite, capture, 'w3h/pending-handoff', true);
   },
 
   async 'CT-W3H-009'({ suite, capture }) {
@@ -921,6 +980,9 @@ export const casesW3H = {
         assert.deepEqual(reply(capture, 'receipts/read-back', await daemon.request(lookup)), received);
       });
     });
+    const { measureBroker, measureStrictEffects } = await import('./strict-fixture.mjs');
+    await measureStrictEffects(suite, capture, 'w3h/strict-effect-receipts');
+    await measureBroker(suite, capture, 'w3h/broker-receipts', 'storage');
   },
 
   async 'CT-W3H-023'({ suite, capture }) {

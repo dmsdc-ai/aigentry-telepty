@@ -72,15 +72,13 @@
       "I1-CONFIG-22",
       "I1-FILE-24"
     ],
-    "asserts": "Local allow-check pins strict selection, the exact cooperative opt-in, one-at-a-time handoff document validation, and absence of registration.",
+    "asserts": "Local allow-check pins strict selection, the exact cooperative opt-in, one-at-a-time handoff document validation, and absence of registration. A verified strict wrapper releases its child and the successor adopts the daemon-issued epoch, bearer and generation.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] I1-ENV-53, I1-ENV-58, I1-ENV-78, I1-CONFIG-22 — Live strict cooperative handoff adoption requires CLI admission on a strictly verified fixture. The fixture currently prohibits strict CLI launches."
-    ]
+    "gaps": []
   },
   "CT-W5A-006": {
     "rows": [
@@ -101,15 +99,13 @@
       "I1-CONFIG-8",
       "I1-FILE-24"
     ],
-    "asserts": "Exact CLI usage, valid private configuration through the legacy challenge refusal, and client schema refusal.",
+    "asserts": "Exact CLI usage, valid private configuration through the legacy challenge refusal, and client schema refusal. Signed input and bus effects queue one payload each with replay and durable receipt lookup. Signed readiness and the read-only observer report the enrolled session and epoch.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[fixture] Signed effects, receipts, readiness, and observer success need strict fixture CLI admission with validation of the configured daemon URL and session target."
-    ]
+    "gaps": []
   },
   "CT-W5A-007": {
     "rows": [
@@ -160,15 +156,15 @@
       "I1-CONFIG-13",
       "I1-FILE-24"
     ],
-    "asserts": "Accept a loopback broker and connect a relay through its signed stream, verify disconnection, and require each safe one-field invalid config to exit before announcing startup.",
+    "asserts": "Accept a loopback broker and connect a relay through its signed stream, verify disconnection, and require each safe one-field invalid config to exit before announcing startup. Signed local delivery queues exact payloads before and after stream expiry and reconnection, and discovery exposes a fresh advertisement after reconnect.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0"
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[fixture] I1-CONFIG-11, I1-CONFIG-12, I1-CONFIG-13 — Signed local delivery, live reconnect after a dropped stream, and observed discovery advertisements remain unmeasured.",
-      "[policy] I1-CONFIG-10 — Foreground test brokers must bind exactly 127.0.0.1:0 without TLS. Non-loopback and other listen forms are outside fixture admission."
+      "[policy] I1-CONFIG-10 — Foreground test brokers must bind exactly 127.0.0.1:0 without TLS. Non-loopback and other listen forms are outside fixture admission.",
+      "[fixture] I1-CONFIG-12 — Reconnect after a dropped transport remains unmeasured. This case exercises reconnect after the hub's normal stream expiry."
     ]
   },
   "CT-W5A-010": {
@@ -229,15 +225,14 @@
       "I1-FILE-7",
       "I1-FILE-24"
     ],
-    "asserts": "Verified loopback broker and signed source results, including durable offline receipt. Private audit output and graceful flush rotate at the default size and leave an unsafe rotation and its target untouched.",
+    "asserts": "Verified loopback broker and signed source results, including durable offline receipt, observed discovery, accepted point delivery, reply context, live reply, and broadcast with child receipt. Private audit output and graceful flush rotate at the default size and leave an unsafe rotation and its target untouched.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0"
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[policy] I1-CONFIG-10, I1-FILE-24 — The fixture admits no TLS block. TLS key and certificate reads are outside fixture admission.",
-      "[fixture] I1-CLI-80, I1-CLI-81, I1-CLI-82, I1-CLI-83, I1-CLI-84, I1-CLI-85, I1-CLI-86 — Connected-node delivery, results and live routing success are still owed."
+      "[policy] I1-CONFIG-10, I1-FILE-24 — The fixture admits no TLS block. TLS key and certificate reads are outside fixture admission."
     ]
   },
   "CT-W5A-013": {

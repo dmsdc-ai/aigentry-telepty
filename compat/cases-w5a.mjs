@@ -465,6 +465,8 @@ export const casesW5A = {
         http(capture, 'admission/' + label + '/sessions', await daemon.request('/api/sessions'), 200, []);
       });
     }
+    const { measureHandoff } = await import('./strict-fixture.mjs');
+    await measureHandoff(suite, capture, 'w5a/handoff-live');
   },
 
   async 'CT-W5A-006'({ suite, capture }) {
@@ -495,6 +497,8 @@ export const casesW5A = {
         ['principal-observe-v1', '--config', badClient, ...flags.slice(2)], 'PRINCIPAL_CLIENT_CONFIG_INVALID');
       await daemon.verify();
     });
+    const { measureStrictEffects } = await import('./strict-fixture.mjs');
+    await measureStrictEffects(suite, capture, 'w5a/principal-live', true);
   },
 
   async 'CT-W5A-007'({ suite, capture }) {
@@ -638,6 +642,8 @@ export const casesW5A = {
       await stopBrokerProcess(broker.run);
       await daemon.verify();
     });
+    const { measureBroker } = await import('./strict-fixture.mjs');
+    await measureBroker(suite, capture, 'w5a/broker-reconnect', 'reconnect');
   },
 
   async 'CT-W5A-010'({ suite, capture }) {
@@ -794,6 +800,8 @@ export const casesW5A = {
       capture('w5a/broker-live/audit', { stdout: line({ admitted, outcomes }), stderr: '', rc: null });
       await daemon.verify();
     });
+    const { measureBroker } = await import('./strict-fixture.mjs');
+    await measureBroker(suite, capture, 'w5a/broker-routing', 'routing');
   },
   async 'CT-W5A-013'({ suite, capture }) {
     const signer = authority(suite);
