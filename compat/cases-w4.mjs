@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { register, until, using } from './isolation.mjs';
@@ -134,38 +133,6 @@ async function withHeldDelivery(peer, action) {
   }
 }
 
-// Only the CT-RM-3 legacy directory route exists on this case-owned listener.
-// The integration guard must authorize this listener and the paired file
-// snapshots before letting the CLI discover it.
-async function withLegacyDirectory(daemon, token, rows, action) {
-  const requests = [];
-  const server = createHttpServer((request, response) => {
-    const authorized = request.headers.authorization === 'Bearer ' + token;
-    requests.push({ method: request.method, path: request.url, authorized });
-    const directory = request.method === 'GET' && request.url === '/broker/sessions';
-    response.writeHead(directory ? (authorized ? 200 : 401) : 404,
-      { 'content-type': 'application/json' });
-    response.end(JSON.stringify(directory && authorized ? { sessions: rows } : { error: 'refused' }));
-  });
-  const bind = new AbortController();
-  server.listen({ host: '127.0.0.1', port: 0, signal: bind.signal });
-  try {
-    await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
-    const { address, port } = server.address();
-    assert.equal(address, '127.0.0.1');
-    assert.notEqual(port, 3848);
-    daemon.registerDirectory(server, token);
-    await action('http://127.0.0.1:' + port, requests);
-  } finally {
-    if (server.listening) {
-      const closed = once(server, 'close', { signal: AbortSignal.timeout(2000) });
-      server.close();
-      server.closeAllConnections();
-      await closed;
-    }
-    bind.abort();
-  }
-}
 
 export const casesW4 = {
   async 'CT-W4-001'({ suite, capture }) {
@@ -266,23 +233,10 @@ export const casesW4 = {
   },
 
   async 'CT-W4-003'({ suite, capture }) {
-    let provider;
-    await using(suite, { prepare({ env, home }) {
-      env.PATH = home + ':' + env.PATH;
-      provider = path.join(home, 'tailscale');
-    } }, async daemon => {
-      function installProvider(hostname) {
-        const input = {
-          BackendState: 'Running', Self: { ID: 'self' }, Peer: {
-            up: { ID: 'up', Online: true, TailscaleIPs: ['100.64.0.2'],
-              HostName: hostname, DNSName: hostname + '.fixture.invalid.' },
-            down: { ID: 'down', Online: false, TailscaleIPs: ['100.64.0.3'] },
-            outside: { ID: 'outside', Online: true, TailscaleIPs: ['192.0.2.1'] },
-          },
-        };
-        capture('w4/discovery-provider-' + hostname, { bytes: Buffer.from(JSON.stringify(input)) }, 'constructed');
-        fs.writeFileSync(provider, '#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = status ] && [ "$2" = --json ] || exit 2\n' +
-          "printf '%s\\n' '" + JSON.stringify(input) + "'\n", { mode: 0o700 });
+    await using(suite, {}, async daemon => {
+      function installProvider(sample) {
+        const input = daemon.configureDiscoveryProvider(sample);
+        capture('w4/discovery-provider-' + sample, { bytes: Buffer.from(JSON.stringify(input)) }, 'constructed');
       }
       installProvider('first');
       const human = await daemon.cli(['discover']);
@@ -302,7 +256,7 @@ export const casesW4 = {
             source: 'local_tailscale_status', sampled_at,
           }] });
       }
-      fs.writeFileSync(provider, '#!/bin/sh\nexit 2\n');
+      daemon.configureDiscoveryProvider('failure');
       const error = await daemon.cli(['discover', '--json']);
       capture('w4/discovery-unavailable', error);
       assert.equal(cliResult(error, 1), '{"status":"unavailable","reason":"provider_failed","candidates":[],"authorization":"unchanged"}\n');
@@ -521,51 +475,50 @@ export const casesW4 = {
         healthStatus: 'CONNECTED', cwd: '/fixture', active_clients: 0,
         idleSeconds: 0, createdAt: '2020-01-01T00:00:00.000Z' };
       capture('w4/rm3-directory-response', { bytes: Buffer.from(JSON.stringify({ sessions: [row] })) }, 'constructed');
-      await withLegacyDirectory(local, token, [row], async (url, requests) => {
-        const file = path.join(local.state, 'broker.json');
-        const config = JSON.stringify({ url, node, jwt: token, pin: null, accept_from: null });
-        fs.writeFileSync(file, config, { mode: 0o600 });
+      const directory = await local.registerDirectory(token, [row]);
+      const file = path.join(local.state, 'broker.json');
+      const config = JSON.stringify({ url: directory.url, node, jwt: token, pin: null, accept_from: null });
+      fs.writeFileSync(file, config, { mode: 0o600 });
 
-        const empty = await local.cli(['list', '--json']);
-        capture('w4/rm3-unenrolled-list', empty);
-        assert.equal(cliResult(empty, 0), '[]\n');
-        const humanEmpty = await local.cli(['list']);
-        capture('w4/rm3-unenrolled-human', humanEmpty);
-        assert.equal(cliResult(humanEmpty, 0), 'No active sessions found.\n');
-        const absent = await local.cli(['session', 'info', row.id, '--json']);
-        capture('w4/rm3-unenrolled-lookup', absent);
-        assert.equal(cliResult(absent, 1, "❌ Session 'w4-directory-only' was not found on any discovered host.\n"), '');
-        assert.deepEqual(requests, []);
+      const empty = await local.cli(['list', '--json']);
+      capture('w4/rm3-unenrolled-list', empty);
+      assert.equal(cliResult(empty, 0), '[]\n');
+      const humanEmpty = await local.cli(['list']);
+      capture('w4/rm3-unenrolled-human', humanEmpty);
+      assert.equal(cliResult(humanEmpty, 0), 'No active sessions found.\n');
+      const absent = await local.cli(['session', 'info', row.id, '--json']);
+      capture('w4/rm3-unenrolled-lookup', absent);
+      assert.equal(cliResult(absent, 1, "❌ Session 'w4-directory-only' was not found on any discovered host.\n"), '');
+      assert.deepEqual(directory.requests, []);
 
-        const peers = JSON.stringify({ peers: { [node]: { transport: 'broker', node, machineId: node } } });
-        fs.writeFileSync(peerFile(local), peers, { mode: 0o600 });
-        const list = await local.cli(['list', '--json']);
-        capture('w4/rm3-enrolled-list', list);
-        const resolved = { ...row, peerName: node };
-        assert.equal(cliResult(list, 0),
-          JSON.stringify([{ ...resolved, idle_seconds: 0, owner_alive: null, pty_alive: null }], null, 2) + '\n');
+      const peers = directory.peerSnapshot;
+      fs.writeFileSync(peerFile(local), peers, { mode: 0o600 });
+      const list = await local.cli(['list', '--json']);
+      capture('w4/rm3-enrolled-list', list);
+      const resolved = { ...row, peerName: node };
+      assert.equal(cliResult(list, 0),
+        JSON.stringify([{ ...resolved, idle_seconds: 0, owner_alive: null, pty_alive: null }], null, 2) + '\n');
 
-        const human = await local.cli(['list']);
-        capture('w4/rm3-enrolled-human', human);
-        assert.equal(cliResult(human, 0), '\x1b[1mActive Sessions:\x1b[0m\n' +
-          '  - ID: \x1b[36mw4-directory-only\x1b[0m\n    Host: w4directory\n    Command: fixture\n' +
-          '    Status: CONNECTED\n    Activity observation: \x1b[90mno activity observation\x1b[0m\n' +
-          '    Terminal: unknown\n    CWD: /fixture\n    Clients: 0\n    Started: ' +
-          new Date(row.createdAt).toLocaleString('en-US', { timeZone: 'UTC' }) + '\n\n');
-        for (const [label, ref] of [['exact', row.id], ['prefix', 'w4-directory']]) {
-          const found = await local.cli(['session', 'info', ref, '--json']);
-          capture('w4/rm3-enrolled-' + label, found);
-          assert.equal(cliResult(found, 0), JSON.stringify(resolved, null, 2) + '\n');
-        }
-        const expectedQuery = { method: 'GET', path: '/broker/sessions', authorized: true };
-        assert.deepEqual(requests, Array.from({ length: 4 }, () => expectedQuery));
-        capture('w4/rm3-receiver-checks', { transport: 'http', bytes: Buffer.from(JSON.stringify(requests)) });
-        const http = await local.request('/api/sessions');
-        capture('w4/rm3-local-http-list', http);
-        assert.deepEqual(httpJson(http, 200), []);
-        assert.equal(digest(fs.readFileSync(file)), digest(config));
-        assert.equal(fs.readFileSync(peerFile(local), 'utf8'), peers);
-      });
+      const human = await local.cli(['list']);
+      capture('w4/rm3-enrolled-human', human);
+      assert.equal(cliResult(human, 0), '\x1b[1mActive Sessions:\x1b[0m\n' +
+        '  - ID: \x1b[36mw4-directory-only\x1b[0m\n    Host: w4directory\n    Command: fixture\n' +
+        '    Status: CONNECTED\n    Activity observation: \x1b[90mno activity observation\x1b[0m\n' +
+        '    Terminal: unknown\n    CWD: /fixture\n    Clients: 0\n    Started: ' +
+        new Date(row.createdAt).toLocaleString('en-US', { timeZone: 'UTC' }) + '\n\n');
+      for (const [label, ref] of [['exact', row.id], ['prefix', 'w4-directory']]) {
+        const found = await local.cli(['session', 'info', ref, '--json']);
+        capture('w4/rm3-enrolled-' + label, found);
+        assert.equal(cliResult(found, 0), JSON.stringify(resolved, null, 2) + '\n');
+      }
+      const expectedQuery = { method: 'GET', path: '/broker/sessions', authorized: true };
+      assert.deepEqual(directory.requests, Array.from({ length: 4 }, () => expectedQuery));
+      capture('w4/rm3-receiver-checks', { transport: 'http', bytes: Buffer.from(JSON.stringify(directory.requests)) });
+      const http = await local.request('/api/sessions');
+      capture('w4/rm3-local-http-list', http);
+      assert.deepEqual(httpJson(http, 200), []);
+      assert.equal(digest(fs.readFileSync(file)), digest(config));
+      assert.equal(fs.readFileSync(peerFile(local), 'utf8'), peers);
     });
   },
 };

@@ -1,6 +1,6 @@
 # Telepty 0.11.4 compatibility
 
-This package adds baseline assertions for the fixed cases and waves W0, W1 and W2 of Part A. The subject is tag `v0.11.4` at `60c5a8be669127977acd74bd1dea618d37882fce`. The compatibility runner uses the CLI, HTTP, WebSocket, MCP and files in a private fixture. It loads the packaged `ws` client and the existing TypeScript dev dependency for the bound consumer replays.
+This package measures the fixed cases and waves W0 through W5 of Part A, including the W3 data controls. The subject is tag `v0.11.4` at `60c5a8be669127977acd74bd1dea618d37882fce`. The compatibility runner uses the CLI, HTTP, WebSocket, MCP and files in a private fixture. It loads the packaged `ws` client and the existing TypeScript dev dependency for the bound consumer replays.
 
 ## Isolation
 
@@ -11,6 +11,30 @@ Each fixture receives a separate home, `.telepty` directory, working directory, 
 The boot probes use a separate daemon-free fixture and a non-default port. Before either versioned verb can contact that port, the runner checks that no TCP listener uses it. The class-D IDs in `required.json` are placeholders. Selecting one fails with “disposable OS instance only” before it can execute. They remain disabled in this runner even inside Docker.
 
 W2C's `kill`, `clean` and native `delete` controls target case-owned child handles or PTYs spawned through the same fixture daemon. The tag can escalate by numeric PID after a delay. PID reuse within the container remains possible during that interval. The cases close their fixture daemons before returning, including on failure.
+
+### W3 through W5 fixture admissions
+
+| Admission | Rule |
+| --- | --- |
+| connect-http | Bare usage or an exact numeric address of another verified loopback fixture. Explicit enrollment requires the fixed peer name and that fixture's token. |
+| peers and disconnect | Fixed display, removal and disconnect arguments on the exact registered HTTP snapshot and forwarding grant. Bare disconnect checks usage with an empty enrollment. |
+| Saved SSH peer record | Only the exact sshfixture record with the synthetic -invalid target and fixed timestamp. The permitted display, named or all disconnect, and removal commands start with an empty process-local SSH connection map. |
+| usePeer forwarding and second peer | The forwarding option requires the exact W4 disconnect grant. Append adds only fixtureother as the second record after fixturepeer. Every HTTP endpoint is another verified loopback fixture. |
+| Peer aliases and read-screen refusal | Only the three W4 alias spellings in verified peer records, or the exact file-token unregistered-host read-screen command with an absent peers file. |
+| discover | A CLI-only PATH contains one fixture-generated tailscale executable. The runner checks the canonical path, executable mode and exact script bytes. The daemon keeps its fixed system PATH. |
+| Legacy broker directory | The fixture creates and closes the loopback listener. It serves only the frozen W4 row with remote set to true. The canonical broker config and optional peer file match the fixture snapshots for that name and endpoint. |
+| client-profile | Exact mint and check forms with canonical fixture state paths. Mint checks the output parent and leaf. |
+| Approval commands | Plain session IDs, tag-compatible option parsing and a checked fixture state proof file for inject. |
+| Principal commands | Exact bus, input, receipt, readiness and observer forms with a fixture daemon origin and checked state files. |
+| Broker source commands | Exact discovery, inject, receipt, broadcast and reply forms. Valid configs point to a verified broker child owned by the fixture. The fixed empty-config controls exercise a local refusal. |
+| broker-v1 and relay-node-v1 | Checked local configs and keys. A hub listens only on 127.0.0.1 with an ephemeral port and no listener TLS. The wrong-schema control keeps the same confinement checks. A relay uses its fixture's verified daemon and broker origins. |
+| assertBrokerListener | The exported helper checks the tracked broker child, its original PID start tick and ownership of the IPv4 loopback socket inode. It excludes 3848 and the fixture daemon's port. |
+| allow-check and W5 wrappers | Exact reviewed W5 command forms and executable arguments, checked client and handoff files, and a fixture-local client origin. |
+| Strict replay capacity and temp precedence | The replay override accepts only strict fixtures and integers from 2 through 65536. Temp precedence clears only the higher-priority names for the selected arm and keeps the remaining variables in fixture storage. |
+| Empty-argv PTY | TELEPTY_TEST_TRIGGER_PROMPT_EIO_ONCE is set to 1 only for the bounded, output-only CLI PTY. The case receives no input handle and teardown closes its PTY. |
+| Daemon stderr | A bounded, read-only view passes through the evidence scrubber. |
+
+Prepare hooks may set only the environment names exercised by these fixtures. Path overrides stay below fixture HOME, and proxy and loader overrides are refused.
 
 ## Run a disposable container in CI
 

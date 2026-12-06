@@ -47,7 +47,7 @@ const brokerSuffixes = {
 };
 export const strictCliCommands = ['client-profile', 'approval-challenge', 'broker-v1', 'relay-node-v1',
   ...Object.keys(principalSuffixes), ...Object.keys(brokerSuffixes)];
-const bare = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+const bare = value => typeof value === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/.test(value);
 const exact = (args, shape) => args.length === shape.length &&
   shape.every((word, i) => word === null ? typeof args[i] === 'string' && args[i].length > 0 : args[i] === word);
 
@@ -164,7 +164,7 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
     const config = read(args[1]);
     const key = fs.statSync(file(config.private_key_path));
     assert((key.mode & 0o077) === 0 && key.size <= 16384, 'Expected a private fixture broker key');
-    assert(!Object.hasOwn(config, 'tls'), 'Fixture broker forbids TLS');
+    assert(!Object.hasOwn(config.listen ?? {}, 'tls'), 'Fixture broker forbids listener TLS');
     if (command === 'broker-v1') {
       assert.deepEqual(config.listen, { host: '127.0.0.1', port: 0 });
       if (config.schema !== 'telepty.broker-hub/v1') admitWrongHubSchema(config);

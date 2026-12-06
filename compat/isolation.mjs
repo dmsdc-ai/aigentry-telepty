@@ -3,6 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -13,6 +14,34 @@ import { admitApproval, admitStrictCli, checkedStateFile, requestsApprovalFile, 
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
 const defaultPort = 3848;
+const systemPath = '/usr/bin:/bin';
+const fixturePathVariables = [
+  'AIGENTRY_MAILBOX_DIR', 'TELEPTY_TRACKED_INJECTIONS_PATH', 'TELEPTY_CLIENT_PROFILES_FILE',
+  'TELEPTY_SUPERVISION_TRUST_FILE', 'TELEPTY_PRINCIPAL_CLIENT_FILE', 'TELEPTY_HANDOFF_CREDENTIAL_FILE',
+  'TELEPTY_PRINCIPAL_TRUST_FILE',
+];
+const fixtureOverrides = [
+  ...fixturePathVariables,
+  'HOST', 'PORT', 'COLUMNS', 'LINES', 'reportTimeoutSecs',
+  'CLAUDECODE', 'CLAUDECODE_W2C', 'CODEX_CI', 'CODEX_THREAD_ID', 'W2C_KEEP',
+  'DELIBERATION_REPORT_AUTO_SUMMARY_LINES', 'DELIBERATION_REPORT_AUTO_SUMMARY_MAX_BYTES',
+  'DELIBERATION_REPORT_AUTO_SUMMARY_ON_QUERY', 'AIGENTRY_ORCHESTRATOR_SIDS',
+  'TELEPTY_ALLOWED_ORIGINS', 'TELEPTY_AUDIT_MAX_BYTES', 'TELEPTY_AUDIT_PREVIEW', 'TELEPTY_AUDIT_PREVIEW_BYTES',
+  'TELEPTY_AUTO_REPORT_IDLE_SECONDS', 'TELEPTY_AUTO_REPORT_MIN_REAL_SECONDS', 'TELEPTY_COMPLETION_UNKNOWN_PUSH',
+  'TELEPTY_COOPERATIVE_HANDOFF', 'TELEPTY_DELIVERY_TIMEOUT_MS', 'TELEPTY_FANOUT_MAX_TARGETS',
+  'TELEPTY_HEALTH_POLL_MS', 'TELEPTY_IDLE_REAPER_POLL_MS', 'TELEPTY_IDLE_TTL_MODE',
+  'TELEPTY_IDLE_UNCONFIRMED_SETTLE_SECONDS', 'TELEPTY_INTERACTION_PROFILE', 'TELEPTY_JWT_SECRET',
+  'TELEPTY_MODAL_REMEDY', 'TELEPTY_PRINCIPAL_MODE', 'TELEPTY_PRINCIPAL_REPLAY_CAPACITY',
+  'TELEPTY_SESSION_CLEANUP_SECONDS', 'TELEPTY_SESSION_CREDENTIAL_REFRESH', 'TELEPTY_SESSION_ID',
+  'TELEPTY_SESSION_ORIGIN', 'TELEPTY_SESSION_STALE_SECONDS', 'TELEPTY_SESSION_TOKEN',
+  'TELEPTY_SHARED_REF_TTL_DAYS', 'TELEPTY_SUBMIT_GATE',
+];
+const directoryName = 'w4directory';
+const directoryRow = Object.freeze({
+  id: 'w4-directory-only', host: directoryName, remote: true, command: 'fixture',
+  healthStatus: 'CONNECTED', cwd: '/fixture', active_clients: 0,
+  idleSeconds: 0, createdAt: '2020-01-01T00:00:00.000Z',
+});
 const fixtureOwners = new WeakMap();
 const brokerRuns = new WeakMap();
 const disconnectGrant = { enabled: true, operations: ['inject'], sessions: ['w4-worker'],
@@ -234,6 +263,14 @@ async function closeSocket(socket) {
   await closed;
 }
 
+async function closeDirectory(server) {
+  if (!server.listening) return;
+  const closed = once(server, 'close', { signal: AbortSignal.timeout(2000) });
+  server.close();
+  server.closeAllConnections();
+  await closed;
+}
+
 export async function usingCliPty(suite, daemon, args, use) {
   requireContainer();
   const owner = fixtureOwners.get(daemon);
@@ -292,22 +329,27 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const state = path.join(home, '.telepty');
   const cwd = path.join(root, 'work');
   const tmp = path.join(root, 'tmp');
+  const discoveryBin = path.join(home, 'discovery-bin');
+  const discoveryProvider = path.join(discoveryBin, 'tailscale');
   for (const directory of [home, state, cwd, tmp]) fs.mkdirSync(directory, { mode: 0o700 });
   const { registerSecret, registerFields, registerJson } = suite;
   const token = registerSecret(sharedToken ?? randomBytes(32).toString('hex'));
   const env = {
+    __proto__: null,
     HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: home,
-    XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: '/usr/bin:/bin',
+    XDG_STATE_HOME: home, XDG_DATA_HOME: home, XDG_CACHE_HOME: home, PATH: systemPath,
     LANG: 'C.UTF-8', TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
     TELEPTY_MACHINE_ID: 'compat-fixture', TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_AUTH_TOKEN: token, TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1',
     TELEPTY_PORT: '0',
   };
+  const allowedEnvironment = new Set([...Object.keys(env), ...fixtureOverrides]);
   const children = [];
   const brokers = [];
   const peers = new Map();
   const aliases = new Set();
   let peerConfiguration;
   let directory;
+  let discoveryScript;
   const sockets = [];
   suite.fixtures.set(root, null);
   let run, port, tick, identity, principal, principalChallenge, trustFile;
@@ -318,6 +360,9 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     for (const child of children.reverse()) {
       try { await stop(child); } catch (error) { errors.push(error); }
+    }
+    if (directory) {
+      try { await closeDirectory(directory.server); } catch (error) { errors.push(error); }
     }
     if (children.every(child => child.closed)) {
       fs.rmSync(root, { recursive: true, force: true });
@@ -332,6 +377,34 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.notEqual(home, os.homedir());
     assert.notEqual(state, path.join(os.homedir(), '.telepty'));
     assert(state.startsWith(suite.root + '/'), 'Fixture state falls outside the suite directory');
+    assert.equal(Object.getPrototypeOf(env), null, 'Fixture environment must have no inherited variables');
+    for (const name of Object.keys(env)) {
+      assert(allowedEnvironment.has(name), 'Unexpected fixture environment variable: ' + name);
+    }
+    assert.equal(env.PATH, systemPath, 'Fixture PATH was redirected');
+    assert.equal(env.TELEPTY_CLIENT_RESTART, 'off');
+    assert.equal(env.TELEPTY_SKIP_DAEMON_REPAIR, '1');
+    if (env.HOST !== undefined) assert.equal(env.HOST, '127.0.0.2');
+    if (env.PORT !== undefined) assert.equal(env.PORT, '49151');
+    for (const name of fixturePathVariables) {
+      const file = env[name];
+      if (!file) continue;
+      assert(path.isAbsolute(file) && path.normalize(file) === file && file.startsWith(home + '/'),
+        name + ' must stay in fixture HOME');
+      let current = home;
+      for (const component of path.relative(home, file).split(path.sep)) {
+        current = path.join(current, component);
+        const entry = fs.lstatSync(current, { throwIfNoEntry: false });
+        if (!entry) break;
+        assert(!entry.isSymbolicLink(), name + ' was redirected');
+        // A regular parent is intentional in the ledger persistence refusal.
+        if (!entry.isDirectory()) break;
+      }
+    }
+    if (env.TELEPTY_SESSION_ORIGIN) {
+      assert([...suite.fixtures.values()].some(peer => peer?.identity && peer.port !== defaultPort &&
+        env.TELEPTY_SESSION_ORIGIN === 'http://' + loopback + ':' + peer.port), 'Session origin must name a suite fixture');
+    }
     assert.equal(env.HOME, home);
     assert.equal(env.USERPROFILE, home);
     assert.equal(env.TMPDIR, tempVariable === undefined ? tmp : undefined);
@@ -463,10 +536,13 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     } else if (command === 'discover') {
       assert.equal(config, undefined);
       assert.deepEqual(args, args[0] === '--refresh' ? ['--refresh', '--json'] : args.length ? ['--json'] : []);
-      const provider = path.join(home, 'tailscale');
-      assert.equal(childEnv.PATH.split(':')[0], home);
-      assert(fs.lstatSync(provider).isFile() && fs.realpathSync(provider) === provider, 'Expected fixture Tailscale provider');
-      fs.accessSync(provider, fs.constants.X_OK);
+      assert.equal(childEnv.PATH, discoveryBin);
+      assert.equal(fs.realpathSync(discoveryBin), discoveryBin);
+      assert.deepEqual(fs.readdirSync(discoveryBin), ['tailscale']);
+      assert(fs.lstatSync(discoveryProvider).isFile() && fs.realpathSync(discoveryProvider) === discoveryProvider,
+        'Expected fixture Tailscale provider');
+      assert.equal(fs.readFileSync(discoveryProvider, 'utf8'), discoveryScript, 'Fixture Tailscale provider changed');
+      fs.accessSync(discoveryProvider, fs.constants.X_OK);
     } else if (command === 'disconnect' || command === 'peers') {
       const name = isSavedSshRecord(config) ? 'sshfixture' : 'fixturepeer';
       if (command === 'disconnect' && !args.length) assert.equal(config, undefined);
@@ -488,20 +564,78 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   function checkLegacyDirectory(command, args, config) {
     const file = path.join(state, 'broker.json');
     if (!fs.lstatSync(file, { throwIfNoEntry: false })) return false;
-    assert(directory && directory.server.listening, 'Legacy directory requires a live case-owned listener');
+    assert(directory && directory.server.listening, 'Legacy directory requires a live fixture listener');
     assert(command === 'list' && (args.length === 0 || args.length === 1 && args[0] === '--json') ||
       command === 'session' && args.length === 3 && args[0] === 'info' &&
         ['w4-directory-only', 'w4-directory'].includes(args[1]) && args[2] === '--json');
     const { address, port: directoryPort } = directory.server.address();
     assert(address === loopback && directoryPort > 0 && directoryPort !== defaultPort && directoryPort !== port &&
       ownsListener(process.pid, directoryPort), 'Legacy directory listener must belong to this runner');
-    assert.equal(fs.readFileSync(checkedStateFile(state, file), 'utf8'), JSON.stringify({
-      url: 'http://' + loopback + ':' + directoryPort, node: 'w4directory', jwt: directory.token, pin: null, accept_from: null,
-    }));
-    assert(config === undefined || config === JSON.stringify({ peers: {
-      w4directory: { transport: 'broker', node: 'w4directory', machineId: 'w4directory' },
-    } }));
+    assert.equal(directory.url, 'http://' + loopback + ':' + directoryPort);
+    assert.equal(fs.readFileSync(checkedStateFile(state, file), 'utf8'), directory.config);
+    assert(config === undefined || config === directory.peerSnapshot, 'Unexpected directory peer snapshot');
     return true;
+  }
+
+  async function registerDirectory(bearer, rows) {
+    checkPort();
+    assert(!offline && !directory, 'Expected one directory for a live fixture');
+    assert.deepEqual(rows, [directoryRow], 'Unexpected legacy directory row');
+    const sessions = Object.freeze([Object.freeze({ ...directoryRow })]);
+    const body = JSON.stringify({ sessions });
+    const credential = registerSecret(bearer);
+    const requests = [];
+    const server = createHttpServer((request, response) => {
+      const authorized = request.headers.authorization === 'Bearer ' + credential;
+      requests.push({ method: request.method, path: request.url, authorized });
+      const lookup = request.method === 'GET' && request.url === '/broker/sessions';
+      response.writeHead(lookup ? (authorized ? 200 : 401) : 404, { 'content-type': 'application/json' });
+      response.end(lookup && authorized ? body : '{"error":"refused"}');
+    });
+    const bind = new AbortController();
+    directory = { server };
+    try {
+      server.listen({ host: loopback, port: 0, signal: bind.signal });
+      await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+      const { address, port: directoryPort } = server.address();
+      assert(address === loopback && directoryPort !== defaultPort && directoryPort !== port &&
+        ownsListener(process.pid, directoryPort), 'Unsafe legacy directory listener');
+      const url = 'http://' + loopback + ':' + directoryPort;
+      const config = JSON.stringify({ url, node: directoryName, jwt: credential, pin: null, accept_from: null });
+      const peerSnapshot = JSON.stringify({ peers: {
+        [directoryName]: { transport: 'broker', node: directoryName, machineId: directoryName, url },
+      } });
+      directory = { server, url, config, peerSnapshot };
+      return { url, peerSnapshot, get requests() { return requests.map(request => ({ ...request })); } };
+    } catch (error) {
+      try { await closeDirectory(server); } finally { bind.abort(); }
+      throw error;
+    }
+  }
+
+  function configureDiscoveryProvider(sample) {
+    checkPort();
+    assert(['first', 'refreshed', 'failure'].includes(sample), 'Unexpected discovery sample');
+    if (!discoveryScript) fs.mkdirSync(discoveryBin, { mode: 0o700 });
+    assert.equal(fs.realpathSync(discoveryBin), discoveryBin);
+    if (discoveryScript) {
+      assert(fs.lstatSync(discoveryProvider).isFile());
+      assert.equal(fs.realpathSync(discoveryProvider), discoveryProvider);
+    }
+    const input = {
+      BackendState: 'Running', Self: { ID: 'self' }, Peer: {
+        up: { ID: 'up', Online: true, TailscaleIPs: ['100.64.0.2'],
+          HostName: sample, DNSName: sample + '.fixture.invalid.' },
+        down: { ID: 'down', Online: false, TailscaleIPs: ['100.64.0.3'] },
+        outside: { ID: 'outside', Online: true, TailscaleIPs: ['192.0.2.1'] },
+      },
+    };
+    const script = sample === 'failure' ? '#!/bin/sh\nexit 2\n'
+      : '#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = status ] && [ "$2" = --json ] || exit 2\n' +
+        "printf '%s\\n' '" + JSON.stringify(input) + "'\n";
+    fs.writeFileSync(discoveryProvider, script, { mode: 0o700, flag: discoveryScript ? 'w' : 'wx' });
+    discoveryScript = script;
+    return input;
   }
 
   function targetForInject(argv) {
@@ -672,6 +806,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         'Unexpected listener on the offline fixture port');
     }
     if (executable) childEnv.PATH = path.dirname(executable) + ':' + childEnv.PATH;
+    if (command === 'discover') childEnv.PATH = discoveryBin;
     await checkCliTargets(args, childEnv);
     admitStrictCli(args, { state, localOrigin: 'http://' + loopback + ':' + port, env: childEnv, tempVariable,
       registerFields, checkBroker(origin) {
@@ -884,10 +1019,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
-      registerDirectory(server, token) {
-        assert(!directory && server.listening, 'Expected one case-owned directory server');
-        directory = { server, token: registerSecret(token) };
-      },
+      registerDirectory, configureDiscoveryProvider,
       get stdout() { return run?.stdout ?? Buffer.alloc(0); },
       get stderr() { return suite.scrubBytes(run?.stderr ?? Buffer.alloc(0)); } };
     fixtureOwners.set(handle, { suite, prepareCli, verify });
