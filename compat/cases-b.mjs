@@ -329,11 +329,34 @@ export const casesB = {
   },
 
   async 'CT-I2-21'({ suite, capture, observeSend, w0 }) {
+    const route = '/api/inject-observations/';
+    const missingId = '00000000-0000-4000-8000-000000000001';
+    function unavailable(reason) {
+      return {
+        type: 'task_completion_unknown', schema_version: 2, inject_id: missingId,
+        completion_fact: null, terminal: false, tracking_state: 'unavailable',
+        reason,
+        observation: { kind: 'tracking_unavailable', trigger: reason },
+        consumption: { status: 'not_established', basis: 'no_tracked_inject' },
+        capability: {
+          turn_boundary: 'unavailable',
+          observation_tracking: 'persistent',
+          session_authentication: 'unavailable',
+          session_authentication_reason: 'no_815_epoch_fact',
+          capability_delivery: 'unavailable',
+          capability_delivery_reason: '816_not_implemented',
+          remote_sender_identity: 'unavailable',
+          remote_sender_identity_reason: '817_not_implemented',
+          outcome_protocol: 'unavailable',
+          outcome_protocol_reason: 'stage_b_deferred_to_0.9.0',
+          outcome_authority: 'orchestrator',
+        },
+      };
+    }
     await using(suite, {}, async daemon => {
       await register(daemon, 'parked', { command: 'claude' });
       const sent = await notice(daemon, capture, 'I2-21', ['--from', 'orchestrator'], 'parked', 'parked fixture',
         { observeSend });
-      const route = '/api/inject-observations/';
       const tracked = await until(async () => {
         const response = await daemon.request(route + sent.injectId);
         return json(response).observation?.kind === 'inject_parked' && response;
@@ -350,29 +373,9 @@ export const casesB = {
       assert.equal(body.completion_fact, null);
       assert.equal(body.terminal, false);
 
-      const missingId = '00000000-0000-4000-8000-000000000001';
       const missing = await daemon.request(route + missingId);
       capture('I2-21/unavailable', missing);
-      assert.deepEqual(json(missing), {
-        type: 'task_completion_unknown', schema_version: 2, inject_id: missingId,
-        completion_fact: null, terminal: false, tracking_state: 'unavailable',
-        reason: 'not_observed_by_daemon_epoch',
-        observation: { kind: 'tracking_unavailable', trigger: 'not_observed_by_daemon_epoch' },
-        consumption: { status: 'not_established', basis: 'no_tracked_inject' },
-        capability: {
-          turn_boundary: 'unavailable',
-          observation_tracking: 'persistent',
-          session_authentication: 'unavailable',
-          session_authentication_reason: 'no_815_epoch_fact',
-          capability_delivery: 'unavailable',
-          capability_delivery_reason: '816_not_implemented',
-          remote_sender_identity: 'unavailable',
-          remote_sender_identity_reason: '817_not_implemented',
-          outcome_protocol: 'unavailable',
-          outcome_protocol_reason: 'stage_b_deferred_to_0.9.0',
-          outcome_authority: 'orchestrator',
-        },
-      });
+      assert.deepEqual(json(missing), unavailable('not_observed_by_daemon_epoch'));
       const refusal = await daemon.request(route + sent.injectId, { auth: false });
       capture('I2-21/refused', refusal);
       assert.deepEqual(json(refusal, 401), denied);
@@ -393,6 +396,31 @@ export const casesB = {
         }
       }
     });
+    for (const [label, name, seed, reason] of [
+      ['locked', 'tracked-injections.lock', '{}\n', 'lock_present'],
+      ['malformed', 'ledger', 'not-json\n', 'observation_store_unavailable'],
+    ]) {
+      constructed(capture, `I2-21/${label}-seed`, { file: name, contents: seed });
+      await using(suite, { prepare({ env, state }) {
+        env.TELEPTY_TRACKED_INJECTIONS_PATH = path.join(state, 'ledger');
+        fs.writeFileSync(path.join(state, name), seed, { mode: 0o600, flag: 'wx' });
+      } }, async daemon => {
+        const fault = await until(async () => {
+          const reply = await daemon.request(route + missingId);
+          return json(reply).reason !== 'recovering' && reply;
+        }, `observation store ${label} refusal`);
+        capture(`I2-21/${label}`, fault);
+        assert.deepEqual(json(fault), unavailable(reason));
+        if (w0) {
+          const outcome = w0.trackerObservation(fault, daemon.port, 'parked', missingId);
+          assert.equal(outcome.hold, true);
+          assert.equal(outcome.observations.length, 1);
+          assert(outcome.observations[0].includes('reason=' + reason));
+          assert.equal(outcome.alerts.length, 1);
+          assert(outcome.alerts[0].includes('reason=' + reason));
+        }
+      });
+    }
   },
 
   async 'CT-I2-24'({ suite, capture, w0 }) {
@@ -463,20 +491,51 @@ export const casesB = {
   },
 
   async 'CT-I2-27'({ suite, capture, observeSend }) {
-    await using(suite, {}, async daemon => {
-      await wrap(daemon, 'notice-target');
-      await notice(daemon, capture, 'I2-27', ['--submit'], 'notice-target', 'unnamed fixture', { submit: true, observeSend });
-    });
+    const target = 'orchestrator';
+    for (const [mode, sender] of [['anonymous', null], ['inherited', target]]) {
+      await using(suite, { prepare({ env }) { if (sender) env.TELEPTY_SESSION_ID = sender; } }, async daemon => {
+        await wrap(daemon, target, 'allow', ['--', fixtureTool('/bin/sh'), '-c',
+          'while IFS= read -r line; do printf "received:%s\\n" "$line"; done']);
+        for (const [auditor, prompt] of [
+          ['bridge', 'HOLD: duplicate bridge fixture'],
+          ['comms', 'HOLD: peer-lane out-of-policy inject | from: fixture-sender | to: fixture-target | excerpt: fixture text'],
+        ]) {
+          const label = mode === 'anonymous' && auditor === 'bridge' ? 'I2-27' : `I2-27/${mode}/${auditor}`;
+          const { injectId } = await notice(daemon, capture, label, ['--submit'], target, prompt,
+            { submit: true, observeSend });
+          const receiver = await until(async () => {
+            const reply = await daemon.request(session(target, '/screen?raw=true&lines=30'));
+            const lines = json(reply).screen.replace(/\x1b\[20[01]~|\r/g, '').split('\n');
+            return lines.includes('received:' + prompt) && reply;
+          }, `${auditor} payload read after Enter`);
+          capture(`${label}/receiver`, receiver);
+          const audit = await auditPage(daemon, { to: target }, [injectId]);
+          capture(`${label}/audit`, audit);
+          assert.deepEqual(json(audit).injects.filter(row => row.inject_id === injectId).map(row => [
+            row.to, row.claimed_from, row.verified_sender_sid, row.payload_sha256,
+          ]), [[target, sender, null, sha256(prompt)]]);
+        }
+      });
+    }
   },
 
   async 'CT-I2-28'({ suite, capture, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'ask-target');
-      await wrap(daemon, 'orchestrator');
+      await wrap(daemon, 'orchestrator', 'allow', ['--', fixtureTool('/bin/sh'), '-c',
+        'while IFS= read -r line; do printf "received:%s\\n" "$line"; done']);
       const asked = await notice(daemon, capture, 'I2-28/ask', ['--from', 'orchestrator', '--submit'],
         'ask-target', 'ask fixture', { submit: true, observeSend });
       const self = await notice(daemon, capture, 'I2-28/self', ['--submit', '--from', 'orchestrator'],
         'orchestrator', 'context restore fixture', { submit: true, observeSend });
+      await notice(daemon, capture, 'I2-28/compact', ['--submit', '--from', 'orchestrator'],
+        'orchestrator', '/compact', { submit: true });
+      const receiver = await until(async () => {
+        const reply = await daemon.request(session('orchestrator', '/screen?raw=true&lines=30'));
+        const lines = json(reply).screen.replace(/\x1b\[20[01]~|\r/g, '').split('\n');
+        return lines.includes('received:/compact') && reply;
+      }, 'compact command read after Enter');
+      capture('I2-28/compact/receiver', receiver);
       if (w0) for (const [wire, target] of [[asked.reply, 'ask-target'], [asked.refusal, 'wave-b-missing']]) {
         const replay = w0.askInject(wire, 'orchestrator', target, 'ask fixture');
         assert.deepEqual(replay, { ...replayResult(wire), stdout: text(wire.stdout).trimEnd(),

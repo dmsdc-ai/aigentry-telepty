@@ -306,8 +306,9 @@
         "I1-INSTALL-17"
       ],
       "implementation": "tag-wire",
-      "asserts": "Ordinary allow publishes a wrapped row and --auto-restart restarts a failed fixture child",
-      "gaps": ["[fixture] The workspace-host consumer process scan is outside the pinned snapshot."],
+      "asserts": "Ordinary allow publishes a wrapped row. The replacement child emits its marker after --auto-restart, and the listed bridge and captured argv agree at first ownership and after that restart. I2-8 observes allow through listing with no allow-output parser. The pinned platform::session_pid matches telepty bridge argv, while workspace-host pgrep inspects the Warp application itself.",
+      "consumerOnly": true,
+      "gaps": [],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -490,7 +491,8 @@
       "asserts": "Live listen output and disconnect plus the bound bus subscriber's ordered projection on constructed surface events",
       "consumer": true,
       "gaps": [
-        "[fixture] Native cmux orphan and mismatch events and a non-JSON bus origin remain pending. The bound reader's rejection of malformed lines is exercised with constructed inputs."
+        "[fixture] I1-WS-11 — The live orphan and mismatch arms need a stand-in cmux executable on the daemon's PATH and CMUX_WORKSPACE_ID on the bridge, through the fx-launch launcher admission (src/cli/security-actions.js:128–132; daemon.js:2472–2522).",
+        "[fixture] I1-CLI-280 — The raw-frame CLI arm needs the constructed-responder admission. The tag daemon formats outgoing bus events as JSON and rejects invalid incoming frames (src/transport/websocket.js:861–896). The bound consumer's malformed-line control is already exercised with constructed input."
       ],
       "runtimeCells": [
         "linux/node20",
@@ -590,9 +592,9 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Joins a CLI inject ID to its parked v2 observation. Pins the unknown ID's v2 envelope and named reason, plus a separate authentication refusal.",
+      "asserts": "Joins a CLI inject ID to its parked v2 observation. Pins the unknown ID's v2 envelope, authentication refusal, lock conflict and malformed store. Replays the live responses through the bound tracker.",
       "gaps": [
-        "[fixture] The tracker records a valid observation and issues HOLD for unavailable or unauthorized responses. Consumption on a qualified native UI and independent store-fault controls remain unmeasured."
+        "[fixture] I1-HTTP-11 — Positive consumption needs the scripted legacy-owner fixture to emit an idle marker and then a fresh working edge in response to the legacy submit frame. Confirmation reads the same owner output and state without a native terminal (src/transport/websocket.js:650–656; src/submit-gate.js:215–228,645–685; daemon.js:1991–2011)."
       ],
       "consumer": true
     },
@@ -712,9 +714,9 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Pins the exact ready bridge handoff and missing-target refusal for `inject --submit` without a sender.",
+      "asserts": "Pins each constructed auditor argv's exact ready handoff and missing-target streams, status and receiver payload after Enter. The audit joins anonymous and inherited sender claims to their deliveries with absent verified identity.",
       "gaps": [
-        "[fixture] The bridge auditor inject is in its top-level sweep and the comms auditor inject is inside main after the audit cursor update. Neither has an isolated caller declaration. Inherited sender identity remains unmeasured."
+        "[policy] proposed partial hold: the binding-only rule excludes running the auditor entry points to reach their inline injects (aigentry-orchestrator da54fed55fea1cbf454637e08133522a838a813a, src/bridge-auditor/cli.ts:332–352 and src/comms-auditor/cli.ts:421–439). The case runs both constructed argv shapes against the tag."
       ]
     },
     "CT-I2-28": {
@@ -734,9 +736,9 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Pins success and missing-target refusal for the ask flag order and for context-compact's submit-first self-send.",
+      "asserts": "Pins success and missing-target refusal for the ask flag order and for context-compact's submit-first self-send, including the constructed initial /compact call and its receiver payload after Enter.",
       "gaps": [
-        "[fixture] The ask inject helper and context restore waiter are replayed. The initial compact action is top-level and cannot be bound as a declaration without running the context-compact entry point."
+        "[policy] proposed partial hold: the binding-only rule excludes running the context-compact entry point to reach the inline initial injection (aigentry-orchestrator da54fed55fea1cbf454637e08133522a838a813a, bin/context-compact.sh:83–108). The case runs the constructed initial argv against the tag and replays the bound ask and restore declarations separately."
       ],
       "consumer": true
     },

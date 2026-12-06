@@ -454,6 +454,9 @@ urllib.request.urlopen = urlopen
 os.environ['TELEPTY_SESSION_ID'] = 'orchestrator'
 exec(compile(tree, 'deliberation-helper', 'exec'), scope)
 features = scope['detect_features']()
+if entry['launches'] is None:
+    print(json.dumps(dict(features=features)))
+    raise SystemExit(0)
 results = {}
 for verb in ('deliberate', 'multicast'):
     case = entry['launches'][verb]
@@ -470,14 +473,18 @@ for verb in ('deliberate', 'multicast'):
     results[verb] = dict(stdout=out.getvalue(), stderr=err.getvalue(), rc=rc)
 print(json.dumps(dict(features=features, launches=calls, results=results)))
 `, { help: Object.fromEntries(Object.entries(help).map(([key, result]) => [key, runnerResult(result)])),
-      listing: runnerResult(sessionList), denied: denied.status, port,
-      launches: Object.fromEntries(Object.entries(launches).map(([key, spec]) =>
+      listing: sessionList ? runnerResult(sessionList) : null, denied: denied.status, port,
+      launches: launches && Object.fromEntries(Object.entries(launches).map(([key, spec]) =>
         [key, { ...spec, result: runnerResult(spec.result) }])) });
+  }
+
+  function devkitFeatures(help, denied, port) {
+    return devkit(help, null, denied, null, port).features;
   }
 
   return {
     capabilities, boot, reportPort, controllerNotice, controllerAudit, probeHost, trackerObservation,
     cleanupProcess, bridgeProcess, noticeCaller, gateDecision, sleepDigest, deliberation, listingVerdict, contextSession,
-    askInject, contextRestore, platformPid, hookVersion, openSessionFallback, atermFallback, devkit,
+    askInject, contextRestore, platformPid, hookVersion, openSessionFallback, atermFallback, devkit, devkitFeatures,
   };
 }

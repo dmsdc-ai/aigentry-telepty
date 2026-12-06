@@ -1155,14 +1155,25 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     return executable;
   }
 
-  async function captureBridgeCommand(executable, verb, id) {
+  async function captureBridgeCommand(executable, verb, id,
+    { mode = 'standard', command = ['--', fixtureTool('/bin/cat')], observe } = {}) {
     assert(!offline && ['allow', 'allow-create-v1'].includes(verb), 'Expected a live fixture bridge verb');
     assert.equal(executable, path.join(home, 'bin', 'telepty'));
     assert.equal(fs.realpathSync(executable), suite.cli);
     assert.equal(fs.realpathSync(path.join(home, 'bin', 'node')), fs.realpathSync(process.execPath));
-    const argv = [verb, '--id', id, '--', fixtureTool('/bin/cat')];
+    assert(['standard', 'auto-restart'].includes(mode));
+    const restarting = mode === 'auto-restart';
+    const admitted = restarting ? ['--auto-restart', '--', fixtureTool('/bin/sh'), '-c',
+      'if ! test -f restarted; then touch restarted; exit 17; fi; printf "compat-child-restarted\\n"; exec /bin/cat'] : ['--', fixtureTool('/bin/cat')];
+    assert.deepEqual(command, admitted);
+    if (restarting) {
+      assert.equal(verb, 'allow');
+      assert.equal(id, 'restart-child');
+      assert.equal(typeof observe, 'function');
+    }
+    const argv = [verb, '--id', id, ...admitted];
     const bridge = await startCli(argv, executable);
-    try {
+    async function snapshot(requireReady = true) {
       await until(async () => {
         if (bridge.child.exitCode !== null || bridge.child.signalCode !== null || !bridge.child.pid) {
           const ended = await bridge.done;
@@ -1172,10 +1183,30 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         if (reply.status === 404) return false;
         assert.equal(reply.status, 200);
         const row = reply.json();
-        return row.ownerPid === bridge.child.pid && row.ready && row.transport?.bootstrap?.ready;
+        return row.ownerPid === bridge.child.pid && (!requireReady || row.ready && row.transport?.bootstrap?.ready);
       }, 'named bridge ' + id + ' to own its registered session');
       const pid = bridge.child.pid;
       return { bytes: bridgeCommand(pid), argv, pid };
+    }
+    try {
+      const firstOwnership = await snapshot(!restarting);
+      if (!restarting) {
+        if (observe) await observe(firstOwnership);
+        return firstOwnership;
+      }
+      await until(() => {
+        assert.equal(bridge.child.exitCode, null, 'Restart bridge exited');
+        assert.equal(bridge.child.signalCode, null, 'Restart bridge was signalled');
+        return bridge.stdout.includes(`Session '${id}' restarted (attempt 1).`);
+      }, 'bridge restart diagnostic');
+      const listing = await request('/api/sessions');
+      assert.equal(listing.status, 200);
+      const rows = listing.json().filter(row => row.id === id);
+      assert.equal(rows.length, 1, 'Expected one restart bridge in the public listing');
+      assert.equal(rows[0].type, 'wrapped');
+      assert(rows[0].ownerPid === bridge.child.pid, 'Listed owner must be the original bridge');
+      await observe(firstOwnership, listing);
+      return { firstOwnership, afterRestart: await snapshot() };
     } finally {
       await stop(bridge);
       children.splice(children.indexOf(bridge), 1);

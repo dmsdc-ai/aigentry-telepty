@@ -192,6 +192,25 @@ export function bridgeCommand(pid) {
   return Buffer.from(command);
 }
 
+function quoteWindowsArgument(value) {
+  if (value && !/[ \t"]/.test(value)) return value;
+  return '"' + value.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&') + '"';
+}
+
+export function assertBridgeCommand(bytes, args) {
+  const command = bytes.toString('utf8');
+  if (!native) {
+    const [node, ...words] = command.split('\0');
+    assert.equal(path.basename(node), 'node');
+    assert.deepEqual(words, [...args, '']);
+    return [node, ...args];
+  }
+  const words = [process.execPath, ...args];
+  const rendered = windows ? words.map(quoteWindowsArgument) : words;
+  assert.equal(command, rendered.join(' '), 'Unexpected hosted bridge command line');
+  return words;
+}
+
 export function killCliPty(pty) {
   if (windows) pty.kill();
   else pty.kill('SIGKILL');

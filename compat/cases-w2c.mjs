@@ -271,9 +271,12 @@ const globalHelp = `
 \n`;
 
 export const casesW2C = {
-  async 'CT-W2C-001'({ suite, capture }) {
+  async 'CT-W2C-001'({ suite, capture, w0 }) {
     await using(suite, async daemon => {
-      const help = await command(daemon, capture, 'w2c/help/global', ['--help']);
+      const top = await daemon.cli(['--help']);
+      capture('w2c/help/global', top);
+      assert.deepEqual([top.rc, top.signal, text(top.stderr)], [0, null, ''], 'Global help status and stderr');
+      const help = text(top.stdout);
       assert.equal(help, globalHelp, 'Exact global help');
       for (const [label, args] of [
         ['unknown', ['w2c-unknown-command']], ['long', ['mailbox', '--help']], ['short', ['handoff', 'drop', '-h']],
@@ -288,6 +291,22 @@ export const casesW2C = {
       jsonLine({ transport: 'refused_locally', reason: 'separator_required', result: null }));
       assert.equal(await command(daemon, capture, 'w2c/help/clear', ['clear-strand-v1', '--help'], 2, clearUsage),
         localClear('separator_required'));
+      const deliberate = await daemon.cli(['deliberate', '--help']);
+      const inject = await daemon.cli(['inject']);
+      const denied = await daemon.request('/api/sessions', { auth: false });
+      capture('w2c/help/devkit-deliberate', deliberate);
+      capture('w2c/help/devkit-inject', inject);
+      capture('w2c/help/devkit-api-refusal', denied);
+      assert.deepEqual([deliberate.rc, deliberate.signal, text(deliberate.stderr), text(deliberate.stdout)],
+        [0, null, '', help], 'Deliberate uses global help');
+      assert.deepEqual([inject.rc, inject.signal, text(inject.stdout), text(inject.stderr)], [1, null, '',
+        '❌ Usage: telepty inject [--ref [file]] [--from <id>] [--reply-to <id>] <session_id> "<prompt text>"\n'],
+      'Bare inject usage');
+      assert.equal(denied.status, 401, 'Devkit sessions API refusal');
+      assert.deepEqual(w0.devkitFeatures({ '--help': top, 'deliberate --help': deliberate, inject }, denied, daemon.port), {
+        current_session_id: 'orchestrator', has_sessions_api: false, has_deliberate: true,
+        has_reply: true, has_handoff: true, supports_routing_flags: true,
+      }, 'Pinned devkit feature decision');
     });
   },
 

@@ -3,7 +3,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { register, sha256, until, using, version, wrap } from './isolation.mjs';
-import { fixtureTool } from './platform.mjs';
+import { assertBridgeCommand, fixtureTool, native } from './platform.mjs';
 import { classifySubmit } from './consumer.mjs';
 
 const api = '/api/sessions';
@@ -665,17 +665,57 @@ Object.assign(cases, {
     });
   },
 
-  async 'CT-I2-8'({ suite, capture }) {
+  async 'CT-I2-8'({ suite, capture, w0 }) {
+    function captureOwner(label, row, pid) {
+      const projected = { id: row.id, type: row.type, ownerMatchesBridge: row.ownerPid === pid };
+      capture(label, { bytes: Buffer.from(JSON.stringify(projected) + '\n'), transport: 'listing-projection' });
+    }
     await using(suite, {}, async daemon => {
-      await wrap(daemon, 'ordinary');
-      const rows = JSON.parse(check(await daemon.cli(['list', '--json'])));
-      assert.equal(rows.find(row => row.id === 'ordinary')?.type, 'wrapped');
-      const bridge = await wrap(daemon, 'restart-child', 'allow', ['--auto-restart', '--', fixtureTool('/bin/sh'), '-c',
-        'if ! test -f restarted; then touch restarted; exit 17; fi; printf "compat-child-restarted\\n"; exec /bin/cat']);
-      const screen = await screenContains(daemon, 'restart-child', 'compat-child-restarted');
-      capture('consumer/allow-restarted-child-screen', screen);
-      await until(() => /Session 'restart-child' restarted \(attempt 1\)\./.test(clean(bridge.stdout)),
-        'bridge restart diagnostic');
+      const executable = daemon.linkPackedBin();
+      const ordinary = await daemon.captureBridgeCommand(executable, 'allow', 'ordinary', {
+        async observe({ pid }) {
+          const result = await daemon.cli(['list', '--json']);
+          const rows = JSON.parse(check(result)).filter(row => row.id === 'ordinary');
+          assert.equal(rows.length, 1, 'Expected one ordinary bridge in the public listing');
+          assert.equal(rows[0].type, 'wrapped');
+          assert(rows[0].ownerPid === pid, 'Listed owner must be the ordinary bridge');
+          captureOwner('I2-8/ordinary-list', rows[0], pid);
+        },
+      });
+      const { firstOwnership, afterRestart } = await daemon.captureBridgeCommand(executable, 'allow', 'restart-child', {
+        mode: 'auto-restart',
+        command: ['--auto-restart', '--', fixtureTool('/bin/sh'), '-c',
+          'if ! test -f restarted; then touch restarted; exit 17; fi; printf "compat-child-restarted\\n"; exec /bin/cat'],
+        async observe({ pid }, listing) {
+          captureOwner('I2-8/restarted-list', response(listing).find(row => row.id === 'restart-child'), pid);
+          const marker = 'compat-child-restarted';
+          const screen = check(await screenContains(daemon, 'restart-child', marker));
+          const line = clean(screen).split(/\r?\n/).find(value => value === marker);
+          assert.equal(line, marker);
+          capture('consumer/allow-restarted-child-screen', {
+            bytes: Buffer.from(line + '\n'), transport: 'screen-projection',
+          });
+        },
+      });
+      assert(afterRestart.pid === firstOwnership.pid, 'Owner PID changed across snapshots');
+      assert.deepEqual(afterRestart.bytes, firstOwnership.bytes);
+      const processRow = ({ bytes, argv }, replayPid) => {
+        const words = assertBridgeCommand(bytes, [executable, ...argv]);
+        return `${replayPid} ${words.join(' ')}\n`;
+      };
+      for (const [label, observed, id] of [
+        ['ordinary', ordinary, 'ordinary'], ['first-ownership', firstOwnership, 'restart-child'],
+        ['restart-after', afterRestart, 'restart-child'],
+      ]) {
+        capture(`I2-8/${label}-argv`, { bytes: observed.bytes, transport: native ? 'process-table' : 'process-argv' });
+        const isOrdinary = id === 'ordinary';
+        const decoy = isOrdinary ? firstOwnership : ordinary;
+        const [expectedPid, decoyPid] = isOrdinary ? [4242, 4243] : [4243, 4242];
+        const snapshot = 'PID COMMAND\n' + processRow(decoy, decoyPid) + processRow(observed, expectedPid);
+        capture(`I2-8/${label}-matcher-input`, { bytes: Buffer.from(snapshot), transport: 'process-table' }, 'constructed');
+        assert.equal(w0.platformPid(snapshot, id), String(expectedPid));
+        assert.equal(w0.platformPid(snapshot, id + '-suffix'), '');
+      }
     });
   },
 
