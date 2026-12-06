@@ -42,7 +42,7 @@ Selected **115 rows** by matching the inventory's final test cell against `W2`, 
 - Native spawned DELETE observes SIGHUP in the child created by the fixture daemon itself. The public registry unpublishes the record before a forced delayed exit could be observed. PID reuse is outside the authorized signal tests.
 - A live process-state sample and a no-PID sample are both covered on Linux. The structured unsupported-platform arm requires a non-Linux runner.
 - Live qualified readiness, stranded composer clear, valid interactive act and a durable receipt need the corresponding provider or owner protocol fixtures. The known-transaction control still needs a fixture that observes a committed transaction ID. The v3 export serializes injection records, actions and pending records. `--txn` resolves against the separate receipt map, which the export omits (`src/session-store/ledger-owner.js:1094–1117`). The tracked injection record and its transaction envelope have separate IDs (`src/mailbox/delivery-runtime.js:563–593`, `src/session-store/ledger-client.js:398–403`).
-- The bound legacy submit classifier needs its consumer checkout and the live legacy response needs a non-immediate owner. The devkit probe likewise needs its pinned checkout. The ordinary CLI checks remain independent of those mounts.
+- CI mounts the pinned submit classifier. A live legacy response still needs a non-immediate owner. W0 replays the pinned devkit probe. The W2C help case still needs a replay of its own capture.
 - Exhaustive help across lifecycle words, additional activity classifier projections, and CT-INT-2's carrier probes remain open in the manifest. Older or absent daemon tests and daemon, service or installer lifecycle verbs are class D.
 
 
@@ -133,13 +133,10 @@ The case-local signal-child helper spawns after the existing container guard pas
 | n5 | Errors give the assertion label, helper check line and case call site when present. They omit operand diffs from the runner's published error message (`compat/run.mjs:93–97`). |
 | n6 | The second review's predicted failure on 3e20d10 was valid. The exit assertion is corrected in this revision. No runtime pass has been established, and the clear-strand `Origin` dependency remains open for Node 20 and 26 (`src/cli/clear-strand-v1.js:129–135`, `src/protocol/clear-strand.js:157–165`). |
 
-Gap counts by string are `[policy]` 2, `[fixture]` 7, `[non-public]` 2, `[other-os]` 1 and `[second-machine]` 3. `[class-d]`, `[person]` and `[candidate-only]` each have zero manifest gaps in this package.
+After integration, gap counts are `[policy]` 2, `[fixture]` 8, `[other-os]` 1 and `[second-machine]` 3.
 
 ## Expected tag Linux results
 
-The groups below describe the projected runner disposition after the N1 correction, contingent on the assertions succeeding in integrated CI. The current runner classifies an entry with gaps as `not measured` even if its assertions succeed (`compat/run.mjs:84–91`).
-
-- **Pass:** 004, 005, 006, 007, 008, 012, 013, 014, 015, 017, 020, 022, 025, 026, 027, 029.
-- **Not measured after successful assertions:** 001, 002, 003, 009, 010, 011, 016, 018, 019, 021, 023, 024, 028.
+All 29 case rows are expected to pass on each tag Linux cell. The 14 open arms have separate `not measured` rows.
 
 These are source-derived predictions. CI still needs to establish PTY output and exit behavior, Node fetch Origin omission, and repeatability. No product commands or tests ran in the editing environment.

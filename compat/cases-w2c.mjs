@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixture, sha256, until } from './isolation.mjs';
+import { fixture, sha256, until, usingCliPty } from './isolation.mjs';
 
 const pathFor = (sid, suffix = '') => `/api/sessions/${sid}${suffix}`;
 const jsonLine = value => `${JSON.stringify(value)}\n`;
@@ -62,9 +62,13 @@ function body(result, status = 200, label = 'Fixture HTTP response') {
 }
 
 async function register(daemon, sid, options = {}) {
-  return body(await daemon.request('/api/sessions/register', { method: 'POST', body: {
+  const registration = body(await daemon.request('/api/sessions/register', { method: 'POST', body: {
     session_id: sid, command: 'fixture', cwd: daemon.cwd, ...options,
   } }), 201);
+  for (const value of [registration.session_token, registration.session_nonce]) {
+    if (typeof value === 'string') daemon.registerSecret(value);
+  }
+  return registration;
 }
 
 async function enqueue(daemon, sid, prompt, fields = {}, headers = {}) {
@@ -156,42 +160,6 @@ async function usingSignalChild(suite, run, { ignoreTerm = false } = {}) {
   }
 }
 
-async function usingCliPty(suite, daemon, args, use) {
-  assert(process.platform === 'linux' && process.pid === 1 && daemon.root.startsWith(`${suite.root}/`), 'PTY fixture containment');
-  assert(args.join(' ') === 'attach' || args.join(' ') === 'handoff drop', 'PTY command is a reviewed terminal control');
-  await daemon.verify();
-  assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
-  const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
-    name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
-    env: { HOME: daemon.home, USERPROFILE: daemon.home, PATH: '/usr/bin:/bin', TERM: 'xterm-256color',
-      LANG: 'C.UTF-8', NODE_NO_WARNINGS: '1', TELEPTY_HOST: '127.0.0.1', TELEPTY_PORT: String(daemon.port),
-      TELEPTY_AUTH_TOKEN: daemon.token, TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1' },
-  });
-  let stdout = '';
-  let exit;
-  const data = pty.onData(chunk => { if (stdout.length < 65536) stdout += chunk; });
-  const ended = pty.onExit(event => { exit = event; });
-  let useFailed = false;
-  try {
-    await use({ pty, get stdout() { return stdout; }, get exit() { return exit; } });
-  } catch (error) {
-    useFailed = true;
-    throw error;
-  } finally {
-    try {
-      try {
-        if (!exit) {
-          try { pty.kill('SIGKILL'); } catch { /* exit can race with kill */ }
-          await until(() => exit, 'case-owned CLI PTY to exit', 5000);
-        }
-      } finally {
-        try { data.dispose(); } finally { ended.dispose(); }
-      }
-    } catch (error) {
-      if (!useFailed) throw error;
-    }
-  }
-}
 
 const clearUsage = 'Usage: telepty clear-strand-v1 --from FROM --expected-epoch E --expected-owner-generation G'
   + ' --stranded-inject-id (UUID|none) --basis (composer_emptied_by_operator|child_replaced_observed) -- EXACT_SID\n';
@@ -986,7 +954,7 @@ export const casesW2C = {
       assert.equal(body(await daemon.request(pathFor('orchestrator'))).lastInjectReplyTo, 'reply-self');
       for (const [label, locator, message] of [
         ['ambiguous', 'foreign', 'REPLY_AMBIGUOUS_SENDER: cross-host return has no host-qualified locator. Supply an explicit registered peer return locator.'],
-        ['unknown-peer', 'worker@foreign', 'REPLY_UNKNOWN_CLAIMED_PEER: the unverified return locator does not name a registered peer.'],
+        ['unknown-peer', 'worker@reply-fixture.invalid', 'REPLY_UNKNOWN_CLAIMED_PEER: the unverified return locator does not name a registered peer.'],
       ]) {
         await enqueue(daemon, 'reply-self', 'foreign question', { from: 'orchestrator', reply_to: locator, claimed_cross_host: true });
         assert.equal(await command(daemon, capture, `w2c/reply/${label}`, ['reply', 'answer'], 1, `❌ ${message}\n`), '');

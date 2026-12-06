@@ -3,18 +3,38 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cases } from './cases.mjs';
 import { casesB } from './cases-b.mjs';
+import { casesW1 } from './cases-w1.mjs';
+import { casesW2H } from './cases-w2h.mjs';
+import { casesW2C } from './cases-w2c.mjs';
 import { consumers, classifySends } from './consumer.mjs';
 import { openSuite } from './isolation.mjs';
 
 const matrix = JSON.parse(fs.readFileSync(new URL('./required.json', import.meta.url)));
-const { assertions, classD } = matrix;
+const { assertions, classD, candidateAssertions } = matrix;
+for (const file of matrix.packages) {
+  const entries = JSON.parse(fs.readFileSync(new URL(file, import.meta.url)));
+  for (const [id, spec] of Object.entries(entries)) {
+    assert(!Object.hasOwn(assertions, id), 'Duplicate manifest entry: ' + id);
+    assertions[id] = spec;
+  }
+}
 const implementations = new Map();
-for (const module of [cases, casesB, { 'CT-I2-31': classifySends }]) {
+for (const module of [cases, casesB, casesW1, casesW2H, casesW2C, { 'CT-I2-31': classifySends }]) {
   for (const [id, run] of Object.entries(module)) {
     assert(!implementations.has(id), 'Duplicate case implementation: ' + id);
     implementations.set(id, run);
   }
 }
+for (const id of implementations.keys()) assert(assertions[id]?.implementation, 'Missing implemented manifest entry: ' + id);
+function gapEntry(id, spec, gap, index) {
+  const kind = /^\[([\w-]+)\]/.exec(gap)?.[1];
+  assert(Object.hasOwn(matrix.counts.gaps, kind), `${id}: unclassified gap`);
+  const rows = [...new Set(gap.match(/\b(?:I1-[A-Z]+|I2)-\d+[a-z]?\b/g))];
+  return [`${id}#gap${index + 1}`, { kind, rows: rows.length ? rows : spec.rows,
+    runtimeCells: spec.runtimeCells, note: gap }];
+}
+const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
+  [id, (spec.gaps ?? []).map((gap, index) => gapEntry(id, spec, gap, index))]));
 for (const [id, spec] of Object.entries(assertions)) {
   if (spec.implementation) assert(typeof implementations.get(id) === 'function', 'Missing case implementation: ' + id);
 }
@@ -23,6 +43,13 @@ for (const [id, candidate] of Object.entries(matrix.candidateAssertions)) {
   assert(control?.implementation, `${id}: missing executable tag control`);
   assert.deepEqual(candidate.rows, control.rows, `${id}: rows differ from tag control`);
   assert.deepEqual(candidate.runtimeCells, control.runtimeCells, `${id}: runtime cells differ from tag control`);
+}
+for (const [tagControl, entries] of gaps) {
+  for (const [id, gap] of entries) {
+    if (gap.kind !== 'candidate-only') continue;
+    assert(!Object.hasOwn(candidateAssertions, id), 'Duplicate candidate entry: ' + id);
+    candidateAssertions[id] = { ...gap, tagControl };
+  }
 }
 const [archive, digest, dependencies, output, consumer, ...selected] = process.argv.slice(2);
 if (process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1') {
@@ -54,22 +81,28 @@ function writeText(file, value) {
 try {
   fs.mkdirSync(destination, { mode: 0o700 }); // Fresh per-run directory. Never overwrite evidence.
   const parser = consumers(suite, consumer === '-' ? null : consumer);
-  function record(id, result, disposition, note) {
+  function record(id, spec, result, disposition, note) {
     note = scrubText(note ?? '');
-    const spec = assertions[id];
     for (const cell of new Set([...spec.runtimeCells, runtime])) {
       const measuredHere = cell === runtime;
+      const applies = measuredHere || result === 'candidate-only';
       const [os, nodeTarget] = cell.split('/');
       const entry = {
         test: id, rows: spec.rows, runtime_cell: cell, os,
         node: measuredHere ? process.version : nodeTarget.slice('node'.length),
-        subject_sha256: suite.digest, result: measuredHere ? result : 'not measured',
-        disposition: measuredHere ? disposition : 'not measured', approval: null,
-        date: new Date().toISOString(), note: measuredHere ? note : 'Cell was outside this run',
+        subject_sha256: suite.digest, result: applies ? result : 'not measured',
+        disposition: applies ? disposition : 'not measured', approval: null,
+        ...(spec.kind ? { kind: spec.kind } : {}),
+        date: new Date().toISOString(), note: applies || spec.kind ? note : 'Cell was outside this run',
       };
       fs.appendFileSync(path.join(destination, 'results.jsonl'), JSON.stringify(entry) + '\n');
     }
     console.log(`${id} ${result} [${spec.rows.join(', ')}]${note ? ' ' + note : ''}`);
+  }
+  function recordGaps(id, entries = gaps.get(id)) {
+    for (const [gapId, gap] of entries) {
+      if (gap.kind !== 'candidate-only') record(gapId, gap, 'not measured', 'not measured', gap.note);
+    }
   }
   function capture(label, result, kind = 'captured') {
     assert(/^[\w][\w/-]*$/.test(label) && scrubText(label) === label, 'Invalid capture label');
@@ -107,7 +140,7 @@ try {
         assert.deepEqual(found, [...labels].sort(), `Incomplete live send captures from ${source}. Observed: ${found.join(', ')}`);
       }
       if (spec.consumerOnly && !parser.layout) {
-        record(id, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
+        record(id, spec, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;
       }
       const run = implementations.get(id);
@@ -116,21 +149,30 @@ try {
       await run({ suite, capture, ...parser, sends: captured, observeSend: (label, result, expected) => {
         produced.push({ label, result, expected });
       } });
-      const gaps = [...(spec.gaps ?? [])];
-      if (spec.consumer && !parser.layout) gaps.push('Bound consumer snapshot absent');
-      if (gaps.length) {
-        record(id, 'not measured', 'not measured', ['Implemented assertions passed.', ...gaps, evidence].filter(Boolean).join(' | '));
-      } else {
-        record(id, 'pass', 'tag assertion passed', evidence);
+      record(id, spec, 'pass', 'tag assertion passed', evidence);
+      if (spec.consumer && !parser.layout) {
+        recordGaps(id, [gapEntry(id, spec, '[fixture] Bound consumer snapshot absent', gaps.get(id).length)]);
       }
     } catch (error) {
       failures++;
-      record(id, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '));
+      record(id, spec, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '));
       console.error(scrubText(error.stack ?? String(error)));
+    } finally {
+      recordGaps(id);
     }
   }
-  if (!selected.length) for (const [id, spec] of Object.entries(assertions)) {
-    if (!spec.implementation) record(id, 'not measured', 'not measured', 'Case pending');
+  if (!selected.length) {
+    for (const [id, spec] of Object.entries(assertions)) {
+      if (!spec.implementation) {
+        record(id, spec, 'not measured', 'not measured', 'Case pending');
+        recordGaps(id);
+      }
+    }
+  }
+  for (const [id, spec] of Object.entries(candidateAssertions)) {
+    if (!selected.length || ordered.includes(spec.tagControl)) {
+      record(id, { ...spec, kind: 'candidate-only' }, 'candidate-only', 'candidate-only', spec.note ?? spec.asserts);
+    }
   }
 } catch (error) {
   failures++;

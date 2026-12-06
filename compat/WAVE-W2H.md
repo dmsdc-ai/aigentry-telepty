@@ -26,7 +26,7 @@ The Gaps column is copied from `required-w2h.json`. **6 cases carry gaps: 004, 0
 | `[policy]` | 1 | 004 |
 | `[other-os]` | 1 | 029 |
 
-023 was retagged from `[class-d]` to `[fixture]`: it needs a controlled storage fault, not a disposable OS. 004 gained the `[policy]` gap for its delayed-escalation arm. A case with a gap records `not measured` on the Linux cells even when every assertion passes (`run.mjs`). Cells outside Linux are `not measured` until the native-runner path exists; that path is owned by the coordinator (B3).
+023 needs a controlled storage fault (`[fixture]`). 004 has a `[policy]` gap for delayed escalation. The runner records gaps separately from case results. Cells outside Linux are `not measured` until the coordinator adds the native runners (B3).
 
 | Case | Rows | What is asserted | Gap |
 |---|---|---|---|
@@ -161,7 +161,7 @@ All three were derived by reading and **not run**. If CI shows otherwise, the ex
 
 ### Where `registerSecret` belongs
 
-The helper does not exist on this branch. At integration the harness owner should add `daemon.registerSecret(value)` (or `suite.registerSecret`) at these places in `cases-w2h.mjs`:
+The shared fixture registers credentials from HTTP responses. The case registers credentials from its own WebSocket traffic and registers forwarding keys before use. The table identifies the values covered by these paths.
 
 | Place | Value |
 |---|---|

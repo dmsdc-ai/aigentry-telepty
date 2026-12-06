@@ -1,6 +1,6 @@
 # Telepty 0.11.4 compatibility
 
-This package adds baseline assertions for the fixed cases and W0 of Part A. The subject is tag `v0.11.4` at `60c5a8be669127977acd74bd1dea618d37882fce`. The compatibility runner uses the CLI, HTTP, WebSocket, and files in a private fixture. It loads the packaged `ws` client and the existing TypeScript dev dependency for the bound consumer replays.
+This package adds baseline assertions for the fixed cases and waves W0, W1 and W2 of Part A. The subject is tag `v0.11.4` at `60c5a8be669127977acd74bd1dea618d37882fce`. The compatibility runner uses the CLI, HTTP, WebSocket, MCP and files in a private fixture. It loads the packaged `ws` client and the existing TypeScript dev dependency for the bound consumer replays.
 
 ## Isolation
 
@@ -9,6 +9,8 @@ CI is the only sanctioned place to run this suite. The CI job runs in a disposab
 Each fixture receives a separate home, `.telepty` directory, working directory, temporary directory, and fresh credentials. Children receive an explicit environment with tailnet auto-discovery, client restart, and daemon repair disabled. The daemon binds to IPv4 loopback on an OS-assigned ephemeral port. The runner rejects port 3848, checks the fresh state claim and the process start time, and matches the listening socket inode to the child PID before its first HTTP request. It then reads `/api/meta` and pins the PID, bound port, host, version, and instance ID. Before each daemon-backed CLI command or WebSocket connection it verifies the identity again. HTTP calls verify socket ownership and reject redirects. Registered fixture peers undergo the same identity checks before CLI use. Cleanup signals only child handles that the runner owns. It reports a failure if inherited stdio stays open after termination.
 
 The boot probes use a separate daemon-free fixture and a non-default port. Before either versioned verb can contact that port, the runner checks that no TCP listener uses it. The class-D IDs in `required.json` are placeholders. Selecting one fails with “disposable OS instance only” before it can execute. They remain disabled in this runner even inside Docker.
+
+W2C's `kill`, `clean` and native `delete` controls target case-owned child handles or PTYs spawned through the same fixture daemon. The tag can escalate by numeric PID after a delay. PID reuse within the container remains possible during that interval. The cases close their fixture daemons before returning, including on failure.
 
 ## Run a disposable container in CI
 
@@ -44,7 +46,13 @@ The CI artifact includes the subject tarball, tag commit and digest, and JSONL w
 
 The fixture registers host credentials, recognized credential fields from HTTP and WebSocket messages, and the supervision challenge. Case authors must call `suite.registerSecret(value)` or `daemon.registerSecret(value)` as soon as they create or obtain a secret through any other path, before passing it to `capture` or an assertion. The `prepare` and `prepareClient` callbacks also receive `registerSecret`. It returns the original value for use in the fixture. This applies to secret fields in a constructed input if the fixture uses them as credentials.
 
-Long-running CLI observations record that the process was still running when captured. A tag-only pass applies to the implemented assertion. The design's `baseline pass` disposition also requires candidate verification.
+Long-running CLI observations record that the process was still running when captured.
+
+## Result rows
+
+`required.json` lists the package manifests and totals for the full matrix. A case row reports `pass` or `fail` for the implemented assertions on the measured tag cell. Pending cases and cells outside the run are `not measured`. The design's `baseline pass` disposition also requires candidate verification.
+
+Each open arm has its own `<case ID>#gap<n>` row with the manifest note and named inventory rows. If the note names none, the row inherits the case's inventory rows. The kinds are `class-d`, `other-os`, `second-machine`, `person`, `non-public`, `policy`, `fixture` and `candidate-only`. Candidate assertions and candidate-only arms use the `candidate-only` result and are excluded from the tag verdict. Other gaps are `not measured`. A failed case still fails the job. CI compares the sorted test IDs, inventory rows, runtime cells and results across both runs, including gap and candidate-only rows.
 
 ## Implemented assertions
 

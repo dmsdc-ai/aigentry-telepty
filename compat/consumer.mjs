@@ -104,11 +104,11 @@ export function consumers(suite, root) {
   const { parseInjectId } = declarations('src/dispatch/inject-id.ts', ['parseInjectId']);
   const { submitOutcome, teleptyChildEnv, SID_RE } = declarations('src/report/pump.ts', [
     'submitOutcome', 'TELEPTY_IDENTITY_ENV', 'teleptyChildEnv', 'SID_RE',
-  ]);
+  ], { process: { env: {} } });
   const { classifySend, sendChildEnv, SEND_FROM } = declarations('src/controller-link/send.ts', [
     'DEFINITE_REFUSAL_CODES', 'RESOLVER_REFUSALS', 'SSH_SUCCESS_RE', 'ANSI_RE', 'INJECT_ID_LINE_RE',
     'stripAnsi', 'classifySend', 'sendChildEnv', 'SEND_FROM',
-  ], { parseInjectId, submitOutcome, teleptyChildEnv });
+  ], { parseInjectId, submitOutcome, teleptyChildEnv, process: { env: {} } });
   const { matchRefPrompt, bindPrompt } = declarations('src/report/turn-hook.ts', [
     'REF_PROMPT_HEAD', 'REF_PROMPT_TAIL', 'matchRefPrompt', 'bindPrompt', 'readBounded', 'REF_MAX_BYTES',
     'sha256Hex', 'parseTrailer', 'TRAILER_MARKER', 'TRAILER_RE', 'UUID_RE',
@@ -127,6 +127,7 @@ export function consumers(suite, root) {
     let claimed;
     const { cmdReportAck } = declarations('src/tracker/cli.ts', ['cmdReportAck'], {
       env, SID_RE, reportPumpDeps: () => ({}),
+      reportUsage(cmd) { assert.fail(`Unexpected tracker usage for ${cmd}`); },
       reportAck: args => { claimed = args.byClaimed; return { stdout: '', status: 0 }; },
       process: { stdout: { write() {} }, stderr: { write() {} } },
     }, ['cmdReportAck']);
@@ -146,12 +147,16 @@ export function consumers(suite, root) {
       'INPUT_POLICY', 'inputPolicyRefusal', 'hasControlChar', 'refuseUnlessAdmitted',
       'allowCheckRefusal', 'allowCheckRelay', 'ALLOW_CHECK_ARGV', 'ALLOW_CHECK_SCHEMA',
       'ALLOW_CHECK_TIMEOUT_MS', 'ALLOW_CHECK_RELAY_BYTES',
-    ], { env, INPUT_POLICY_CLIENT_ENV, MODE: 'boot', path, Buffer, spawnSync(cmd, args) {
-      assert.equal(cmd, 'telepty');
-      assert.deepEqual(Array.from(args), ['allow-check', '--input-policy', 'user-supervised']);
-      assert(result, 'Unexpected allow-check call');
-      return { status: result.rc, signal: result.signal, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
-    } }, ['INPUT_POLICY']);
+    ], { env, INPUT_POLICY_CLIENT_ENV, MODE: 'boot', path, Buffer,
+      writeOut(fd, message) { assert.fail(`Unexpected boot refusal on fd ${fd}: ${message}`); },
+      process: { exit(rc) { assert.fail(`Unexpected boot exit ${rc}`); } },
+      spawnSync(cmd, args) {
+        assert.equal(cmd, 'telepty');
+        assert.deepEqual(Array.from(args), ['allow-check', '--input-policy', 'user-supervised']);
+        assert(result, 'Unexpected allow-check call');
+        return { status: result.rc, signal: result.signal, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+      },
+    }, ['INPUT_POLICY']);
     return INPUT_POLICY;
   }
 
@@ -300,6 +305,7 @@ except module['ScreenUnavailable'] as error:
     const events = [];
     const { subscribe } = declarations('src/bus-bridge/cli.ts', [
       'PROJECTION', 'bridgeLine', 'subscribe', 'SURFACE_ORPHANED_SRC', 'SURFACE_MISMATCHED_SRC',
+      'ERRLOG_MAX_BYTES', 'numEnv',
     ], {
       env: {}, STATE_DIR: suite.root, path, TELEPTY: 'telepty', ERRLOG: 'fixture-error-log',
       exists: () => false, fs: { openSync: () => 3, closeSync() {} },

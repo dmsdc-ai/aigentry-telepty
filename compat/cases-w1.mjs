@@ -11,14 +11,11 @@
 // - Every case runs inside `sealed`: a failure leaves as a new Error whose message has every generated secret of the
 //   run, the suite scratch root and absolute paths replaced, and no stack frames.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as edSign } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fixture, until, version } from './isolation.mjs';
 
 const loopback = '127.0.0.1';
@@ -34,8 +31,12 @@ const health = { status: 200, body: { status: 'ok', version } }; // src/protocol
 // ---- secret registry and error sealing (R2) ----
 
 let liveSecrets = null; // the generated values of the running case; scrubbed from any failure message
+let registerSecret;
 function remember(value) {
-  if (liveSecrets && typeof value === 'string' && value.length >= 8) liveSecrets.add(value);
+  if (liveSecrets && typeof value === 'string' && value.length >= 8) {
+    liveSecrets.add(value);
+    registerSecret(value);
+  }
   return value;
 }
 const secret = () => remember(randomBytes(32).toString('hex')); // throwaway, never recorded
@@ -52,6 +53,7 @@ function scrub(message, root) {
 function sealed(run) {
   return async (context) => {
     liveSecrets = new Set();
+    registerSecret = context.suite.registerSecret;
     try {
       await run(context);
     } catch (error) {
@@ -61,6 +63,7 @@ function sealed(run) {
       throw sealedError;
     } finally {
       liveSecrets = null;
+      registerSecret = undefined;
     }
   };
 }
@@ -682,175 +685,31 @@ function challengeDocument(capture, label, result) {
 }
 
 // ---- strict-mode daemon (reviews M5, R5) ----
-// Strict mode refuses the host token on /api/meta (src/principal/http.js:24,146-183), so isolation.mjs fixture() cannot
-// verify such a daemon. This launcher reuses fixture({offline:true}) for the container check (requireContainer), the
-// private home/state/work/tmp and fresh credentials, then repeats every fixture check that applies to a daemon it owns:
-// realpath and containment of the directories, the explicit child environment, full port validation, the state claim,
-// the PID start tick, listener-socket ownership and a signed daemon.inspect meta read with instance continuity.
-
-// /proc readers, copied from isolation.mjs:39-54 (not exported there).
-function startTick(pid) {
-  const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-  return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-}
-function ownsListener(pid, port) {
-  const address = '0100007F:' + port.toString(16).padStart(4, '0').toUpperCase();
-  const listeners = fs.readFileSync('/proc/net/tcp', 'utf8').trim().split('\n').slice(1)
-    .map((line) => line.trim().split(/\s+/)).filter((row) => row[1] === address && row[3] === '0A');
-  if (listeners.length !== 1) return false;
-  const fds = `/proc/${pid}/fd`;
-  return fs.readdirSync(fds).some((fd) => {
-    try { return fs.readlinkSync(path.join(fds, fd)) === `socket:[${listeners[0][9]}]`; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
-  });
-}
-
-// Cancelable bounded wait, as isolation.mjs:72-76.
-async function settled(done, timeoutMs) {
-  const deadline = new AbortController();
-  const timeout = sleep(timeoutMs, null, { signal: deadline.signal, ref: false }).catch(() => null);
-  try { return await Promise.race([done, timeout]); } finally { deadline.abort(); }
-}
-
-const OUTPUT_LIMIT = 8 * 1024 * 1024; // isolation.mjs:64-70, applied to stdout and stderr each
-
-// R5: `done` settles only on 'close' after a successful spawn, or on a spawn failure. A signal-delivery error on a
-// running child is recorded and surfaced; it never counts as an exit.
-async function stopOwned(owned) {
-  owned.child.kill('SIGTERM');
-  if (await settled(owned.done, 3000)) return;
-  owned.child.kill('SIGKILL');
-  if (await settled(owned.done, 5000)) return;
-  for (const pipe of owned.child.stdio) pipe?.destroy();
-  const signalErrors = owned.signalErrors.length ? ` (signal delivery failed: ${owned.signalErrors.join(', ')})` : '';
-  throw new Error(`Strict daemon did not close within 5 seconds of SIGKILL${signalErrors}`);
-}
-
-const STRICT_ENV_KEYS = ['TELEPTY_BIND', 'TELEPTY_HOST', 'TELEPTY_MACHINE_ID', 'TELEPTY_NO_TAILNET_AUTO', 'TELEPTY_AUTH_TOKEN',
-  'TELEPTY_CLIENT_RESTART', 'TELEPTY_SKIP_DAEMON_REPAIR', 'TELEPTY_PORT', 'TELEPTY_PRINCIPAL_MODE', 'TELEPTY_PRINCIPAL_TRUST_FILE'];
-
+// The fixture owns launch, listener identity and teardown. W1 retains proof construction
+// and the public challenge capture.
 async function strictDaemon(suite, capture, grants, keyId) {
-  const base = await fixture(suite, { offline: true });
-  remember(base.token);
-  let owned = null;
-  // Review 3 major 2: a child that survives bounded TERM/KILL is released (unref) so it cannot keep the runner alive; the
-  // stop failure is propagated, and a fixture-close failure is kept beside it.
-  const close = async () => {
-    const errors = [];
-    if (owned) {
-      try { await stopOwned(owned); } catch (error) { try { owned.child.unref(); } catch { /* already released */ } errors.push(error); }
-    }
-    try { await base.close(); } catch (error) { errors.push(error); }
-    if (errors.length === 1) throw errors[0];
-    if (errors.length > 1) throw new AggregateError(errors, errors.map((error) => error?.message).join(' | '));
-  };
-  try {
-    const key = principalKey(keyId);
-    const tmp = path.join(base.root, 'tmp');
-    const trust = writeTrust(base.state, key, grants);
-    const env = {
-      HOME: base.home, USERPROFILE: base.home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: base.home,
-      XDG_STATE_HOME: base.home, XDG_DATA_HOME: base.home, XDG_CACHE_HOME: base.home, PATH: '/usr/bin:/bin',
-      LANG: 'C.UTF-8', TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_BIND: loopback, TELEPTY_HOST: loopback,
-      TELEPTY_MACHINE_ID: machineId, TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_AUTH_TOKEN: base.token,
-      TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1', TELEPTY_PORT: '0',
-      TELEPTY_PRINCIPAL_MODE: 'strict', TELEPTY_PRINCIPAL_TRUST_FILE: trust,
-    };
-    let port = null;
-    // Review 3 minor 2: only the filesystem read is wrapped (its error carries a path); assertions keep their own label.
-    const wrapFs = (read, what) => { try { return read(); } catch (error) { throw new Error(`Strict fixture ${what} unreadable (${error.code ?? 'error'})`); } };
-    const real = (target, what) => wrapFs(() => fs.realpathSync(target), what);
-    const checkHome = () => { // isolation.mjs:154-170
-      for (const directory of [base.state, base.cwd, tmp]) assert(real(directory, 'directory') === directory, 'Strict fixture directory was redirected');
-      assert(base.state === path.join(base.home, '.telepty'), 'Strict fixture state is not the home state directory');
-      assert(base.state.startsWith(suite.root + '/'), 'Strict fixture state falls outside the suite directory');
-      assert(base.home !== os.homedir(), 'Strict fixture home is the runner home');
-      assert(real(trust, 'trust file') === trust, 'Strict trust file was redirected');
-      assert(trust.startsWith(base.state + '/'), 'Strict trust file falls outside the fixture state');
-      assert(env.HOME === base.home && env.USERPROFILE === base.home, 'Strict fixture home variables changed');
-      assert(env.TMPDIR === tmp && env.TMP === tmp && env.TEMP === tmp, 'Strict fixture temp variables changed');
-      assert(env.TELEPTY_BIND === loopback && env.TELEPTY_HOST === loopback, 'Strict fixture is not bound to loopback');
-      assert(env.TELEPTY_NO_TAILNET_AUTO === '1', 'Strict fixture tailnet auto-discovery is not disabled');
-      assert(env.TELEPTY_AUTH_TOKEN === base.token, 'Strict fixture credential changed');
-      assert(env.TELEPTY_PORT === '0' && env.TELEPTY_PRINCIPAL_MODE === 'strict', 'Strict fixture port or mode changed');
-      assert.deepEqual(Object.keys(env).filter((name) => /^(TELEPTY|AIGENTRY)_/.test(name)).sort(), [...STRICT_ENV_KEYS].sort(),
-        'Strict fixture environment carries an unexpected TELEPTY_/AIGENTRY_ variable');
-    };
-    const checkPort = () => { // isolation.mjs:171-175
-      checkHome();
-      assert(Number.isInteger(port) && port > 0 && port <= 65535 && port !== defaultPort, 'Unsafe strict fixture port');
-    };
-    checkHome();
-    assert(real(suite.daemon, 'daemon path') === suite.daemon, 'Daemon path was redirected');
-    const child = spawn(process.execPath, [suite.daemon], { env, cwd: base.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned = { child, signalErrors: [], done: null };
-    let spawned = false;
-    let spawnError = null;
-    let overflow = null;
-    let stdout = Buffer.alloc(0);
-    let stderrBytes = 0;
-    owned.done = new Promise((resolve) => {
-      child.once('spawn', () => { spawned = true; });
-      child.on('error', (error) => {
-        if (!spawned) { spawnError = error.code ?? 'error'; resolve({ spawnError }); }
-        else owned.signalErrors.push(/^[A-Z_]{2,32}$/.test(error.code ?? '') ? error.code : 'error');
-      });
-      child.once('close', (rc, signal) => resolve({ rc, signal }));
-    });
-    const overflowed = (stream) => { overflow = stream; child.kill('SIGKILL'); };
-    child.stdout.on('data', (chunk) => {
-      if (overflow) return;
-      if (stdout.length + chunk.length > OUTPUT_LIMIT) return overflowed('stdout');
-      stdout = Buffer.concat([stdout, chunk]);
-    });
-    child.stderr.on('data', (chunk) => { // counted against the limit, never kept or recorded (it can carry paths)
-      if (overflow) return;
-      stderrBytes += chunk.length;
-      if (stderrBytes > OUTPUT_LIMIT) overflowed('stderr');
-    });
-    port = await until(() => {
-      assert(!spawnError, `Strict daemon failed to spawn (${spawnError})`);
-      assert(!overflow, `Strict daemon ${overflow} exceeded 8 MiB`);
-      assert(child.exitCode === null && child.signalCode === null, `Strict daemon exited (code ${child.exitCode}, signal ${child.signalCode})`);
-      const match = /daemon listening on http:\/\/127\.0\.0\.1:(\d+)\b/.exec(text(stdout));
-      return match && Number(match[1]);
-    }, 'strict daemon to announce its assigned port');
-    checkPort();
-    const claim = wrapFs(() => JSON.parse(fs.readFileSync(path.join(base.state, 'daemon-state.json'), 'utf8')), 'state claim');
-    assert(claim.pid === child.pid, 'Strict claim pid differs from the owned child');
-    assert(claim.port === 0, 'Strict claim does not record the requested port 0');
-    assert(claim.version === version, 'Strict claim version differs');
-    const tick = wrapFs(() => startTick(child.pid), 'process start tick');
-    let challenge = null;
-    let instance = null;
-    const verify = async () => {
-      checkPort();
-      assert(!overflow, `Strict daemon ${overflow} exceeded 8 MiB`);
-      assert(!owned.signalErrors.length, 'Strict daemon signal delivery failed');
-      assert(wrapFs(() => startTick(child.pid), 'process start tick') === tick, 'Strict daemon PID start time changed');
-      assert(wrapFs(() => ownsListener(child.pid, port), 'listener table'), 'Strict daemon does not own the listener');
-      if (!challenge) challenge = challengeDocument(capture, 'strict/public/challenge', await send(port, 'GET', '/api/auth/challenge'));
-      const meta = await send(port, 'GET', '/api/meta', { headers: {
-        'x-telepty-principal': assertion(key, challenge, { method: 'GET', target: '/api/meta', action: 'daemon.inspect' }) } });
-      assert(meta.status === 200, `Strict signed meta: ${describe(meta)}`);
-      const body = parse(meta) ?? {};
-      assert(body.pid === child.pid, 'Strict meta pid differs from the owned child');
-      assert(body.port === port, 'Strict meta port differs from the announced port');
-      assert(body.host === loopback, 'Strict meta host differs');
-      assert(body.version === version, 'Strict meta version differs');
-      assert(typeof body.instance_id === 'string' && /^[A-Za-z0-9_-]{24}$/.test(body.instance_id), 'Strict meta instance id is malformed');
-      if (instance === null) instance = body.instance_id;
-      assert(body.instance_id === instance, 'Strict daemon instance changed');
-    };
-    await verify();
-    return { root: base.root, home: base.home, state: base.state, cwd: base.cwd, token: base.token, port, key, verify, close,
-      get challenge() { return challenge; } };
-  } catch (error) {
-    try { await close(); } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], `${error?.message} | cleanup failed: ${cleanupError?.message}`);
-    }
-    throw error;
-  }
+  const key = principalKey(keyId);
+  let challenge;
+  const daemon = await fixture(suite, {
+    preparePrincipal({ state }) {
+      return {
+        trustFile: writeTrust(state, key, grants),
+        async readMeta(request) {
+          if (!challenge) {
+            const result = await request('/api/auth/challenge', { auth: false });
+            challenge = challengeDocument(capture, 'strict/public/challenge', {
+              ...result, headers: Object.fromEntries(result.headers),
+            });
+          }
+          return request('/api/meta', { auth: false, headers: {
+            'x-telepty-principal': assertion(key, challenge, { method: 'GET', target: '/api/meta', action: 'daemon.inspect' }),
+          } });
+        },
+      };
+    },
+  });
+  remember(daemon.token);
+  return { ...daemon, key, challenge };
 }
 
 export const casesW1 = {

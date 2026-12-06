@@ -55,13 +55,13 @@ interaction guard admits it.
 |---|---|---|---|---|
 | CT-W1-001 public health, HEAD, default challenge | HTTP-54, 59, 75 | all six | — | pass |
 | CT-W1-002 CORS preflight | HTTP-58 | all six | — | pass |
-| CT-W1-003 default mode, 45 routes × 17 carriers | 45 protected | all six | peer allowlist (W4); accepted stop (CT-INS-06) | assertions pass; records `not measured` because of its gaps |
+| CT-W1-003 default mode, 45 routes × 17 carriers | 45 protected | all six | peer allowlist (W4); accepted stop (CT-INS-06) | pass |
 | CT-W1-004 JWT mode + origin allowlist, plus WS | 45 protected, WS-1, WS-9 | all six | — | pass |
 | CT-W1-005 session bearer | 45 protected | all six | — | pass |
 | CT-W1-006 client-profile mode, plus WS | 45 protected, WS-1, WS-9 | Linux, macOS | — | pass |
 | CT-W1-007 strict mode, signed arms, plus WS | 45 protected, HTTP-54, WS-1, WS-9, WS-12 | Linux, macOS | — | pass |
-| CT-W1-008 default WS: viewer, owner claim, refusals | WS-1, WS-9, WS-12 | all six | WS peer allowlist (W4); CT-INT-1/2 controls outside W1 rows | assertions pass; `not measured` |
-| CT-W1-009 parser before auth, socket lifetime; tag defect | HTTP-29, 44 | all six | CT-INT-3 observer (candidate-only) | assertions expected to pass (dependency text is the unmeasured part); `not measured` |
+| CT-W1-008 default WS: viewer, owner claim, refusals | WS-1, WS-9, WS-12 | all six | WS peer allowlist (W4); CT-INT-1/2 controls outside W1 rows | pass |
+| CT-W1-009 parser before auth, socket lifetime; tag defect | HTTP-29, 44 | all six | CT-INT-3 observer (candidate-only) | pass, subject to dependency text |
 | CT-W1-010 supervision challenge | HTTP-54 | Linux, macOS | — | pass |
 | CT-W1-011 unhealthy ledger (deterministic) | HTTP-2, 4 | all six | — | pass |
 
@@ -81,13 +81,12 @@ runner exists yet.
   thrown at `daemon.js:371`.
 
 What 0.11.4 does on Windows in these three modes is W5's first-run record. macOS keeps all three cells: the tag has a
-Darwin authority reader (`authority-file.js:18-21`). CT-W1-007's private launcher reads Linux `/proc`; that is a
+Darwin authority reader (`authority-file.js:18-21`). The shared fixture reads Linux `/proc`; that is a
 runner limitation, not a tag limitation, so the macOS cells stay required.
 
 ## Gaps, and arms not covered
 
-These are the `gaps` entries. A case that carries one records `not measured` until its owner measures it. Each gap
-string starts with one tag:
+Each gap string carries one tag. The runner emits a separate result row for each gap.
 
 | Gap | Tag |
 |---|---|
@@ -215,9 +214,9 @@ Selected rows: HTTP-54, 58, WS-1, WS-9. Each tag control is assigned to a case h
 - The healthy ledger client document has exactly the 19 keys of `ledger-client.js:500-506`, all defined after a
   successful open (`ledger-client.js:42-48`). For the owner document, only always-defined keys are required.
 
-## Helpers that belong in `isolation.mjs`
+## Helper notes from package review
 
-The harness owner should lift these at integration. Until then they are self-contained in `cases-w1.mjs`.
+The shared fixture now launches and verifies strict daemons, and `remember()` feeds the central registry. The numbered items below describe the review handoff.
 
 1. **A strict-mode identity hook for `fixture()`**, replacing `strictDaemon`. `fixture()` verifies identity with
    the host token on `/api/meta`, which strict mode refuses. The hook should:

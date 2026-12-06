@@ -8,6 +8,7 @@ const spawnResult = ({ rc, stdout, stderr, signal = null }) =>
 const runnerResult = ({ rc, stdout, stderr, truncated = false }) =>
   ({ rc, stdout: text(stdout), stderr: text(stderr), truncated });
 const plain = value => JSON.parse(JSON.stringify(value));
+const outsideReplay = name => () => assert.fail(`Unexpected replay call to ${name}`);
 
 export function wave2Replay({ suite, declarations, consumerSource, teleptyChildEnv, sendChildEnv, SEND_FROM }) {
   const plan = declarations('src/orchestrator-boot/plan.ts', [
@@ -18,7 +19,7 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
   function boot(result, { port = 3848, replies = {} } = {}) {
     return declarations('src/orchestrator-boot/cli.ts', [
       'PREFLIGHT_TIMEOUT_MS', 'PREFLIGHT_OUTPUT_BYTES', 'CREATE_VERB', 'REQUIRED_DAEMON_CAPS',
-      'TELEPTY_MIN_VERSION', 'TELEPTY_REQUIREMENT', 'TELEPTY_DAEMON_REQUIREMENT',
+      'TELEPTY_MIN_VERSION', 'TELEPTY_INSTALL_COMMAND', 'TELEPTY_REQUIREMENT', 'TELEPTY_DAEMON_REQUIREMENT',
       'TELEPTY_PORT', 'preflightTarget', 'shown', 'sidPathSegment', 'jsonObject',
       'bootCapabilitiesRefusal', 'bootPreflight', 'localGet',
     ], {
@@ -40,7 +41,7 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
     const { teleptyCapabilityVerdict } = declarations('bin/init/cli.mjs', [
       'teleptyCapabilityVerdict', 'shownJson', 'TELEPTY_REQUIRED_VERBS',
       'TELEPTY_CAPABILITIES_SCHEMA', 'TELEPTY_PROBE_TIMEOUT_MS', 'TELEPTY_PROBE_MAX_BYTES',
-    ], { process: { platform: 'linux' }, Buffer, spawnSync(bin, args) {
+    ], { process: { platform: 'linux' }, Buffer, winRun: outsideReplay('winRun'), spawnSync(bin, args) {
       assert.equal(bin, '/fixture/telepty');
       assert.deepEqual(Array.from(args), ['boot-capabilities']);
       return spawnResult(result);
@@ -57,7 +58,8 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
   function reportPort(result, from, expected) {
     const { defaultTeleptyPort } = declarations('src/report/pump.ts', [
       'defaultTeleptyPort', 'BROKER_SID', 'isRecord',
-    ], { process: { platform: 'linux' }, INJECT_TIMEOUT_MS, teleptyChildEnv: () => teleptyChildEnv({}), spawnSync(bin, args) {
+    ], { process: { platform: 'linux' }, crossSpawn: { sync: outsideReplay('crossSpawn.sync') },
+      INJECT_TIMEOUT_MS, teleptyChildEnv: () => teleptyChildEnv({}), spawnSync(bin, args) {
       assert.equal(bin, 'telepty');
       assert.deepEqual(Array.from(args), expected);
       return spawnResult(result);
@@ -111,6 +113,7 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
       },
       registryRun(args) { observations.push(Array.from(args)); return 0; },
       seenContains: () => false, nowIso: () => 'fixture', OBSERVATIONS_LOG: 'events', OBSERVATIONS_SEEN: 'seen',
+      DISCONNECTED_LOG: 'disconnected',
       fs: { appendFileSync() {} }, emitAlert: line => alerts.push(line), forwardToOrch() {},
     }, ['pollObservationsAndHold']);
     const hold = pollObservationsAndHold(sid, 'fixture-dispatch', injectId);
@@ -160,12 +163,14 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
     } else if (kind === 'reconciler') {
       const { resumeWorker } = declarations('src/reconciler/cli.ts', ['resumeWorker', 'RESUME_MSG'], {
         ...common, ORCH_SID: sender, resumeLedger: () => 'SEND 1', RESUME_MAX_PER_HOUR: 1,
-        emitAlert: line => alerts.push(line),
+        emitAlert: line => alerts.push(line), log() {},
       }, ['resumeWorker']);
       resumeWorker(target);
     } else {
       const { forwardToOrch } = declarations('src/tracker/cli.ts', ['forwardToOrch'], {
         ...common, TRACKER_SID: sender, hostPowerState: () => 'awake',
+        SLEEP_QUEUE: 'fixture-queue', nowIso: () => 'fixture',
+        fs: { appendFileSync: outsideReplay('tracker sleep queue') },
       }, ['forwardToOrch']);
       forwardToOrch(prompt);
     }
@@ -177,11 +182,14 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
     const calls = [];
     const patches = [];
     let status;
-    const { cmdDecide } = declarations('src/hitl/cli.ts', ['cmdDecide', 'decideRest'], {
+    const { cmdDecide } = declarations('src/hitl/cli.ts', ['cmdDecide', 'decideRest', 'shiftTwo'], {
       path, DECIDED_DIR: '/fixture/decided', PENDING_DIR: '/fixture/pending',
       mktempFile: name => name, claimRename: () => true, nowIso: () => 'fixture',
       gateField: (_file, name) => ({ subject_sid: target, resume: 'reinject' })[name],
       registryCloseGate(sid) { assert.equal(sid, target); },
+      registryClearRedispatch: outsideReplay('registryClearRedispatch'),
+      registrySetLifecycle: outsideReplay('registrySetLifecycle'),
+      die: outsideReplay('HITL error'), usage: outsideReplay('HITL usage'), isFile: () => false,
       TELEPTY: 'telepty', ORCH_SID: 'orchestrator', commandExists: () => true,
       runQuiet(bin, args) { assert.equal(bin, 'telepty'); calls.push(Array.from(args)); return result.rc; },
       async gatePatch(_claim, fields) { patches.push(Object.fromEntries(fields)); },
@@ -222,6 +230,9 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
     ], {
       process: { env: { TELEPTY_HOST: host, TELEPTY_PORT: String(port) } },
       URL, loadTeleptyAuthToken: () => token, teleptyBusState: {}, _deps: { appendRuntimeLog() {} },
+      ackPendingTeleptyTurn: outsideReplay('transport acknowledgement'),
+      completePendingTeleptySemantic: outsideReplay('semantic completion'),
+      updateTeleptySessionHealth: outsideReplay('health event'),
       async fetch(url, options) {
         assert.equal(url, 'http://' + host + ':' + port + '/api/bus/publish');
         assert.equal(options.method, 'POST');

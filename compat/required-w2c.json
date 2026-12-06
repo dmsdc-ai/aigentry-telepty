@@ -19,7 +19,7 @@
     "implementation": "tag-wire",
     "gaps": [
       "[policy] I1-CLI-2, I1-CLI-244 — The harness command-admission rule excludes daemon, service, update, uninstall and cleanup-daemons. With --help before --, each word returns from the global interceptor before any lifecycle dispatch (cli.js:2119–2141,2524,2557,2594,2664,2772,2786).",
-      "[non-public] I1-CLI-283 — Running the devkit consumer probe needs the separately pinned devkit source, which is absent from the public tag fixture. The exact CLI help bytes are asserted."
+      "[fixture] I1-CLI-283 — The W0 CT-I2-37 control replays the pinned devkit probe. This case asserts the exact CLI help bytes and does not replay its own capture."
     ]
   },
   "CT-W2C-002": {
@@ -324,9 +324,9 @@
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[fixture] I1-CLI-265 — A non-immediate owner protocol fixture is needed to elicit the legacy transport wording live.",
-      "[non-public] I1-CLI-265 — Running the bound classifier needs the coordinator's pinned consumer checkout, which is absent from the public tag fixture."
-    ]
+      "[fixture] I1-CLI-265 — A non-immediate owner protocol fixture is needed to elicit the legacy transport wording live."
+    ],
+    "consumer": true
   },
   "CT-W2C-017": {
     "rows": [

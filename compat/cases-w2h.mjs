@@ -113,12 +113,16 @@ function resources(suite) {
     async socket(daemon, route, headers = {}) {
       await daemon.verify();
       assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
+      suite.registerFields(headers);
+      const url = new URL(`ws://127.0.0.1:${daemon.port}${route}`);
+      for (const [name, value] of url.searchParams) suite.registerFields({ [name]: value });
       const WebSocket = suite.dependency('ws');
-      const socket = new WebSocket(`ws://127.0.0.1:${daemon.port}${route}`, {
+      const socket = new WebSocket(url, {
         headers: { 'x-telepty-token': daemon.token, ...headers }, handshakeTimeout: 5000, followRedirects: false });
       sockets.push(socket);
       const frames = [];
       socket.on('message', (data, binary) => {
+        suite.registerJson(Buffer.from(data));
         if (binary) return frames.push(data);
         try { frames.push(JSON.parse(data.toString())); } catch { frames.push({ type: '<non-JSON frame>' }); }
       });
@@ -204,14 +208,10 @@ async function releaseSpawned(daemon, ids) {
 
 const post = (daemon, route, body, extra = {}) => daemon.request(route, { method: 'POST', body, ...extra });
 
-// Helper that belongs in isolation.mjs: the fixture request with response headers. Identity is verified first.
+// The extra meta read preserves the pre-request sequence of the original probes.
 async function requestWithHeaders(daemon, route, { method = 'GET', body } = {}) {
   await daemon.verify();
-  const result = await fetch(`http://127.0.0.1:${daemon.port}${route}`, { method, redirect: 'error', signal: AbortSignal.timeout(12000),
-    headers: { 'x-telepty-token': daemon.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body) });
-  const bytes = Buffer.from(await result.arrayBuffer());
-  return { status: result.status, headers: result.headers, bytes, json: () => JSON.parse(text(bytes)) };
+  return daemon.request(route, { method, body });
 }
 
 async function register(daemon, id, options = {}) {
@@ -290,6 +290,7 @@ async function claimOwner(owned, daemon, id, registration, { capabilities = fals
     'x-telepty-session-token': registration.session_token,
     ...(capabilities ? { 'x-telepty-bridge-capabilities': ownerCapabilities } : {}) });
   const claim = await owner.frame(frame => frame.type === 'owner_token', `owner_token for ${id}`);
+  if (typeof claim.readiness_nonce === 'string') daemon.registerSecret(claim.readiness_nonce);
   return { owner, claim };
 }
 
@@ -2177,7 +2178,7 @@ export const casesW2H = {
       assert.deepEqual(response(await daemon.request('/api/peers/forward-receipts/short'), 400), refuse('FORWARD_INVALID_REQUEST'));
       assert.deepEqual(response(await daemon.request(`/api/peers/forward-receipts/${'k'.repeat(16)}`), 404), refuse('RECEIPT_NOT_FOUND'));
       const egress = (peer, sid, body) => post(daemon, `/api/peers/${peer}/sessions/${sid}/inject`, body);
-      const key = () => randomBytes(12).toString('hex');
+      const key = () => daemon.registerSecret(randomBytes(12).toString('hex'));
       assert.deepEqual(response(await egress('nobody', 'remote', { prompt: 'p', idempotency_key: key(), expected_epoch: 'e', extra: 1 }), 400), refuse('FORWARD_INVALID_REQUEST'));
       assert.deepEqual(response(await egress('nobody', 'remote', { prompt: 'p', idempotency_key: 'short', expected_epoch: 'e' }), 400), refuse('FORWARD_INVALID_REQUEST'));
       const unknownPeer = await egress('nobody', 'remote', { prompt: 'p', idempotency_key: key(), expected_epoch: 'e' });
@@ -2186,9 +2187,10 @@ export const casesW2H = {
 
       await using(suite, {}, async remote => {
         const box = await poll(remote, 'fwd-box');
+        const lonelyToken = daemon.registerSecret(randomBytes(16).toString('hex'));
         const write = (beta) => fs.writeFileSync(path.join(daemon.state, 'peers.json'), JSON.stringify({ peers: {
-          lonely: { transport: 'http', host: '127.0.0.1', port: 9, token: randomBytes(16).toString('hex'), machineId: 'lonely' },
-          beta: { transport: 'http', host: '127.0.0.1', port: remote.port, token: remote.token, machineId: 'beta', ...beta } } }), { mode: 0o600 });
+          lonely: { transport: 'http', host: '127.0.0.1', port: 9, token: lonelyToken, machineId: 'lonely' },
+          beta: { transport: 'http', host: '127.0.0.1', port: remote.port, token: daemon.registerSecret(remote.token), machineId: 'beta', ...beta } } }), { mode: 0o600 });
         write({});
         const known = response(await daemon.request('/api/peers')).known;
         assert.deepEqual(Object.keys(known).sort(), ['beta', 'lonely']);
@@ -2234,7 +2236,7 @@ export const casesW2H = {
       });
 
       const ingress = (id, body) => post(daemon, `/api/forwarded/sessions/${id}/inject`, body);
-      const forwarding = () => ({ hop: 1, key: randomBytes(32).toString('hex') });
+      const forwarding = () => ({ hop: 1, key: daemon.registerSecret(randomBytes(32).toString('hex')) });
       assert.deepEqual(response(await ingress('fwd', { prompt: 'p', exact_target: true, expected_epoch: 'e' }), 400), refuse('FORWARD_INVALID_REQUEST'));
       assert.deepEqual(response(await ingress('fwd', { prompt: 'p', exact_target: false, expected_epoch: 'e', forwarding: forwarding() }), 400), refuse('FORWARD_INVALID_REQUEST'));
       assert.deepEqual(response(await ingress('fwd', { prompt: 'p', exact_target: true, expected_epoch: 'e', forwarding: forwarding() }), 404), refuse('SESSION_NOT_FOUND'));

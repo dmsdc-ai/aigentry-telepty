@@ -12,6 +12,7 @@ import { evidenceSecrets } from './evidence.mjs';
 export const version = '0.11.4';
 const loopback = '127.0.0.1';
 const defaultPort = 3848;
+const fixtureSuites = new WeakMap();
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 export async function until(probe, description, timeout = 12000) {
@@ -65,6 +66,7 @@ function launch(file, argv, env, cwd) {
   let stderr = Buffer.alloc(0);
   let closed = false;
   let spawnError;
+  let overflow = false;
   const signalErrors = [];
   child.on('error', error => {
     if (child.pid !== undefined) signalErrors.push(error);
@@ -82,6 +84,7 @@ function launch(file, argv, env, cwd) {
   }
   function collect(previous, chunk) {
     if (previous.length + chunk.length > 8 * 1024 * 1024) {
+      overflow = true;
       signal('SIGKILL');
       return previous;
     }
@@ -90,7 +93,7 @@ function launch(file, argv, env, cwd) {
   child.stdout.on('data', chunk => { stdout = collect(stdout, chunk); });
   child.stderr.on('data', chunk => { stderr = collect(stderr, chunk); });
   child.stdin.on('error', () => {});
-  return { child, done, signal, signalErrors, get closed() { return closed; },
+  return { child, done, signal, signalErrors, get closed() { return closed; }, get overflow() { return overflow; },
     get stdout() { return stdout; }, get stderr() { return stderr; } };
 }
 
@@ -116,6 +119,7 @@ async function stop(run) {
 
   // A descendant can retain an inherited pipe even after the owned child exits.
   for (const pipe of run.child.stdio) pipe?.destroy();
+  run.child.unref();
   throw new AggregateError(run.signalErrors, 'Fixture PID ' + run.child.pid +
     ' did not close after SIGKILL' + (run.signalErrors.length ? ': ' +
       run.signalErrors.map(error => error.message).join(' | ') : ''));
@@ -162,6 +166,22 @@ const commands = new Set(['boot-capabilities', '--version', '--help', 'allow-che
   'multicast', // cli.js:4816–4866 resolves recipients before posting grouped fixture injects.
   'reply', // cli.js:4619–4651 reads a return locator, then posts a fixture inject.
   'status', // cli.js:4654–4727 reads and prints session state.
+  'version', // cli.js:2492–2495 prints the packaged version.
+  'w2c-unknown-command', // cli.js:5921–5922 falls through to global help.
+  'clear-strand-v1', // cli.js:2515–2519 posts one bound clear to the fixture.
+  'readiness', 'wait-ready', // cli.js:2541–2545 polls the fixture handshake.
+  'init', // cli.js:2548–2555 prints a packaged snippet.
+  'mailbox', // cli.js:2847–2850 reads or acknowledges a fixture mailbox.
+  'diagnose', // cli.js:4151–4161 reads diagnostics and can probe fixture TCP.
+  'ledger', // cli.js:4538–4548 reads fixture ledger status.
+  'handoff', // cli.js:5432–5625 reads stdin and uses local coordination routes.
+  'enable', 'wrap', // cli.js:2974–2985,3068–3118 launch fixture-owned bridge children.
+  'enter', // cli.js:4457–4497 targets fixture sessions or rejects the synthetic SSH address.
+  'status-report', // cli.js:4654–4815 reports locally and refuses SSH targets.
+  'delete', // cli.js:4952–4964 removes fixture records or closes their owned PTYs.
+  'kill', // cli.js:4966–5006 signals the cases' registered owned targets.
+  'clean', // cli.js:5008–5114 deletes PID-less ghosts or kills case-owned aged children.
+  'rename', // cli.js:5117–5139 moves a fixture record and its credential mapping.
 ]);
 
 export async function using(suite, options, action) {
@@ -199,8 +219,49 @@ async function closeSocket(socket) {
   await closed;
 }
 
-export async function fixture(suite, { offline = false, prepare, prepareClient, sharedToken, cliFileToken = false } = {}) {
+export async function usingCliPty(suite, daemon, args, use) {
   requireContainer();
+  assert(fixtureSuites.get(daemon) === suite && suite.fixtures.has(daemon.root), 'PTY fixture containment');
+  assert((args.length === 1 && args[0] === 'attach') ||
+    (args.length === 2 && args[0] === 'handoff' && args[1] === 'drop'), 'PTY command is a reviewed terminal control');
+  await daemon.verify();
+  assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
+  const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
+    name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
+    env: { HOME: daemon.home, USERPROFILE: daemon.home, PATH: '/usr/bin:/bin', TERM: 'xterm-256color',
+      LANG: 'C.UTF-8', NODE_NO_WARNINGS: '1', TELEPTY_HOST: '127.0.0.1', TELEPTY_PORT: String(daemon.port),
+      TELEPTY_AUTH_TOKEN: daemon.token, TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_CLIENT_RESTART: 'off', TELEPTY_SKIP_DAEMON_REPAIR: '1' },
+  });
+  let stdout = '';
+  let exit;
+  const data = pty.onData(chunk => { if (stdout.length < 65536) stdout += chunk; });
+  const ended = pty.onExit(event => { exit = event; });
+  let useFailed = false;
+  try {
+    await use({ pty, get stdout() { return stdout; }, get exit() { return exit; } });
+  } catch (error) {
+    useFailed = true;
+    throw error;
+  } finally {
+    try {
+      try {
+        if (!exit) {
+          try { pty.kill('SIGKILL'); } catch { /* exit can race with kill */ }
+          await until(() => exit, 'case-owned CLI PTY to exit', 5000);
+        }
+      } finally {
+        try { data.dispose(); } finally { ended.dispose(); }
+      }
+    } catch (error) {
+      if (!useFailed) throw error;
+    }
+  }
+}
+
+export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
+  sharedToken, cliFileToken = false } = {}) {
+  requireContainer();
+  assert(!(offline && preparePrincipal), 'Strict principal mode requires a live fixture');
   const root = fs.mkdtempSync(path.join(suite.root, 'fixture-'));
   const home = path.join(root, 'home');
   const state = path.join(home, '.telepty');
@@ -218,9 +279,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   };
   const children = [];
   const peers = new Map();
+  let peerConfiguration;
   const sockets = [];
   suite.fixtures.add(root);
-  let run, port, tick, identity;
+  let run, port, tick, identity, strictMeta, trustFile;
   const close = async () => {
     const errors = [];
     for (const result of await Promise.allSettled(sockets.map(closeSocket))) {
@@ -247,6 +309,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.equal(env.TELEPTY_BIND, loopback);
     assert.equal(env.TELEPTY_HOST, loopback);
     assert.equal(env.TELEPTY_AUTH_TOKEN, token);
+    if (trustFile) {
+      assert(trustFile.startsWith(state + '/'), 'Strict trust file must be in fixture state');
+      assert.equal(fs.realpathSync(trustFile), trustFile);
+      assert.equal(env.TELEPTY_PRINCIPAL_MODE, 'strict');
+      assert.equal(env.TELEPTY_PRINCIPAL_TRUST_FILE, trustFile);
+    }
   }
   function checkPort() {
     checkHome();
@@ -254,6 +322,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   }
   function checkListener() {
     checkPort();
+    assert(!run.overflow, 'Fixture daemon output exceeded 8 MiB');
+    assert.equal(run.signalErrors.length, 0, 'Fixture daemon signal delivery failed');
     const pid = run.child.pid;
     assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
     assert(ownsListener(pid, port), 'Fixture child does not own the listener');
@@ -274,10 +344,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const raw = Buffer.from(await response.arrayBuffer());
     registerFields(Object.fromEntries(response.headers));
     registerJson(raw);
-    return { status: response.status, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
+    return { status: response.status, headers: response.headers, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
   }
   async function verify() {
-    const result = await request('/api/meta');
+    const result = strictMeta ? await strictMeta(request) : await request('/api/meta');
     assert.equal(result.status, 200);
     const meta = result.json();
     assert.equal(meta.pid, run.child.pid);
@@ -288,10 +358,37 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (identity) assert.equal(meta.instance_id, identity.instance_id, 'Daemon instance changed');
     return meta;
   }
+  // cli.js:4816–4865 groups recipients by address. Admit named peers written by usePeer().
+  function isFixtureMulticast(target) {
+    const file = path.join(state, 'peers.json');
+    if (!peerConfiguration || fs.realpathSync(file) !== file || fs.readFileSync(file, 'utf8') !== peerConfiguration) return false;
+    return target.split(',').map(ref => ref.trim()).every(ref => /^[\w-]+$/.test(ref) ||
+      (/^[\w-]+@[a-z]+$/.test(ref) && peers.has(ref.split('@')[1])));
+  }
+  // cli.js:4629–4638 refuses an unregistered claimed cross-host return before resolution.
+  function isUnknownFixtureReply(row) {
+    return row.lastInjectReplyTo === 'worker@reply-fixture.invalid' &&
+      row.lastInjectReturn?.claimed_cross_host === true &&
+      !peers.size && !fs.existsSync(path.join(state, 'peers.json'));
+  }
+  // cli.js:5274–5283 reads the context file before discovery, including the ENOENT arm.
+  function isFixtureContext(args) {
+    const index = args.indexOf('--context');
+    const file = args[index + 1];
+    if (!file || !path.isAbsolute(file) || args.lastIndexOf('--context') !== index) return false;
+    const parent = fs.realpathSync(path.dirname(file));
+    if (parent !== home && !parent.startsWith(home + '/')) return false;
+    if (fs.realpathSync(home) !== home) return false;
+    const leaf = fs.lstatSync(path.join(parent, path.basename(file)), { throwIfNoEntry: false });
+    return leaf === undefined || leaf.isFile();
+  }
+
   async function startCli(args, executable) {
     assert(commands.has(args[0]), 'Command outside this work package');
+    if (args[0] === 'ledger') assert.equal(args[1], 'status', 'Hosted ledger commands only read status');
     assert.equal(fs.realpathSync(suite.cli), suite.cli);
     checkPort();
+    assert(!preparePrincipal, 'Strict fixtures admit protocol probes only');
     assert.equal(env.TELEPTY_PORT, String(port));
     if (offline) {
       // The two versioned verbs only probe or send to the assigned loopback port.
@@ -300,16 +397,26 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Unexpected daemon claim in the offline fixture');
     } else {
       await verify();
-      for (const peer of peers.values()) await peer.verify();
+      for (const { peer, port: configuredPort } of peers.values()) {
+        assert(suite.fixtures.has(peer.root), 'Fixture peer has already closed');
+        const meta = await peer.verify();
+        assert.equal(meta.host, loopback, 'Fixture peer hostname changed');
+        assert.equal(meta.port, configuredPort, 'Fixture peer port differs from its configuration');
+      }
       if (args[0] === 'status' || args[0] === 'multicast') {
         const target = args.slice(1).find(arg => arg !== '--') ?? env.TELEPTY_SESSION_ID;
-        assert(!target?.includes('@'), 'Hosted status and multicast require local session IDs');
+        assert(!target?.includes('@') || (args[0] === 'multicast' && isFixtureMulticast(target)),
+          'Hosted status and multicast require local session IDs or an admitted fixture multicast');
       }
-      if (args[0] === 'deliberate') assert(!args.includes('--context'), 'Hosted deliberate uses inline fixture data');
+      if (args[0] === 'deliberate') {
+        assert(!args.includes('--context') || isFixtureContext(args), 'Hosted deliberate context must stay in fixture HOME');
+      }
       if (args[0] === 'reply' && env.TELEPTY_SESSION_ID) {
         const reply = await request('/api/sessions/' + encodeURIComponent(env.TELEPTY_SESSION_ID));
         if (reply.status === 200) {
-          assert(!reply.json().lastInjectReplyTo?.includes('@'), 'Hosted reply requires a local return locator');
+          const row = reply.json();
+          assert(!row.lastInjectReplyTo?.includes('@') || isUnknownFixtureReply(row),
+            'Hosted reply requires a local return locator or the unregistered fixture refusal');
         }
       }
     }
@@ -426,6 +533,20 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   try {
     if (cliFileToken) fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify({ authToken: token }), { mode: 0o600 });
     if (prepare) prepare({ env, home, state, registerSecret });
+    if (preparePrincipal) {
+      const principal = preparePrincipal({ state });
+      trustFile = principal.trustFile;
+      strictMeta = principal.readMeta;
+      assert.equal(typeof trustFile, 'string');
+      assert.equal(typeof strictMeta, 'function');
+      env.TELEPTY_PRINCIPAL_MODE = 'strict';
+      env.TELEPTY_PRINCIPAL_TRUST_FILE = trustFile;
+      assert.deepEqual(Object.keys(env).filter(name => /^(TELEPTY|AIGENTRY)_/.test(name)).sort(), [
+        'TELEPTY_AUTH_TOKEN', 'TELEPTY_BIND', 'TELEPTY_CLIENT_RESTART', 'TELEPTY_HOST', 'TELEPTY_MACHINE_ID',
+        'TELEPTY_NO_TAILNET_AUTO', 'TELEPTY_PORT', 'TELEPTY_PRINCIPAL_MODE', 'TELEPTY_PRINCIPAL_TRUST_FILE',
+        'TELEPTY_SKIP_DAEMON_REPAIR',
+      ]);
+    }
     registerFields(env);
     checkHome();
     assert.equal(env.TELEPTY_PORT, '0');
@@ -444,6 +565,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       run = launch(process.execPath, [suite.daemon], env, cwd);
       children.push(run);
       port = await until(() => {
+        assert(!run.overflow, 'Fixture daemon output exceeded 8 MiB');
         assert(run.child.exitCode === null && run.child.signalCode === null,
           `Fixture daemon exited: ${run.stderr.toString('utf8')}`);
         const match = /daemon listening on http:\/\/127\.0\.0\.1:(\d+)\b/.exec(run.stdout.toString('utf8'));
@@ -465,24 +587,30 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     env.TELEPTY_PORT = String(port);
     function usePeer(name, peer, credential = peer.token) {
       assert.match(name, /^[a-z]+$/);
-      assert(peer.identity && peer.root.startsWith(suite.root + '/'), 'Peer must belong to this suite');
+      assert(fixtureSuites.get(peer) === suite && suite.fixtures.has(peer.root) && peer.identity &&
+        peer.root !== root && peer.root.startsWith(suite.root + '/'), 'Peer must be another live fixture in this suite');
       assert.notEqual(peer.port, defaultPort);
       registerSecret(credential);
       peers.clear();
-      peers.set(name, peer);
-      fs.writeFileSync(path.join(state, 'peers.json'), JSON.stringify({ peers: { [name]: {
+      peers.set(name, { peer, port: peer.port });
+      peerConfiguration = JSON.stringify({ peers: { [name]: {
         transport: 'http', host: loopback, port: peer.port, token: credential, machineId: name,
-      } } }), { mode: 0o600 });
+      } } });
+      fs.writeFileSync(path.join(state, 'peers.json'), peerConfiguration, { mode: 0o600 });
     }
     async function stopDaemon() {
       checkListener();
       await stop(run);
     }
-    return { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
+    const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       get stdout() { return run?.stdout ?? Buffer.alloc(0); } };
+    fixtureSuites.set(handle, suite);
+    return handle;
   } catch (error) {
-    await close();
+    try { await close(); } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], `${error.message} | cleanup failed: ${cleanupError.message}`);
+    }
     throw error;
   }
 }
