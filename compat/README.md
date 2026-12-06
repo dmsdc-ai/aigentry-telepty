@@ -66,13 +66,19 @@ Use the workflow’s **Fetch pinned public consumer files** step to prepare the 
 
 The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and supports manual dispatch when the workflow is on the default branch. All three jobs use Node 20 and 26.13.0. The baseline job runs twice in fresh offline Linux containers. The cross job runs twice in fresh private scratch directories on hosted macOS and Windows, after checking runner markers, production exclusions and the ephemeral port range. The Linux-only lifecycle job runs each implemented case twice, each time in its own offline container, and also compares its production-exclusion evidence. Hosted runners have network access. See [WAVE-CROSS.md](WAVE-CROSS.md) for the native checks and their scope.
 
-Each job compares case IDs, runtime cells and results across the two runs. All three jobs use the shared fetch script to verify 34 files across four public consumer repositories by full commit SHA and file hash. Class H uses that snapshot for replays. The class-D containers run offline with their lock-pinned local npm registry.
+Each job compares case IDs, runtime cells and results across the two runs. Baseline and cross use the shared fetch script to verify 34 files across four public consumer repositories by full commit SHA and file hash for class-H replays. The class-D containers run offline with their lock-pinned local npm registry.
 
 The CI artifact includes the subject tarball, tag commit and digest, and JSONL with case IDs, inventory rows, runtime, and dispositions. The wire directory keeps CLI streams and exit status in separate files, HTTP bodies with status, WebSocket frames, and labelled constructed inputs. Before writing evidence or printing failure details, the runner replaces registered credentials with `<redacted>` and scratch root prefixes with `<scratch>`. Other bytes, including ANSI and OSC, are preserved. Assertions and consumer replays use the original in-memory values.
 
 The fixture registers host credentials, recognized credential fields from HTTP and WebSocket messages, and the supervision challenge. Case authors must call `suite.registerSecret(value)` or `daemon.registerSecret(value)` as soon as they create or obtain a secret through any other path, before passing it to `capture` or an assertion. The `prepare` and `prepareClient` callbacks also receive `registerSecret`. It returns the original value for use in the fixture. This applies to secret fields in a constructed input if the fixture uses them as credentials.
 
 Long-running CLI observations record that the process was still running when captured.
+
+Class-H cases have 300 seconds each on all operating systems. On expiry the runner records `case exceeded 300 seconds` with `failure_kind: case-timeout`, cancels pending case requests, and waits for bounded teardown of the registered resources before continuing. The job log prints the duration of each scheduled case in milliseconds, including teardown. Class D has a separate container deadline.
+
+The job limits allow for one full case timeout in each repetition, with a 15-second teardown allowance per timeout. Baseline's 35 minutes cover twice the 10.24-minute Linux job observed in run 47677436213, plus 10.5 minutes. Cross's 110 minutes cover twice the 40.42-minute interrupted macOS job, plus 10.5 minutes and room to finish its unrun cases. The interrupted run is a job-budget reference. Healthy durations come from completed cases on a healthy runner. Windows has no measured job duration yet, and the 110-minute budget leaves 99.5 minutes for setup and ordinary work across both runs under the same timeout allowance.
+
+Failed rows include error names, codes and syscall names in `error_codes`, including nested causes. The ordinary note keeps the scrubbed error message. Each case's `wire/case-diagnostics/<case ID>/body` records fixture-child counts at teardown and any request failures with the daemon's exit status or signal and scrubbed stderr tail. A detached class-D daemon with discarded output can report process liveness without exit status or stderr.
 
 ## Result rows
 
@@ -82,7 +88,15 @@ Each open arm has its own `<case ID>#gap<n>` row with the manifest note and name
 
 Record an unrun operating system in `runtimeCells` alone. Use an `[other-os]` gap only for a distinct arm that exists on another operating system.
 
-Merge the baseline, cross and lifecycle shard results from the same repetition by `(test, runtime_cell)` and require unique keys. Baseline and cross each own their class-H runtime cell. Lifecycle owns the class-D results for its Node cell and its Node 20 shards record the unrun native class-D cells of executable cases. The class-H jobs list pending cases for their runtime cells because there is no executable case to schedule. Candidate-only rows follow the class of their tag control.
+Each `(test, runtime_cell)` key has one owner per CI repetition.
+
+| Job | Rows emitted |
+| --- | --- |
+| Baseline | Class-H cases, their gaps and candidate-only controls, and pending cases declared for the job's Linux Node cell. |
+| Cross | The same categories for the job's macOS or Windows Node cell. |
+| Lifecycle | Implemented class-D cases and their gap and candidate-only rows for the job's Linux Node cell. Each case belongs to one shard. The Node 20 shards also emit the executable class-D cases' declared native rows. Those cases are unrun on the native cells and their candidate-only rows retain that status. Class-D `other-os` gap rows are emitted only for declared native cells. |
+
+After each job compares its two repetitions, concatenate the JSONL from baseline, cross, and every lifecycle shard for the same repetition. Sort by `(test, runtime_cell)` and reject duplicate keys or missing required keys. Pending class-D cases are already included in the baseline or cross cell that declares them. Candidate-only rows follow their tag control's class and are excluded from the tag verdict.
 
 ## Implemented assertions
 

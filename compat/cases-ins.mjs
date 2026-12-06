@@ -358,7 +358,7 @@ export const casesINS = {
         await unchanged(work, before);
         assert(String(result.stderr).split('\n').includes('❌ Error: constructed duplicate'));
         if (off) assert(String(result.stderr).split('\n').includes(
-          '\x1b[31m❌ Daemon on port 3848 needs a restart (version-daemon-older) but client-initiated restarts are disabled (TELEPTY_CLIENT_RESTART=off). Run: telepty daemon restart\x1b[0m'));
+          '\x1b[31m❌ Daemon on port 3848 needs a restart (version-daemon-older) but client-initiated restarts are disabled (TELEPTY_CLIENT_RESTART=off). Run: telepty daemon start\x1b[0m'));
       }
       await teardown(capture, work, label + '-stop', daemon);
     }
@@ -429,7 +429,10 @@ export const casesINS = {
       const context = { work, bridge, peers, peerRows, licence, seeds };
       const baseline = await readUpgradeValues(capture, 'before', context);
 
-      check(capture, 'hook-reinstall', await work.install('reinstall'));
+      const hook = check(capture, 'hook-reinstall', await work.install('reinstall'));
+      assert(String(hook.stdout).split('\n').includes(post +
+        `Recorded daemon already at ${version} (pid ${baseline.main.pid}). Skipping restart.`));
+      await unchanged(work, baseline.main);
       const afterHook = await readUpgradeValues(capture, 'after-hook', context);
       assert.deepEqual(afterHook.audit, baseline.audit);
 

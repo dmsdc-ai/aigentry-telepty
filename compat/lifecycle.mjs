@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
+import { noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { openSuite, until, version } from './isolation.mjs';
 import { openRegistry } from './registry.mjs';
 
@@ -177,6 +178,13 @@ export async function openLifecycle(archive, digest, dependencies) {
     }
     return {
       ...suite, scan, registry,
+      countDetachedChildren() {
+        const owned = new Set([...running.keys()].map(child => child.pid));
+        return [...pinnedListeners.values()].filter(({ pid, tick }) => {
+          const info = processInfo(pid);
+          return !owned.has(pid) && info?.tick === tick && info.state !== 'Z';
+        }).length;
+      },
       fixture(label, port = defaultPort) {
         assert(/^[a-z][a-z0-9-]*$/.test(label));
         assert(fixturePorts.includes(port) && port !== registry.port);
@@ -208,6 +216,7 @@ export async function openLifecycle(archive, digest, dependencies) {
         };
         const state = () => absent(stateFile, file => JSON.parse(fs.readFileSync(checkedFile(home, file))));
         const inUse = () => listening().filter(listener => listener.port === port);
+        const childRuns = new Map();
         let identity;
         function checkListener(pid) {
           const info = processInfo(pid);
@@ -224,12 +233,20 @@ export async function openLifecycle(archive, digest, dependencies) {
           assert.equal(credential, token, 'Credential must belong to this fixture');
           const before = checkListener(pid);
           if (identity?.pid === pid) assert.equal(before, identity.tick);
-          const response = await fetch(`http://${loopback}:${port}${route}`, {
-            redirect: 'error', signal: AbortSignal.timeout(method === 'POST' ? 6000 : 2000), method,
-            headers: { 'x-telepty-token': credential, ...(body && { 'content-type': 'application/json' }) },
-            body: body && JSON.stringify(body),
-          });
-          return { status: response.status, bytes: Buffer.from(await response.arrayBuffer()) };
+          try {
+            const response = await fetch(`http://${loopback}:${port}${route}`, {
+              redirect: 'error', signal: requestSignal(method === 'POST' ? 6000 : 2000), method,
+              headers: { 'x-telepty-token': credential, ...(body && { 'content-type': 'application/json' }) },
+              body: body && JSON.stringify(body),
+            });
+            return { status: response.status, bytes: Buffer.from(await response.arrayBuffer()) };
+          } catch (error) {
+            const run = childRuns.get(pid);
+            // Detached starts using stdio: ignore have no child exit status or stderr to collect.
+            noteRequestFailure(suite, error, 'http', run?.child ?? { exited: !alive({ pid, tick: before }) },
+              run ? Buffer.concat(run.stderr) : null);
+            throw error;
+          }
         }
         async function identify(expected = version) {
           const recorded = await until(() => {
@@ -284,7 +301,13 @@ export async function openLifecycle(archive, digest, dependencies) {
               resolve({ rc, signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
             });
           });
-          const run = { child, result, stdout };
+          const run = { child, result, stdout, stderr };
+          const isAlive = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
+          ownCaseResource(async () => {
+            if (isAlive()) child.kill('SIGKILL');
+            await waitForChild(run, 5000);
+          }, isAlive);
+          childRuns.set(child.pid, run);
           running.set(child, run);
           return run;
         }

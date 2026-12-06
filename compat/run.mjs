@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
+import { checkCaseActive, errorCodes, runFixtureCase } from './case-scope.mjs';
+
+const hostedCaseSeconds = 300;
 
 const resolveArg = value => native && value && value !== '-' ? path.resolve(value) : value;
 const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selection] = process.argv.slice(2);
@@ -120,7 +123,7 @@ function writeText(file, value) {
 try {
   fs.mkdirSync(destination, { mode: 0o700 }); // Fresh per-run directory. Never overwrite evidence.
   const parser = lifecycle ? {} : consumers(suite, consumer === '-' ? null : consumer);
-  function record(id, spec, result, disposition, note) {
+  function record(id, spec, result, disposition, note, failureCodes) {
     note = scrubText(note ?? '');
     const ownsCell = cell => cell === runtime || (lifecycle && runtime === 'linux/node20' && !cell.startsWith('linux/'));
     const cells = !native && !lifecycle && selected.length
@@ -136,6 +139,9 @@ try {
         subject_sha256: suite.digest, result: applies ? result : 'not measured',
         disposition: applies ? disposition : 'not measured', approval: null,
         ...(spec.kind ? { kind: spec.kind } : {}),
+        ...(measuredHere && failureCodes ? { error_codes: failureCodes } : {}),
+        ...(measuredHere && (failureCodes?.code === 'ERR_COMPAT_CASE_TIMEOUT' ||
+          failureCodes?.cause?.code === 'ERR_COMPAT_CASE_TIMEOUT') ? { failure_kind: 'case-timeout' } : {}),
         date: new Date().toISOString(), note: applies || spec.kind ? note : 'Cell was outside this run',
       };
       fs.appendFileSync(path.join(destination, 'results.jsonl'), JSON.stringify(entry) + '\n');
@@ -192,27 +198,42 @@ try {
       (sends.get(source) ?? []).filter(entry => labels.includes(entry.label)));
     const observed = captured.map(entry => entry.label);
     const evidence = sources.length ? `Live send captures: ${observed.join(', ') || '(none)'}` : '';
+    const report = diagnostics => capture('case-diagnostics/' + id, {
+      transport: 'json', bytes: Buffer.from(JSON.stringify(diagnostics, null, 2) + '\n'),
+    });
+    const started = performance.now();
     try {
-      for (const [source, labels] of sources) {
-        const found = (sends.get(source) ?? []).map(entry => entry.label).filter(label => labels.includes(label)).sort();
-        assert.deepEqual(found, [...labels].sort(), `Incomplete live send captures from ${source}. Observed: ${found.join(', ')}`);
-      }
-      if (spec.consumerOnly && !parser.layout) {
+      const measured = await runFixtureCase(async () => {
+        for (const [source, labels] of sources) {
+          const found = (sends.get(source) ?? []).map(entry => entry.label).filter(label => labels.includes(label)).sort();
+          assert.deepEqual(found, [...labels].sort(), `Incomplete live send captures from ${source}. Observed: ${found.join(', ')}`);
+        }
+        if (spec.consumerOnly && !parser.layout) return false;
+        const produced = [];
+        sends.set(id, produced);
+        await implementations.get(id)({
+          suite, ...parser, sends: captured,
+          capture: (...args) => { checkCaseActive(); capture(...args); },
+          observeSend: (label, result, expected) => {
+            checkCaseActive();
+            produced.push({ label, result, expected });
+          },
+        });
+        return true;
+      }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren });
+      if (!measured) {
         record(id, spec, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;
       }
-      const run = implementations.get(id);
-      const produced = [];
-      sends.set(id, produced);
-      await run({ suite, capture, ...parser, sends: captured, observeSend: (label, result, expected) => {
-        produced.push({ label, result, expected });
-      } });
       record(id, spec, 'pass', 'tag assertion passed', evidence);
     } catch (error) {
       failures++;
-      record(id, spec, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '));
+      const codes = errorCodes(error);
+      record(id, spec, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '), codes);
+      if (codes) console.error(JSON.stringify(codes));
       console.error(scrubText(error.stack ?? String(error)));
     } finally {
+      console.log(id + ' duration ' + Math.round(performance.now() - started) + ' ms');
       recordGaps(id);
       if ((spec.consumer || spec.consumerOnly) && !parser.layout) {
         recordGaps(id, [gapEntry(id, spec, '[fixture] Bound consumer snapshot absent', gaps.get(id).length)]);

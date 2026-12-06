@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { caseCommandTimeout, checkCaseActive, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
 import { fixture, sha256, until, version } from './isolation.mjs';
 import { fixtureTool } from './platform.mjs';
 
@@ -112,7 +113,7 @@ function sanitized(id, error) {
 // with exactly that environment renders the same pinned input, so the full text can be compared.
 function localeDate(value) {
   return execFileSync(process.execPath, ['-e', 'process.stdout.write(new Date(process.argv[1]).toLocaleString())', value],
-    { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', TZ: 'UTC' }, timeout: 10000 }).toString('utf8');
+    { env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', TZ: 'UTC' }, timeout: caseCommandTimeout(10000), killSignal: 'SIGKILL' }).toString('utf8');
 }
 function format(value, re, what) {
   assert(typeof value === 'string' && re.test(value), `${what} has an unexpected format`);
@@ -142,8 +143,8 @@ function resources(suite) {
       const url = new URL(`ws://127.0.0.1:${daemon.port}${route}`);
       for (const [name, value] of url.searchParams) suite.registerFields({ [name]: value });
       const WebSocket = suite.dependency('ws');
-      const socket = new WebSocket(url, {
-        headers: { 'x-telepty-token': daemon.token, ...headers }, handshakeTimeout: 5000, followRedirects: false });
+      const socket = trackCaseSocket(new WebSocket(url, {
+        headers: { 'x-telepty-token': daemon.token, ...headers }, handshakeTimeout: 5000, followRedirects: false }));
       sockets.push(socket);
       const frames = [];
       socket.on('message', (data, binary) => {
@@ -158,7 +159,8 @@ function resources(suite) {
         socket.once('unexpected-response', (_req, res) => reject(new Error(`Upgrade refused with HTTP ${res.statusCode}`)));
       });
       socket.on('error', () => {});
-      await within(opened, 8000, `WebSocket open ${route.split('?')[0]}`);
+      try { await within(opened, 8000, `WebSocket open ${route.split('?')[0]}`); }
+      catch (error) { daemon.diagnoseRequest(error, 'websocket-upgrade'); throw error; }
       return { socket, frames, send: (frame) => socket.send(JSON.stringify(frame)),
         closed: (ms = 8000) => within(closed, ms, `WebSocket close ${route.split('?')[0]}`),
         frame: (predicate, what) => until(() => frames.find(predicate), what) };
@@ -167,26 +169,28 @@ function resources(suite) {
     // after fixture admission, with spawn errors and exit observed. Liveness and stop use the handle only: the
     // exit state is checked immediately before the one signal, and no PID is ever probed by number.
     async process(file, args) {
+      checkCaseActive();
       const child = spawn(file, args, { stdio: 'ignore' });
       let ended = false;
       const exited = new Promise(resolve => { child.once('exit', () => { ended = true; resolve(); }); child.once('error', () => { ended = true; resolve(); }); });
+      const alive = () => !ended && child.exitCode === null && child.signalCode === null;
       const owned = {
         pid: child.pid,
-        alive: () => !ended && child.exitCode === null && child.signalCode === null,
-        async stop() {
-          if (owned.alive()) child.kill('SIGKILL');
+        alive,
+        stop: ownCaseResource(async () => {
+          if (alive()) child.kill('SIGKILL');
           await within(exited, 5000, `${path.basename(file)} exit`);
-        },
+        }, alive),
       };
       processes.push(owned);
       await within(new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }), 5000, `${path.basename(file)} spawn`);
       return owned;
     },
-    track(server) { servers.push(server); return server; },
+    track(server, isAlive) { servers.push(ownCaseResource(() => server.close(), isAlive)); },
     async release() {
       const errors = [];
       for (const socket of sockets) { try { socket.terminate(); } catch (error) { errors.push(error); } }
-      for (const server of servers.reverse()) { try { await server.close(); } catch (error) { errors.push(error); } }
+      for (const close of servers.reverse()) { try { await close(); } catch (error) { errors.push(error); } }
       for (const owned of processes) { try { await owned.stop(); } catch (error) { errors.push(error); } }
       if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
     },
@@ -337,10 +341,11 @@ async function mcpServer(owned, suite, daemon, port) {
   await daemon.verify();
   const entry = path.join(path.dirname(suite.cli), 'mcp-server', 'index.mjs');
   assert.equal(fs.realpathSync(entry), entry);
+  checkCaseActive();
   const child = spawn(process.execPath, [entry], { cwd: daemon.cwd, env: mcpEnv(daemon, port), stdio: ['pipe', 'pipe', 'pipe'] });
   let failure = null;
   const exited = new Promise(resolve => child.once('close', resolve));
-  const running = () => child.exitCode === null && child.signalCode === null;
+  const running = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
   child.once('error', error => { failure = error; });
   owned.track({ async close() {
     if (!running()) return;
@@ -359,7 +364,7 @@ async function mcpServer(owned, suite, daemon, port) {
       }
     }
     if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
-  } });
+  } }, running);
   await within(new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); }), 5000, 'MCP server spawn');
   const replies = new Map();
   let buffer = '';

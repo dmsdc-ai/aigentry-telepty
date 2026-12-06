@@ -10,7 +10,7 @@ permissions:
 jobs:
   baseline:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +59,7 @@ jobs:
 
   cross:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +111,27 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
           git show HEAD:compat/fetch-consumers.sh | sh -s -- "$RUNNER_TEMP/telepty-consumer"
+      - name: Print hosted runner limits
+        shell: bash
+        run: |
+          node --version
+          node -p 'JSON.stringify({open_files: process.report.getReport().userLimits?.open_files ?? "unavailable"})' \
+            || printf 'Node open-file limit unavailable\n'
+          if [ "$RUNNER_OS" = macOS ]; then
+            printf 'Shell open-file limits (soft, hard)\n'
+            ulimit -Sn
+            ulimit -Hn
+            /usr/sbin/sysctl kern.maxfiles kern.maxfilesperproc net.inet.tcp.msl \
+              net.inet.ip.portrange.first net.inet.ip.portrange.last \
+              net.inet.ip.portrange.hifirst net.inet.ip.portrange.hilast \
+              net.inet.ip.portrange.lowfirst net.inet.ip.portrange.lowlast \
+              || printf 'Some sysctl values were unavailable\n'
+          elif [ "$RUNNER_OS" = Windows ]; then
+            netsh.exe interface ipv4 show dynamicport tcp || printf 'IPv4 dynamic TCP range unavailable\n'
+            netsh.exe interface ipv6 show dynamicport tcp || printf 'IPv6 dynamic TCP range unavailable\n'
+            MSYS2_ARG_CONV_EXCL='*' reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' \
+              /v TcpTimedWaitDelay 2>/dev/null || printf 'TCP timed-wait override unavailable\n'
+          fi
       - name: Run hosted controls twice
         shell: bash
         env:
@@ -166,8 +187,6 @@ jobs:
           printf '%s\n' "$base" > "$RUNNER_TEMP/lifecycle-evidence/base-image.txt"
           timeout --kill-after=10s 900s docker build --build-arg "NODE_BASE=$base" \
             -f compat/Dockerfile.lifecycle -t telepty-lifecycle .
-      - name: Fetch pinned public consumer files
-        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
       - name: Run each class-D case twice in fresh offline containers
         run: |
           set -euo pipefail

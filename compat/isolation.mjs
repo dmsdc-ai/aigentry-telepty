@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
@@ -52,7 +53,9 @@ export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex'
 export async function until(probe, description, timeout = 12000) {
   const deadline = Date.now() + timeout;
   do {
+    checkCaseActive();
     const value = await probe();
+    checkCaseActive();
     if (value) return value;
     await sleep(50);
   } while (Date.now() < deadline);
@@ -79,6 +82,7 @@ function liveWindowsChildPid(run) {
 }
 
 function launch(file, argv, env, cwd) {
+  checkCaseActive();
   const child = spawn(file, argv, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   const pid = child.pid;
   let stdout = Buffer.alloc(0);
@@ -112,9 +116,12 @@ function launch(file, argv, env, cwd) {
   child.stdout.on('data', chunk => { stdout = collect(stdout, chunk); });
   child.stderr.on('data', chunk => { stderr = collect(stderr, chunk); });
   child.stdin.on('error', () => {});
-  return { get child() { return child; }, get pid() { return pid; }, done, signal, signalErrors,
+  const run = { get child() { return child; }, get pid() { return pid; }, done, signal, signalErrors,
     get closed() { return closed; }, get overflow() { return overflow; },
     get stdout() { return stdout; }, get stderr() { return stderr; } };
+  run.stop = ownCaseResource(() => terminateChild(run),
+    () => pid !== undefined && child.exitCode === null && child.signalCode === null && !closed);
+  return run;
 }
 
 function waitForClose(run, timeoutMs) {
@@ -123,7 +130,7 @@ function waitForClose(run, timeoutMs) {
   return Promise.race([run.done, timeout]).finally(() => deadline.abort());
 }
 
-async function stop(run) {
+async function terminateChild(run) {
   run.signal('SIGTERM');
   if (!await waitForClose(run, 3000)) {
     run.signal('SIGKILL');
@@ -150,6 +157,7 @@ async function stop(run) {
 const admittedSuites = new WeakMap();
 
 function requireAdmittedSuite(suite) {
+  checkCaseActive();
   if (!native) return checkSuiteRoot();
   const admission = admittedSuites.get(suite);
   assert(admission && admission.root === suite.root && fs.realpathSync(suite.root) === suite.root,
@@ -308,6 +316,7 @@ export async function usingCliPty(suite, daemon, args, use) {
     XDG_DATA_HOME, XDG_CACHE_HOME, PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
     TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR } =
     await owner.prepareCli(args, undefined, promptRecovery);
+  checkCaseActive();
   assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
   const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
     name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
@@ -320,14 +329,14 @@ export async function usingCliPty(suite, daemon, args, use) {
   let exit;
   const data = pty.onData(chunk => { stdout += chunk.slice(0, 65536 - stdout.length); });
   const ended = pty.onExit(event => { exit = event; });
-  const stopPty = async () => {
+  const stopPty = ownCaseResource(async () => {
     if (!exit) {
       await withCleanup(() => killCliPty(pty),
         () => until(() => exit, 'case-owned CLI PTY to exit', 5000));
     }
     owner.ptys.delete(stopPty);
     await withCleanup(() => data.dispose(), () => ended.dispose());
-  };
+  }, () => !exit);
   owner.ptys.add(stopPty);
   await withCleanup(async () => {
     // The empty invocation exposes lifecycle actions in its menu. Supply no input.
@@ -480,20 +489,20 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
       response.end();
     }
   });
-  async function close() {
+  const close = ownCaseResource(async () => {
     const errors = [];
     for (const socket of rawSockets) socket.destroy();
     try { await closeDirectory(server); } catch (error) { errors.push(error); }
     bind.abort();
     for (const child of [...children].reverse()) {
-      try { await stop(child); } catch (error) { errors.push(error); }
+      try { await child.stop(); } catch (error) { errors.push(error); }
     }
     if (!server.listening && children.every(child => child.closed)) {
       fs.rmSync(root, { recursive: true, force: true });
       suite.fixtures.delete(root);
     }
     if (errors.length) throw new AggregateError(errors, 'Could not close constructed responder');
-  }
+  });
   function checkSentinel() {
     const message = 'CLI attempted a lifecycle action: responder sentinel or state claim changed';
     assert(sentinel.child.exitCode === null && sentinel.child.signalCode === null && !sentinel.closed, message);
@@ -534,7 +543,7 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
     done.catch(() => {}); // A streaming caller can check output before awaiting the result.
     const handle = { done, get stdout() { return suite.scrubBytes(run.stdout); },
       get stderr() { return suite.scrubBytes(run.stderr); },
-      async stop() { await stop(run); return done; } };
+      async stop() { await run.stop(); return done; } };
     return { run, handle };
   }
   try {
@@ -562,7 +571,7 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
       }
     });
     server.listen({ host: loopback, port: 0, signal: bind.signal });
-    await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+    await once(server, 'listening', { signal: requestSignal(2000) });
     const address = server.address();
     port = address.port;
     assert(address.address === loopback && port > 0 && port !== defaultPort && port !== verified.port &&
@@ -642,7 +651,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const ptys = new Set();
   suite.fixtures.set(root, null);
   let run, port, tick, identity, principal, principalChallenge, trustFile;
-  const close = async () => {
+  const close = ownCaseResource(async () => {
     const errors = [];
     for (const result of await Promise.allSettled([
       ...sockets.map(closeSocket), ...[...ptys].map(stopPty => stopPty()),
@@ -650,7 +659,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       if (result.status === 'rejected') errors.push(result.reason);
     }
     for (const child of [...children].reverse()) {
-      try { await stop(child); } catch (error) { errors.push(error); }
+      try { await child.stop(); } catch (error) { errors.push(error); }
     }
     if (directory) {
       try { await closeDirectory(directory.server); } catch (error) { errors.push(error); }
@@ -662,7 +671,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       } catch (error) { errors.push(error); }
     }
     if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
-  };
+  });
   function checkHome() {
     assert.equal(fs.realpathSync(state), state, 'Fixture state was redirected');
     assert.equal(fs.realpathSync(cwd), cwd, 'Fixture cwd was redirected');
@@ -720,6 +729,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
   }
   function checkPort() {
+    checkCaseActive();
     checkHome();
     assert(Number.isInteger(port) && port > 0 && port <= 65535 && port !== defaultPort, 'Unsafe fixture port');
   }
@@ -731,20 +741,31 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (!windows) assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
     assert(ownsListener(pid, port, { singleIPv4: launcher === 'legacy-host' }), 'Fixture child does not own the listener');
   }
+  function diagnoseRequest(error, phase) {
+    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0));
+  }
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}) {
-    checkListener();
+    checkCaseActive();
+    try { checkListener(); }
+    catch (error) { diagnoseRequest(error, 'listener-check'); throw error; }
     assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
     const target = new URL('http://' + loopback + ':' + port + route);
     registerFields(headers);
     registerFields(body);
     for (const [name, value] of target.searchParams) registerFields({ [name]: value });
-    const response = await fetch(target, {
-      method, redirect: 'error', signal: AbortSignal.timeout(12000),
-      headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const raw = Buffer.from(await response.arrayBuffer());
+    let response, raw;
+    try {
+      response = await fetch(target, {
+        method, redirect: 'error', signal: requestSignal(12000),
+        headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      raw = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      diagnoseRequest(error, 'http');
+      throw error;
+    }
     registerFields(Object.fromEntries(response.headers));
     registerJson(raw);
     return { status: response.status, headers: response.headers, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
@@ -892,7 +913,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     directory = { server };
     try {
       server.listen({ host: loopback, port: 0, signal: bind.signal });
-      await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+      await once(server, 'listening', { signal: requestSignal(2000) });
       const { address, port: directoryPort } = server.address();
       assert(address === loopback && directoryPort !== defaultPort && directoryPort !== port &&
         ownsListener(process.pid, directoryPort), 'Unsafe legacy directory listener');
@@ -1208,7 +1229,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       await observe(firstOwnership, listing);
       return { firstOwnership, afterRestart: await snapshot() };
     } finally {
-      await stop(bridge);
+      await bridge.stop();
       children.splice(children.indexOf(bridge), 1);
     }
   }
@@ -1217,7 +1238,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     child.child.stdin.end();
     const status = await waitForClose(child, 25000);
     if (!status) {
-      await stop(child);
+      await child.stop();
       throw new Error(`Timed out waiting for CLI command ${args[0]}`);
     }
     if (status.error) throw status.error;
@@ -1225,6 +1246,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   }
   async function websocket(route, headers = {}, carrier = 'header') {
     await verify();
+    checkCaseActive();
     assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
     const WebSocket = suite.dependency('ws');
     const url = new URL('ws://' + loopback + ':' + port + route);
@@ -1253,10 +1275,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       frames.push(frame);
     });
     socket.on('error', () => {}); // Upgrade failures reject the pending open below.
-    await new Promise((resolve, reject) => {
-      socket.once('open', resolve);
-      socket.on('error', reject);
-    });
+    try {
+      await once(socket, 'open', { signal: requestSignal(6000) });
+    } catch (error) {
+      diagnoseRequest(error, 'websocket-upgrade');
+      throw error;
+    }
     return { socket, frames, wire, messages };
   }
   async function withBus(carrier, action) {
@@ -1274,7 +1298,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const bind = new AbortController();
     try {
       reservation.listen({ host: loopback, port: 0, signal: bind.signal });
-      await once(reservation, 'listening', { signal: AbortSignal.timeout(2000) });
+      await once(reservation, 'listening', { signal: requestSignal(2000) });
       const { address, port: candidate } = reservation.address();
       assert(address === loopback && candidate !== defaultPort && ownsListener(process.pid, candidate),
         'Unsafe fixture port reservation');
@@ -1444,10 +1468,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     async function stopDaemon() {
       checkListener();
-      await stop(run);
+      await run.stop();
     }
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
-      startStrictHandoff,
+      startStrictHandoff, diagnoseRequest,
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
       registerDirectory, configureDiscoveryProvider,
       ...(cmuxStandIn ? { standIns: Object.freeze({ cmux: cmuxStandIn.handle }) } : {}),
@@ -1457,6 +1481,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     suite.fixtures.set(root, handle);
     return handle;
   } catch (error) {
+    if (run && !identity && !negativeBoot) diagnoseRequest(error, 'daemon-startup');
     try { await close(); } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], `${error.message} | cleanup failed: ${cleanupError.message}`);
     }

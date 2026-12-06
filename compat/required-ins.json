@@ -110,7 +110,7 @@
   "CT-INS-10": {
     "rows": ["I1-FILE-1", "I1-FILE-3", "I1-FILE-6", "I1-FILE-9", "I1-FILE-12", "I1-FILE-13", "I1-FILE-15", "I1-FILE-16", "I1-FILE-17", "I1-FILE-18", "I1-FILE-19", "I1-FILE-20", "I1-FILE-22", "I1-CONFIG-20"],
     "implementation": "tag-wire",
-    "asserts": "Read seeded machine identity, authentication, peer and forward data, wrapped bridge bytes, leased mailbox messages, audit and tracked IDs, and licence bytes before and after same-version hook and no-service installer reinstalls using the same comparison readers.",
+    "asserts": "Read seeded machine identity, authentication, peer and forward data, wrapped bridge bytes, leased mailbox messages, audit and tracked IDs, and licence bytes before and after same-version reinstalls. The hook prints its skip line and preserves daemon identity. The no-service installer replaces the daemon and preserves the seeded values.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0"],
     "gaps": ["[candidate-only] Upgrade through the hook and compare the seeded values through the same readers.", "[candidate-only] Upgrade through the installer and compare the seeded values through the same readers."]
   },

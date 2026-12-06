@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { ownCaseResource, requestSignal, trackCaseSocket } from './case-scope.mjs';
 import { assertBrokerListener, sha256, until, using, register } from './isolation.mjs';
 
 const audience = 'compat-fixture';
@@ -98,12 +99,13 @@ function challengeDocument(suite, capture, label, reply) {
 async function challengeParser(capture, daemon) {
   await daemon.verify();
   const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const close = ownCaseResource(() => agent.destroy());
   function send(route, payload, contentType) {
     return new Promise((resolve, reject) => {
       const request = httpRequest({ host: '127.0.0.1', port: daemon.port, path: route, agent,
         headers: { origin: 'https://fixture.invalid', ...(payload === undefined ? {} : {
           'content-type': contentType, 'content-length': Buffer.byteLength(payload),
-        }) }, signal: AbortSignal.timeout(6000) }, response => {
+        }) }, signal: requestSignal(6000) }, response => {
         const chunks = [];
         response.on('data', chunk => chunks.push(chunk));
         response.once('error', reject);
@@ -115,6 +117,9 @@ async function challengeParser(capture, daemon) {
       });
       request.once('error', reject);
       request.end(payload);
+    }).catch(error => {
+      daemon.diagnoseRequest(error, 'http');
+      throw error;
     });
   }
   try {
@@ -142,7 +147,7 @@ async function challengeParser(capture, daemon) {
       assert(health.socket === reply.socket, 'Parser refusal must keep its socket alive');
     }
   } finally {
-    agent.destroy();
+    await close();
   }
 }
 
@@ -193,9 +198,9 @@ async function socketProbe(suite, daemon, route, headers, use) {
   await daemon.verify();
   assert.match(route, /^\/api\/(?:owner|bus|input|application-events|events|observe)\/sessions\/wire-session$/);
   const WebSocket = suite.dependency('ws');
-  const socket = new WebSocket('ws://127.0.0.1:' + daemon.port + route, {
+  const socket = trackCaseSocket(new WebSocket('ws://127.0.0.1:' + daemon.port + route, {
     headers, handshakeTimeout: 5000, followRedirects: false,
-  });
+  }));
   const frames = [];
   const closed = new Promise(resolve => socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() })));
   socket.on('error', () => {});
@@ -225,6 +230,9 @@ async function socketProbe(suite, daemon, route, headers, use) {
             json: () => JSON.parse(bytes.toString()) });
         });
       });
+    }).catch(error => {
+      daemon.diagnoseRequest(error, 'websocket-upgrade');
+      throw error;
     });
     clearTimeout(deadline);
     await use({ upgrade, socket, frames, closed });
@@ -647,12 +655,18 @@ const cases = {
     });
   },
 
-  async 'CT-W5B-009'({ suite, capture }) {
+  async 'CT-W5B-009'({ suite, capture: captureCase }) {
     const handoff = session + '/handoff';
     const route = '/api/owner/sessions/' + sid;
     const grants = { 'session.takeover': [sid], 'session.owner': [sid] };
+    const locked = (label, ...args) => captureCase('locked/' + label, ...args);
+    const healthy = (label, ...args) => captureCase('healthy/' + label, ...args);
+    // v0.11.4 src/session-store/ledger-lock.js:createExclusive writes pid, token, started_at and a newline.
+    const staleLock = { pid: 4242, token: suite.registerSecret(randomBytes(16).toString('hex')),
+      started_at: '2020-01-01T00:00:00.000Z' };
+    const lockBytes = JSON.stringify(staleLock) + '\n';
     let lockFile;
-    await strict(suite, capture, sid, grants, async ({ daemon, create, signed, socketProof }) => {
+    await strict(suite, locked, sid, grants, async ({ daemon, create, signed, socketProof }) => {
       assert.match(String(daemon.stderr), /\[LEDGER\] lock_present .*tracked-injections\.lock.*control plane continues/);
       const issued = await create({ cooperative_handoff: true });
       const epoch = issued.session_epoch;
@@ -660,47 +674,48 @@ const cases = {
       await socketProbe(suite, daemon, route, { ...bearer,
         'x-telepty-principal': socketProof(route, 'session.owner', epoch) }, async ({ upgrade, frames, socket }) => {
         assert.equal(upgrade.status, 101);
-        const owner = await frame(capture, 'handoff/locked-owner', frames);
+        const owner = await frame(locked, 'handoff/locked-owner', frames);
         checkOwnerGreeting(suite, owner, epoch, true);
         const generation = owner.interaction_binding.owner_generation;
         const body = { intent_id: '0a65874e-3fa4-4d82-9af9-cea564270b30', expected_epoch: epoch,
           credential_generation: 1, owner_generation: generation };
-        check(capture, 'handoff/locked-refusal',
+        check(locked, 'handoff/locked-refusal',
           await signed('POST', handoff, 'session.takeover', { epoch, body, headers: bearer }),
           409, { ...failure('HANDOFF_PENDING_OR_UNKNOWN'), retryable: false });
-        check(capture, 'handoff/locked-read-back', await signed('GET', handoff, 'session.takeover', { epoch }), 200,
+        check(locked, 'handoff/locked-read-back', await signed('GET', handoff, 'session.takeover', { epoch }), 200,
           { schema: 'telepty.cooperative-handoff/v1', session_id: sid, state: 'absent', session_epoch: epoch,
             credential_generation: 1, owner_generation: generation, pending_transport: 'unavailable',
             child_exit: 'incumbent_report_only', process_tree: 'unknown', retryable: false });
         assert(!frames.some(message => message.type === 'handoff_stop'));
         assert.equal(socket.readyState, 1);
-        assert.equal(fs.readFileSync(lockFile, 'utf8'), '{}');
+        assert.equal(fs.readFileSync(lockFile, 'utf8'), lockBytes);
         await daemon.verify();
       });
     }, ({ home }) => {
       const directory = path.join(home, '.config', 'aigentry-telepty');
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-      lockFile = write(path.join(directory, 'tracked-injections.lock'), {});
-      captureJson(capture, 'constructed/pre-existing-ledger-lock', {}, 'constructed');
+      lockFile = path.join(directory, 'tracked-injections.lock');
+      fs.writeFileSync(lockFile, lockBytes, { mode: 0o600, flag: 'wx' });
+      captureJson(locked, 'constructed/pre-existing-ledger-lock', staleLock, 'constructed');
     });
-    await strict(suite, capture, sid, grants,
+    await strict(suite, healthy, sid, grants,
       async ({ daemon, create, signed, socketProof }) => {
         const issued = await create({ cooperative_handoff: true });
         const epoch = issued.session_epoch;
         const bearer = { 'x-telepty-session-token': issued.session_token };
-        check(capture, 'handoff/no-bearer', await signed('POST', handoff, 'session.takeover', { epoch, body: {} }),
+        check(healthy, 'handoff/no-bearer', await signed('POST', handoff, 'session.takeover', { epoch, body: {} }),
           403, { ...failure('HANDOFF_BEARER_REQUIRED'), retryable: false });
         await socketProbe(suite, daemon, route, { ...bearer,
           'x-telepty-principal': socketProof(route, 'session.owner', epoch) }, async ({ upgrade, frames, socket, closed }) => {
           assert.equal(upgrade.status, 101);
-          const owner = await frame(capture, 'handoff/owner', frames);
+          const owner = await frame(healthy, 'handoff/owner', frames);
           checkOwnerGreeting(suite, owner, epoch, true);
           const generation = owner.interaction_binding.owner_generation;
           // This is a protocol stand-in for an incumbent. It owns no process
           // and acknowledges only the stop intent delivered to this socket.
           const body = { intent_id: '0a65874e-3fa4-4d82-9af9-cea564270b30', expected_epoch: epoch,
             credential_generation: 1, owner_generation: generation };
-          captureJson(capture, 'constructed/handoff-attempt', { method: 'POST', target: handoff, body }, 'constructed');
+          captureJson(healthy, 'constructed/handoff-attempt', { method: 'POST', target: handoff, body }, 'constructed');
           const intentReady = until(() => frames[1], 'cooperative stop intent', 7000).then(() => ({ intent: true }));
           const { pending } = await until(async () => {
             const pending = signed('POST', handoff, 'session.takeover', { epoch, body, headers: bearer, recordInput: false });
@@ -718,7 +733,7 @@ const cases = {
             `Expected handoff stop intent, received HTTP ${first.reply.status} (${code})`);
             return false;
           }, 'cooperative handoff to reach incumbent', 7000);
-          const intent = await frame(capture, 'handoff/stop-intent', frames, 1);
+          const intent = await frame(healthy, 'handoff/stop-intent', frames, 1);
           assert(Number.isSafeInteger(intent.deadline) && intent.deadline > Date.now());
           assert.deepEqual(intent, { type: 'handoff_stop', intent_id: body.intent_id, session_epoch: epoch,
             credential_generation: 1, owner_generation: generation, deadline: intent.deadline,
@@ -726,7 +741,7 @@ const cases = {
           const ack = { type: 'handoff_ack', intent_id: intent.intent_id, session_epoch: epoch, credential_generation: 1,
             owner_generation: generation, status: 'exited', exit_code: 0, exit_signal: null,
             connection_id: owner.connection_id, sequence: 1 };
-          socketSend(capture, 'handoff-ack', socket, ack);
+          socketSend(healthy, 'handoff-ack', socket, ack);
           const response = await pending;
           const result = received(suite, responseJson(response, 200, 'handoff/committed'),
             'session_token', 'session_nonce', 'session_epoch');
@@ -738,13 +753,13 @@ const cases = {
             state: 'committed', session_epoch: result.session_epoch, credential_generation: 2, owner_generation: null,
             pending_policy: 'empty', pending_count: 0, pending_digest: sha256('[]'), pending_transport: 'unavailable',
             child_exit: 'incumbent_report_only', process_tree: 'unknown', retryable: false };
-          check(capture, 'handoff/committed', response, 200, { ...committed, success: true,
+          check(healthy, 'handoff/committed', response, 200, { ...committed, success: true,
             session_token: result.session_token, session_nonce: result.session_nonce, previous_epoch: epoch });
-          check(capture, 'handoff/read-back', await signed('GET', handoff, 'session.takeover',
+          check(healthy, 'handoff/read-back', await signed('GET', handoff, 'session.takeover',
             { epoch: result.session_epoch }), 200, committed);
           await until(() => socket.readyState === 3, 'released incumbent socket to close', 5000);
           const close = await closed;
-          captureJson(capture, 'handoff/closed', close);
+          captureJson(healthy, 'handoff/closed', close);
           assert.deepEqual(close, { code: 4004, reason: 'Cooperative release recorded' });
           await daemon.verify();
         });

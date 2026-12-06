@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { fixture, sha256, until, usingCliPty } from './isolation.mjs';
 import { fixtureTool } from './platform.mjs';
 
@@ -126,15 +127,22 @@ async function missingSession(daemon, capture, label, sid) {
 }
 
 async function usingSignalChild(suite, run, { ignoreTerm = false } = {}) {
-  let child;
+  let cleanup;
   try {
     await using(suite, async daemon => {
       const script = (ignoreTerm ? 'process.on("SIGTERM", () => {}); ' : '')
         + 'setInterval(() => {}, 1000); process.send("ready");';
-      child = spawn(process.execPath, ['-e', script], {
+      checkCaseActive();
+      const child = spawn(process.execPath, ['-e', script], {
         cwd: daemon.cwd, env: { HOME: daemon.home, USERPROFILE: daemon.home },
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       });
+      const running = () => Boolean(child.pid && child.exitCode === null && child.signalCode === null);
+      cleanup = ownCaseResource(async () => {
+        if (!running()) return;
+        child.kill('SIGKILL');
+        await until(() => !running(), 'owned signal child cleanup');
+      }, running);
       let ready = false;
       let error;
       child.once('message', message => { ready = message === 'ready'; });
@@ -154,10 +162,7 @@ async function usingSignalChild(suite, run, { ignoreTerm = false } = {}) {
     });
   } finally {
     // using() closes and reaps the daemon before fallback cleanup of the signal target.
-    if (child?.pid && child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL');
-      await until(() => child.exitCode !== null || child.signalCode !== null, 'owned signal child cleanup');
-    }
+    await cleanup?.();
   }
 }
 

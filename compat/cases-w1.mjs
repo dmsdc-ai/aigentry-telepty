@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import { ownCaseResource, requestSignal, trackCaseSocket } from './case-scope.mjs';
 import { fixture, until, version } from './isolation.mjs';
 
 const loopback = '127.0.0.1';
@@ -277,47 +278,53 @@ function ledgerProjection(body) {
 const redact = (route) => route.split('?')[0]; // query values can hold credentials; never put them in a message
 
 // Raw HTTP so the case controls every header (Origin, Authorization, repeated headers, HEAD, OPTIONS, raw bodies).
-function send(port, method, route, { headers = {}, body, raw, contentType = 'application/json' } = {}) {
+function send(daemon, method, route, { headers = {}, body, raw, contentType = 'application/json' } = {}) {
   assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${redact(route)}`);
   const payload = raw ?? (body === undefined ? null : Buffer.from(JSON.stringify(body)));
   return new Promise((resolve, reject) => {
-    const fail = (reason) => reject(new Error(`HTTP ${method} ${redact(route)} ${reason}`));
-    const request = http.request({ host: loopback, port, method, path: route, agent: false,
+    const fail = (reason, cause) => {
+      const error = new Error(`HTTP ${method} ${redact(route)} ${reason}`, { cause });
+      daemon.diagnoseRequest(error, 'http');
+      reject(error);
+    };
+    const request = http.request({ host: loopback, port: daemon.port, method, path: route, agent: false, signal: requestSignal(),
       headers: { ...(payload ? { 'content-type': contentType, 'content-length': String(payload.length) } : {}), ...headers } },
     (response) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
-      response.on('error', () => fail('response failed'));
+      response.on('error', error => fail('response failed', error));
       response.on('aborted', () => fail('response aborted'));
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) }));
     });
     request.setTimeout(12000, () => request.destroy(Object.assign(new Error('timeout'), { code: 'TIMEOUT' })));
-    request.on('error', (error) => fail(`failed (${/^[A-Z_]{2,32}$/.test(error.code ?? '') ? error.code : 'error'})`));
+    request.on('error', (error) => fail(`failed (${/^[A-Z_]{2,32}$/.test(error.code ?? '') ? error.code : 'error'})`, error));
     request.end(payload ?? undefined);
   });
 }
 
 // `verify` re-establishes daemon identity (pid start time, listener owner, meta pid/port/instance) before every call,
 // as isolation.mjs request() does.
-function client(port, verify) {
-  return async (method, route, options) => { await verify(); return send(port, method, route, options); };
+function client(daemon) {
+  return async (method, route, options) => { await daemon.verify(); return send(daemon, method, route, options); };
 }
 
 // R3: one keep-alive connection, two requests. Returns both parsed responses (Content-Length framed), or what arrived
 // before the server closed the socket. Bounded by an 8 s deadline; the socket is always destroyed.
-async function exchange(port, verify, first, second) {
-  await verify();
+async function exchange(daemon, first, second) {
+  await daemon.verify();
   return new Promise((resolve) => {
-    const socket = net.connect({ host: loopback, port });
+    const socket = net.connect({ host: loopback, port: daemon.port });
+    ownCaseResource(() => socket.destroy());
     const responses = [];
     let buffer = Buffer.alloc(0);
     let settledExchange = false;
     let closedEarly = false;
-    const deadline = setTimeout(() => finish('timeout'), 8000);
-    function finish(reason) {
+    const deadline = setTimeout(() => finish('timeout', Object.assign(new Error(), { code: 'TIMEOUT' })), 8000);
+    function finish(reason, error) {
       if (settledExchange) return;
       settledExchange = true;
       clearTimeout(deadline);
+      if (error) daemon.diagnoseRequest(error, 'http-keep-alive');
       socket.destroy();
       resolve({ responses, closedEarly, reason });
     }
@@ -345,7 +352,7 @@ async function exchange(port, verify, first, second) {
         if (responses.length === 2) finish('complete');
       }
     });
-    socket.on('error', () => finish('socket-error'));
+    socket.on('error', error => finish('socket-error', error));
     socket.on('close', () => { if (responses.length < 2) closedEarly = true; finish('closed'); });
     socket.write(first);
   });
@@ -359,24 +366,25 @@ function rawRequest(port, method, route, headers, payload, contentType = 'applic
 
 // Settles exactly once on open, a refused HTTP answer, a socket error, a broken response or a 6 s deadline, and
 // always releases the socket and the pending request. Used where only the upgrade outcome matters.
-async function wsProbe(suite, port, verify, route, headers = {}) {
-  await verify();
+async function wsProbe(suite, daemon, route, headers = {}) {
+  await daemon.verify();
   assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${redact(route)}`);
   const WebSocket = suite.dependency('ws');
   return new Promise((resolve) => {
-    const socket = new WebSocket(`ws://${loopback}:${port}${route}`, { headers, handshakeTimeout: 5000, followRedirects: false });
+    const socket = trackCaseSocket(new WebSocket(`ws://${loopback}:${daemon.port}${route}`, { headers, handshakeTimeout: 5000, followRedirects: false }));
     let settledProbe = false;
     let pending = null;
-    const deadline = setTimeout(() => finish({ kind: 'timeout' }), 6000);
-    function finish(value) {
+    const deadline = setTimeout(() => finish({ kind: 'timeout' }, Object.assign(new Error(), { code: 'TIMEOUT' })), 6000);
+    function finish(value, error) {
       if (settledProbe) return;
       settledProbe = true;
       clearTimeout(deadline);
+      if (error) daemon.diagnoseRequest(error, 'websocket-upgrade');
       pending?.destroy();
       try { socket.terminate(); } catch { /* already closed */ }
       resolve(value);
     }
-    socket.on('error', (error) => finish({ kind: 'error', code: error.code ?? null }));
+    socket.on('error', (error) => finish({ kind: 'error', code: error.code ?? null }, error));
     socket.once('open', () => finish({ kind: 'open' }));
     socket.once('unexpected-response', (request, response) => {
       pending = request;
@@ -391,23 +399,24 @@ async function wsProbe(suite, port, verify, route, headers = {}) {
 
 // R1: an upgraded socket whose application outcome matters. Opens, waits (bounded) for the first frame or a close,
 // and exposes close() that waits (bounded) for the close event. Frames stay in memory only.
-async function wsSession(suite, port, verify, route, headers) {
-  await verify();
+async function wsSession(suite, daemon, route, headers) {
+  await daemon.verify();
   const WebSocket = suite.dependency('ws');
-  const socket = new WebSocket(`ws://${loopback}:${port}${route}`, { headers, handshakeTimeout: 5000, followRedirects: false });
+  const socket = trackCaseSocket(new WebSocket(`ws://${loopback}:${daemon.port}${route}`, { headers, handshakeTimeout: 5000, followRedirects: false }));
   const frames = [];
   let closed = null;
   let failed = null;
   let upgraded = false;
   socket.on('message', (data, binary) => frames.push(binary ? null : text(Buffer.from(data))));
   socket.on('close', (code, reason) => { closed = { code, reason: text(Buffer.from(reason)) }; });
-  socket.on('error', (error) => { failed = error.code ?? 'error'; });
+  socket.on('error', (error) => { failed = error.code ?? 'error'; daemon.diagnoseRequest(error, 'websocket'); });
   socket.once('upgrade', () => { upgraded = true; });
   socket.once('unexpected-response', (request, response) => { failed = `http-${response.statusCode}`; request.destroy(); });
   // Review 3 major 1: no handle exists yet, so a silent upgraded socket is terminated here before the error leaves.
   try {
     await until(() => frames.length > 0 || closed || failed, 'owner socket first frame or close', 6000);
   } catch (error) {
+    daemon.diagnoseRequest(error, 'websocket');
     try { socket.terminate(); } catch { /* already closed */ }
     throw error;
   }
@@ -716,7 +725,7 @@ export const casesW1 = {
   // the challenge route exists only in strict or supervision mode (CT-W1-007, CT-W1-010).
   'CT-W1-001': sealed(async ({ suite, capture }) => {
     await using(suite, {}, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       for (const [label, route, headers] of [
         ['none', '/api/health', {}],
         ['wrong-token', '/api/health', { 'x-telepty-token': secret() }],
@@ -765,7 +774,7 @@ export const casesW1 = {
   // parser and auth, with or without a foreign Origin (cors 2.8.6 lib/index.js:11-12,94-110,173-180).
   'CT-W1-002': sealed(async ({ suite, capture }) => {
     await using(suite, {}, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       const requested = 'x-telepty-token,content-type';
       const preflight = { origin: foreignOrigin, 'access-control-request-method': 'POST', 'access-control-request-headers': requested };
       for (const [label, route, headers, allowHeaders] of [
@@ -798,7 +807,7 @@ export const casesW1 = {
   // Default mode (env host token only): every protected route, every legacy carrier.
   'CT-W1-003': sealed(async ({ suite, capture }) => {
     await using(suite, {}, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       await ledgerReady(call, daemon.token);
       const routes = protectedRoutes(daemon.home);
       const sweepWith = (label, carrier, outcome) => sweep(call, capture, `default/${label}`, routes, carrier, outcome);
@@ -831,7 +840,7 @@ export const casesW1 = {
     const key = secret();
     const prepare = ({ env }) => { env.TELEPTY_JWT_SECRET = key; env.TELEPTY_ALLOWED_ORIGINS = allowedOrigin; };
     await using(suite, { prepare }, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       await ledgerReady(call, daemon.token);
       const routes = protectedRoutes(daemon.home);
       const sweepWith = (label, carrier, outcome) => sweep(call, capture, `jwt/${label}`, routes, carrier, outcome);
@@ -858,7 +867,7 @@ export const casesW1 = {
       // WebSocket (websocket.js:982-1012): the JWT opens the legacy session socket, also beside a wrong header.
       record(capture, 'jwt/ws-target-registration', await call('POST', '/api/sessions/register', { headers: { 'x-telepty-token': daemon.token },
         body: { session_id: 'w1-ws', cwd: daemon.cwd, command: 'fixture' } }), registration({ id: 'w1-ws', type: 'wrapped', command: 'fixture', cwd: daemon.cwd }));
-      const probe = (headers, route = '/api/sessions/w1-ws') => wsProbe(suite, daemon.port, daemon.verify, route, headers);
+      const probe = (headers, route = '/api/sessions/w1-ws') => wsProbe(suite, daemon, route, headers);
       wsOpened(capture, 'jwt/ws/bearer', await probe({ authorization: `Bearer ${valid}` }));
       wsOpened(capture, 'jwt/ws/header-wrong-bearer-valid', await probe({ 'x-telepty-token': secret(), authorization: `Bearer ${valid}` }));
       wsOpened(capture, 'jwt/ws/origin-allowed', await probe({ 'x-telepty-token': daemon.token, origin: allowedOrigin }));
@@ -873,7 +882,7 @@ export const casesW1 = {
   // (src/mailbox/poll-session.js:21-37); every other protected request is the general 401.
   'CT-W1-005': sealed(async ({ suite, capture }) => {
     await using(suite, {}, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       const host = { 'x-telepty-token': daemon.token };
       const issued = record(capture, 'bearer/register-mailbox', await call('POST', '/api/sessions/register', { headers: host,
         body: { session_id: 'w1-mbox', delivery_type: 'mailbox', cwd: daemon.cwd, command: 'fixture' } }),
@@ -935,7 +944,7 @@ export const casesW1 = {
     const token = profileToken();
     const prepare = ({ env, state }) => { env.TELEPTY_CLIENT_PROFILES_FILE = writeProfiles(state, token, ['w1-granted']); };
     await using(suite, { prepare }, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       await ledgerReady(call, daemon.token);
       const routes = protectedRoutes(daemon.home);
       const sweepWith = (label, carrier, outcome) => sweep(call, capture, `profile/${label}`, routes, carrier, outcome);
@@ -995,7 +1004,7 @@ export const casesW1 = {
       // WebSocket: a profile carrier never opens one, whatever rides along, even empty (websocket.js:993-999).
       record(capture, 'profile/ws-target-registration', await call('POST', '/api/sessions/register', { headers: { 'x-telepty-token': daemon.token },
         body: { session_id: 'w1-ws', cwd: daemon.cwd, command: 'fixture' } }), registration({ id: 'w1-ws', type: 'wrapped', command: 'fixture', cwd: daemon.cwd }));
-      const probe = (headers, route = '/api/sessions/w1-ws') => wsProbe(suite, daemon.port, daemon.verify, route, headers);
+      const probe = (headers, route = '/api/sessions/w1-ws') => wsProbe(suite, daemon, route, headers);
       for (const [label, headers] of [['client-token', profile], ['client-token-plus-host', { ...profile, 'x-telepty-token': daemon.token }],
         ['client-token-empty', { 'x-telepty-client-token': '', 'x-telepty-token': daemon.token }]]) {
         wsRefused(capture, `profile/ws/${label}`, await probe(headers), 401, 'PROFILE_WEBSOCKET_UNSUPPORTED', 'Client-profile credentials cannot open a WebSocket.');
@@ -1019,7 +1028,7 @@ export const casesW1 = {
     ];
     const daemon = await strictDaemon(suite, capture, grants, 'w1-operator');
     await withCleanup(async () => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       const routes = protectedRoutes(daemon.home);
       const sweepWith = (label, carrier, outcome) => sweep(call, capture, `strict/${label}`, routes, carrier, outcome);
       const principal = (route) => principalRefusal(route.strict);
@@ -1110,7 +1119,7 @@ export const casesW1 = {
         ['session-query', `/api/sessions/w1-strict?token=${daemon.token}`, {}],
         ['session-owner', '/api/sessions/w1-strict?owner=1', { 'x-telepty-token': daemon.token }],
         ['session-none', '/api/sessions/w1-strict', {}], ['other-path', '/api/w1-unrouted', { 'x-telepty-token': daemon.token }]]) {
-        wsRefused(capture, `strict/ws/${label}`, await wsProbe(suite, daemon.port, daemon.verify, route, headers),
+        wsRefused(capture, `strict/ws/${label}`, await wsProbe(suite, daemon, route, headers),
           401, 'PRINCIPAL_WEBSOCKET_UNSUPPORTED', 'Full-duplex WebSocket routes are unsupported in strict principal mode.');
       }
       await daemon.verify();
@@ -1121,7 +1130,7 @@ export const casesW1 = {
   // claim after the upgrade, refusals, and other paths (websocket.js:236-506,954-1030).
   'CT-W1-008': sealed(async ({ suite, capture }) => {
     await using(suite, {}, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       const host = { 'x-telepty-token': daemon.token };
       const issued = record(capture, 'default/ws-target-registration', await call('POST', '/api/sessions/register', { headers: host,
         body: { session_id: 'w1-ws', cwd: daemon.cwd, command: 'fixture' } }), registration({ id: 'w1-ws', type: 'wrapped', command: 'fixture', cwd: daemon.cwd }));
@@ -1129,7 +1138,7 @@ export const casesW1 = {
         body: { session_id: 'w1-wsbox', delivery_type: 'mailbox', cwd: daemon.cwd, command: 'fixture' } }),
       registration({ id: 'w1-wsbox', type: 'mailbox', command: 'fixture', cwd: daemon.cwd, lease: true }));
       const bearer = issued.session_token; // in memory only
-      const probe = (route, headers) => wsProbe(suite, daemon.port, daemon.verify, route, headers);
+      const probe = (route, headers) => wsProbe(suite, daemon, route, headers);
 
       // Viewers: the shared upgrade gate (websocket.js:982-1012) admits; a credential-holding session gives a viewer
       // without its bearer no authority (websocket.js:366-369), so these sockets stay plain viewers.
@@ -1183,11 +1192,11 @@ export const casesW1 = {
       // Each successful claim calls invalidateInteraction(…, 'owner_replaced') just before sending the frame
       // (websocket.js:496; src/interaction.js:282-287), and a fresh registration sets no interaction generation
       // (session-records.js:349-393): input generation 1 on the first claim, 2 on the replacement; geometry stays 0.
-      const ownerHeader = await wsSession(suite, daemon.port, daemon.verify, '/api/sessions/w1-ws?owner=1', { ...host, 'x-telepty-session-token': bearer });
+      const ownerHeader = await wsSession(suite, daemon, '/api/sessions/w1-ws?owner=1', { ...host, 'x-telepty-session-token': bearer });
       await withCleanup(async () => {
         ownerFrame(ownerHeader, 'default/ws/owner-header-bearer', 1);
         // A second valid claim on the query carrier displaces the live owner with close 4001 (websocket.js:466-480).
-        const ownerQuery = await wsSession(suite, daemon.port, daemon.verify, `/api/sessions/w1-ws?owner=1&token=${daemon.token}`, { 'x-telepty-session-token': bearer });
+        const ownerQuery = await wsSession(suite, daemon, `/api/sessions/w1-ws?owner=1&token=${daemon.token}`, { 'x-telepty-session-token': bearer });
         await withCleanup(async () => {
           ownerFrame(ownerQuery, 'default/ws/owner-query-bearer', 2);
           await ownerClose(ownerHeader, 'default/ws/owner-header-displaced', 4001, 'Owner replaced', true);
@@ -1196,7 +1205,7 @@ export const casesW1 = {
       // Upgraded, then refused: the claim without the bearer, and with a wrong bearer, closes 4003 with no frame.
       for (const [label, headers] of [['owner-header-no-bearer', host], ['owner-header-wrong-bearer', { ...host, 'x-telepty-session-token': secret() }],
         ['owner-header-tampered-bearer', { ...host, 'x-telepty-session-token': bearer + 'x' }]]) {
-        const session = await wsSession(suite, daemon.port, daemon.verify, '/api/sessions/w1-ws?owner=1', headers);
+        const session = await wsSession(suite, daemon, '/api/sessions/w1-ws?owner=1', headers);
         await withCleanup(() => ownerClose(session, `default/ws/${label}`, 4003, 'Owner claim unauthenticated'), () => session.close());
       }
 
@@ -1242,7 +1251,7 @@ export const casesW1 = {
   // Tag defect pinned: an authenticated body-less POST reaches a handler that destructures req.body.
   'CT-W1-009': sealed(async ({ suite, capture }) => {
     await using(suite, {}, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       const healthClose = rawRequest(daemon.port, 'GET', '/api/health', {}, null, undefined, 'close');
       const healthOnSocket = (response, label) => {
         const observed = { status: response?.status ?? null, json: response ? text(response.bytes) === JSON.stringify(health.body) : false,
@@ -1260,7 +1269,7 @@ export const casesW1 = {
         for (const [credentialLabel, headers] of credentials) {
           for (const [targetLabel, method, route] of targets) {
             const label = `pipeline/${inputLabel}-${credentialLabel}-${targetLabel}`;
-            const result = await exchange(daemon.port, daemon.verify, rawRequest(daemon.port, method, route, headers, payload, contentType), healthClose);
+            const result = await exchange(daemon, rawRequest(daemon.port, method, route, headers, payload, contentType), healthClose);
             const first = result.responses[0] ?? { status: null, headers: {}, bytes: Buffer.alloc(0) };
             htmlError(capture, label, first, status, marker, { keepAlive: true });
             const lifetime = { kept_alive: result.responses.length === 2 && !result.closedEarly, reason: result.reason };
@@ -1281,7 +1290,7 @@ export const casesW1 = {
       // Defect: Express 5 / body-parser 2 leave req.body undefined without a JSON body, and src/routes/coordination.js:27-30
       // destructures it → TypeError → 500 page. Pinned: status, page headers and envelope, the normalised first stack line
       // (V8's destructuring message), the kept-alive socket; no handoff is created; the daemon keeps answering.
-      const bodiless = await exchange(daemon.port, daemon.verify,
+      const bodiless = await exchange(daemon,
         rawRequest(daemon.port, 'POST', '/api/handoff', { 'x-telepty-token': daemon.token, 'Content-Length': '0' }, null), healthClose);
       htmlError(capture, 'pipeline/defect-handoff-no-body', bodiless.responses[0] ?? { status: null, headers: {}, bytes: Buffer.alloc(0) }, 500,
         "TypeError: Cannot destructure property 'source_session_id' of 'req.body' as it is undefined.", { keepAlive: true });
@@ -1299,7 +1308,7 @@ export const casesW1 = {
       env.TELEPTY_SUPERVISION_TRUST_FILE = writeTrust(state, principalKey('w1-supervisor'), [{ action: 'session.register', targets: ['w1-supervised'] }]);
     };
     await using(suite, { prepare }, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       for (const [label, headers] of [['none', {}], ['foreign-origin', { origin: foreignOrigin }], ['wrong-token', { 'x-telepty-token': secret() }]]) {
         challengeDocument(capture, `supervision/public/challenge-${label}`, await call('GET', '/api/auth/challenge', { headers }));
       }
@@ -1324,7 +1333,7 @@ export const casesW1 = {
       fs.writeFileSync(path.join(directory, 'tracked-injections.lock'), '{"pid":1,"token":"w1-placeholder"}\n', { mode: 0o600, flag: 'wx' });
     };
     await using(suite, { prepare }, async (daemon) => {
-      const call = client(daemon.port, daemon.verify);
+      const call = client(daemon);
       const host = { 'x-telepty-token': daemon.token };
       await until(async () => {
         const result = await call('GET', '/api/ledger/status', { headers: host });

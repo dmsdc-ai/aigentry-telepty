@@ -3,9 +3,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { caseCommandTimeout } from './case-scope.mjs';
 import { cases } from './cases.mjs';
 import { register, sha256, until, using, wrap } from './isolation.mjs';
-import { fixtureSystemEnvironment, fixtureTool, windows } from './platform.mjs';
+import { assertBridgeCommand, fixtureSystemEnvironment, fixtureTool, windows } from './platform.mjs';
 
 const sessions = '/api/sessions';
 const session = (id, suffix = '') => `${sessions}/${id}${suffix}`;
@@ -438,7 +439,7 @@ export const casesB = {
           words = [...line.matchAll(/"([^"]+)"|([^\s"]+)/g)].map(match => match[1] ?? match[2]);
         } else if (flattened) {
           assert([executable, ...argv].every(word => !/\s/.test(word)), 'Expected unambiguous ps words');
-          words = text(bytes).split(/ +/);
+          words = assertBridgeCommand(bytes, [executable, ...argv]);
         } else {
           words = text(bytes).split('\0').slice(0, -1);
         }
@@ -957,7 +958,7 @@ export const casesB = {
           '-c', 'if command -v telepty; then exit 0; else exit 1; fi',
         ], {
           cwd: prefix, env: { ...fixtureSystemEnvironment, HOME: daemon.home,
-            PATH: hasBin ? path.dirname(executable) : prefix }, timeout: 3000,
+            PATH: hasBin ? path.dirname(executable) : prefix }, timeout: caseCommandTimeout(3000), killSignal: 'SIGKILL',
         });
         if (error) throw error;
         const result = { rc: status, signal, stdout, stderr };

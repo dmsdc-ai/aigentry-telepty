@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { checkCaseActive, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { canonical } from './strict-cli.mjs';
 import { assertBrokerListener, until, usingStrict } from './isolation.mjs';
 
@@ -196,9 +197,18 @@ export async function measureHandoff(suite, capture, prefix, settle = false) {
       const address = path.join(daemon.home, 'hold.sock');
       assert.equal(fs.realpathSync(path.dirname(address)), daemon.home);
       assert(!fs.existsSync(address));
+      const close = ownCaseResource(async () => {
+        for (const socket of sockets) socket.destroy();
+        if (server.listening) {
+          const closed = once(server, 'close', { signal: AbortSignal.timeout(2000) });
+          server.close();
+          await closed;
+        }
+      });
       try {
+        checkCaseActive();
         server.listen(address);
-        await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+        await once(server, 'listening', { signal: requestSignal(2000) });
         assert.equal(server.address(), address);
         assert(fs.lstatSync(address).isSocket());
         const registration = await operator.request('/api/sessions/register', 'session.register', { body: {
@@ -250,8 +260,7 @@ export async function measureHandoff(suite, capture, prefix, settle = false) {
         if (blocking && !released) assertHeld();
         throw error;
       } finally {
-        for (const socket of sockets) socket.destroy();
-        if (server.listening) await new Promise(resolve => server.close(resolve));
+        await close();
         await blocking?.catch(() => {});
       }
     }

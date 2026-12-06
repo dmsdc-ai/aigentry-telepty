@@ -44,6 +44,8 @@ This branch changes eight assigned gap strings. Seven close and one becomes a pr
 
 ## Review follow-up
 
+- CT-W3H-007 on Windows with HOST=127.1 is derived by reading, first confirmed by CI. The tag preserves HOST in its claim, meta and banner. Windows must resolve that spelling to an owned IPv4 loopback listener for the arm to pass.
+
 - A fixed reservation is released before launch. If another socket takes the port, this remains a possible suite failure. The launcher reports the collision on the vacancy check, or after the child closes with an address-in-use diagnostic. It waits for owned-listener proof when the listen callback reports the reserved port, because the tag's bind-error handler can exit after that callback. See `daemon.js:2171–2177,2587–2608`.
 - The responder's bus path awaits its consumer case in CI. Tag `listen --json` verifies meta, opens the loopback bus and exits on its last socket close. See `cli.js:5842–5857,5903–5909`.
 - The handoff test checks the shared pre-intent refusal through a pre-existing lock. The exclusively opened lock returns `lock_present` on EEXIST and the daemon skips restoration in that state. The original healthy control still checks the exact refusal if it observes it during recovery. There is no deterministic scheduling assertion for the transient open. See `src/session-store/persistence.js:290–298`, `src/session-store/ledger-lock.js:48–59`, `src/session-store/ledger-client.js:78–90`, and `daemon.js:765–774,1638–1644`.

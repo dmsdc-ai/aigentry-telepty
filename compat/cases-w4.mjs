@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { register, until, using } from './isolation.mjs';
 
 const peerName = 'fixturepeer';
@@ -119,17 +120,21 @@ async function withHeldDelivery(peer, action) {
       else inputs.push({ input, socket });
     });
   });
-  server.listen(address);
-  try {
-    await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
-    await action(address, inputs);
-  } finally {
+  const close = ownCaseResource(async () => {
     for (const socket of sockets) socket.destroy();
     if (server.listening) {
       const closed = once(server, 'close', { signal: AbortSignal.timeout(2000) });
       server.close();
       await closed;
     }
+  });
+  checkCaseActive();
+  server.listen(address);
+  try {
+    await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+    await action(address, inputs);
+  } finally {
+    await close();
   }
 }
 

@@ -188,7 +188,7 @@
     "implementation": "tag-wire",
     "gaps": [
       "[class-d] I1-FILE-23 — Re-registration after a daemon loss without its prior session state requires a daemon replacement to exercise running-child credential rotation.",
-      "[other-os] I1-ENV-90, I1-ENV-91, I1-ENV-92, I1-FILE-23 — The publication backend is Linux-only. This case needs native runners to record the platform refusal."
+      "[other-os] I1-ENV-90, I1-ENV-91, I1-ENV-92, I1-FILE-23 — The native publication refusal still needs measurement on Windows with Node 20 and 26.13.0 and on macOS with Node 20. macOS with Node 26.13.0 passed in run 47677436213."
     ]
   },
   "CT-W5A-011": {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { caseCommandTimeout } from './case-scope.mjs';
 
 export const defaultPort = 3848;
 export const windows = process.platform === 'win32';
@@ -47,7 +48,8 @@ function listenersOnPort(table, port) {
 
 function linuxOwnsListener(pid, port, singleIPv4) {
   const rows = listenersOnPort('/proc/net/tcp', port);
-  if (singleIPv4 && rows.length !== 1) return false;
+  const ipv6 = '/proc/net/tcp6';
+  if (singleIPv4 && (rows.length !== 1 || fs.existsSync(ipv6) && listenersOnPort(ipv6, port).length !== 0)) return false;
   const listeners = rows.filter(row => row[1].startsWith('0100007F:'));
   if (listeners.length !== 1) return false;
   const fds = `/proc/${pid}/fd`;
@@ -59,7 +61,7 @@ function linuxOwnsListener(pid, port, singleIPv4) {
 
 function macCommand(file, args) {
   const result = spawnSync(file, args, {
-    encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024,
+    encoding: 'utf8', timeout: caseCommandTimeout(10000), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
   });
   assert(!result.error && result.status === 0 && result.stderr === '', `Could not inspect machine with ${file}`);
@@ -68,7 +70,7 @@ function macCommand(file, args) {
 
 function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32) {
   const result = spawnSync(file, args, {
-    encoding: 'utf8', timeout: 15000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, cwd,
+    encoding: 'utf8', timeout: caseCommandTimeout(15000), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, windowsHide: true, cwd,
     env: { ...fixtureSystemEnvironment, PATH: systemPath,
       PSModulePath: path.join(system32, 'WindowsPowerShell', 'v1.0', 'Modules'),
       ...(admittedRoot ? { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
@@ -205,10 +207,18 @@ export function assertBridgeCommand(bytes, args) {
     assert.deepEqual(words, [...args, '']);
     return [node, ...args];
   }
-  const words = [process.execPath, ...args];
-  const rendered = windows ? words.map(quoteWindowsArgument) : words;
-  assert.equal(command, rendered.join(' '), 'Unexpected hosted bridge command line');
-  return words;
+  if (windows) {
+    const words = [process.execPath, ...args];
+    assert.equal(command, words.map(quoteWindowsArgument).join(' '), 'Unexpected hosted bridge command line');
+    return words;
+  }
+  // ps flattens argv, including the shell script in the restart control.
+  // Match the complete admitted suffix without splitting that script into words.
+  const [, node, suffix] = /^(\S+) +(.+)$/.exec(command) ?? [];
+  assert(node, 'Expected a macOS bridge command line');
+  assert.equal(path.basename(node), 'node');
+  assert.equal(suffix, args.join(' '), 'Unexpected macOS bridge arguments');
+  return [node, ...args];
 }
 
 export function killCliPty(pty) {

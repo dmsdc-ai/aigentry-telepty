@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import vm from 'node:vm';
+import { caseCommandTimeout } from './case-scope.mjs';
 import { sha256 } from './isolation.mjs';
 import { wave2Replay } from './consumer-w0.mjs';
 import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
@@ -171,7 +172,7 @@ export function consumers(suite, root) {
     });
     const result = execFileSync(consumerInterpreter('python'), ['-I', '-B', '-c', adapter, verifiedCopy, ...extraCopies], {
       input: JSON.stringify(input), env: consumerEnvironment({ PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, suite.root),
-      cwd: suite.root, timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: suite.root, timeout: caseCommandTimeout(5000), killSignal: 'SIGKILL', stdio: ['pipe', 'pipe', 'pipe'],
     });
     return JSON.parse(result.toString('utf8'));
   }
@@ -233,7 +234,7 @@ except module['ScreenUnavailable'] as error:
       telepty_sid_live "$2"
       printf '%s' "$?"
     `, 'compat-listing', listingScript(), id], {
-      cwd: suite.root, timeout: 6000, env: consumerEnvironment({
+      cwd: suite.root, timeout: caseCommandTimeout(6000), killSignal: 'SIGKILL', env: consumerEnvironment({
         PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1',
         COMPAT_STDOUT: result.stdout.toString('utf8'), COMPAT_EXIT: String(result.rc),
         COMPAT_HTTP_STATUS: String(httpStatus),
@@ -256,7 +257,7 @@ except module['ScreenUnavailable'] as error:
         CURL=replay_curl
         telepty_listing_trusted "$2"
       `, '_', script, args[4]], {
-        cwd: suite.root, timeout: 6000, encoding: 'utf8',
+        cwd: suite.root, timeout: caseCommandTimeout(6000), killSignal: 'SIGKILL', encoding: 'utf8',
         env: consumerEnvironment({
           PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1', COMPAT_HTTP_STATUS: String(httpStatus),
         }, suite.root),
