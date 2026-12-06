@@ -4,23 +4,19 @@ import { createEvidence } from './evidence.mjs';
 
 const escapePattern = value => value.replace(/[.*+?^$${}()|[\]\\]/g, '\\$&');
 
-// The tag-control harness's previous literal matcher, retained for the
-// byte-equivalence check and variant O on the disposable diagnostic runner.
-export function regexOracle() {
+// The tag-control harness's previous literal matcher, used as the byte-equivalence oracle.
+function regexOracle() {
   const replacements = new Map();
   let literalPattern;
   return {
     remember(bytes, replacement) {
-      if (replacements.has(bytes)) return false;
+      if (replacements.has(bytes)) return;
       replacements.set(bytes, replacement);
       literalPattern = undefined;
-      return true;
-    },
-    prepare() {
-      literalPattern ??= new RegExp([...replacements.keys()].sort((a, b) => b.length - a.length)
-        .map(escapePattern).join('|'), 'g');
     },
     replace(input) {
+      literalPattern ??= new RegExp([...replacements.keys()].sort((a, b) => b.length - a.length)
+        .map(escapePattern).join('|'), 'g');
       return input.replace(literalPattern, value => replacements.get(value));
     },
   };

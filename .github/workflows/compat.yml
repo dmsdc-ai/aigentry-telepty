@@ -72,7 +72,7 @@ jobs:
 
   cross:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.node == '20' && 60 || 110 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 110 }}
     strategy:
       fail-fast: false
       matrix:
@@ -102,29 +102,19 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
           git show HEAD:compat/fetch-consumers.sh | sh -s -- "$RUNNER_TEMP/telepty-consumer"
-      - name: Print hosted runner limits
+      - name: Print Windows hosted runner limits
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           node --version
           node -p 'JSON.stringify({open_files: process.report.getReport().userLimits?.open_files ?? "unavailable"})' \
             || printf 'Node open-file limit unavailable\n'
-          if [ "$RUNNER_OS" = macOS ]; then
-            printf 'Shell open-file limits (soft, hard)\n'
-            ulimit -Sn
-            ulimit -Hn
-            /usr/sbin/sysctl kern.maxfiles kern.maxfilesperproc net.inet.tcp.msl \
-              net.inet.ip.portrange.first net.inet.ip.portrange.last \
-              net.inet.ip.portrange.hifirst net.inet.ip.portrange.hilast \
-              net.inet.ip.portrange.lowfirst net.inet.ip.portrange.lowlast \
-              || printf 'Some sysctl values were unavailable\n'
-          elif [ "$RUNNER_OS" = Windows ]; then
-            netsh.exe interface ipv4 show dynamicport tcp || printf 'IPv4 dynamic TCP range unavailable\n'
-            netsh.exe interface ipv6 show dynamicport tcp || printf 'IPv6 dynamic TCP range unavailable\n'
-            MSYS2_ARG_CONV_EXCL='*' reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' \
-              /v TcpTimedWaitDelay 2>/dev/null || printf 'TCP timed-wait override unavailable\n'
-          fi
+          netsh.exe interface ipv4 show dynamicport tcp || printf 'IPv4 dynamic TCP range unavailable\n'
+          netsh.exe interface ipv6 show dynamicport tcp || printf 'IPv6 dynamic TCP range unavailable\n'
+          MSYS2_ARG_CONV_EXCL='*' reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' \
+            /v TcpTimedWaitDelay 2>/dev/null || printf 'TCP timed-wait override unavailable\n'
       - name: Run hosted controls twice
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.node == '20' && 50 || 110 }}
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 110 }}
         shell: bash
         env:
           COMPAT_NATIVE_RUNNER: hosted-disposable
@@ -157,89 +147,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compat-0.11.4-${{ matrix.os }}-node-${{ matrix.node }}
-          path: ${{ runner.temp }}/telepty-evidence
-
-  diagnose:
-    name: Temporary macOS Node 20 diagnostics
-    runs-on: macos-latest
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '20'
-      - name: Check evidence scrubber bytes
-        run: node compat/evidence-selfcheck.mjs
-      - name: Prepare pristine tag and dependencies
-        run: sh compat/prepare-native.sh
-      - name: Fetch pinned public consumer files
-        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
-      - name: Run the three W1 cases in each variant
-        timeout-minutes: 52
-        env:
-          COMPAT_NATIVE_RUNNER: hosted-disposable
-        run: |
-          evidence="$RUNNER_TEMP/telepty-evidence"
-          input="$RUNNER_TEMP/telepty-input"
-          digest=$(cat "$input/subject.sha256")
-          status=0
-          for variant in O N NB; do
-            printf '\nVariant %s\n' "$variant"
-            node compat/run.mjs "$evidence/subject.tgz" "$digest" "$input/dependencies/node_modules" \
-              "$evidence/$variant" "$RUNNER_TEMP/telepty-consumer" --diagnose-w1 "$variant" || status=1
-          done
-          exit "$status"
-      - name: Summarize the diagnostic experiment
-        if: always()
-        run: |
-          evidence="$RUNNER_TEMP/telepty-evidence"
-          {
-            printf '%s\n\n' '## Temporary macOS Node 20 diagnostics'
-            printf '%s\n' '| Case | O (old matcher) | N (new matcher) | NB (new matcher, fresh connections) |' '| --- | --- | --- | --- |'
-            for id in CT-W1-006 CT-W1-007 CT-W1-008; do
-              printf '| %s ' "$id"
-              for variant in O N NB; do
-                file="$evidence/$variant/results.jsonl"
-                result=
-                if [ -s "$file" ]; then
-                  result=$(jq -r --arg id "$id" 'select(.test == $id) | .result' "$file")
-                fi
-                printf '| %s ' "${result:-no result}"
-              done
-              printf '|\n'
-            done
-            printf '\n%s\n\n' \
-              'If O is slow and fails while N passes near the macOS Node 26 reference of 24–31 seconds for CT-W1-007, the scrubber caused the slowdown. The transport is identical in O and N.' \
-              'If N is still slow with low matcher time, the old matcher does not explain the residual slowdown. Compare total scrub time and request and inspection timings to locate the remaining cost.' \
-              'If only NB avoids the reset, connection reuse still matters after replacing the matcher. If O passes, the control did not reproduce the failure.'
-            printf '%s\n' '| Variant | Case | Case ms | New literals | Total literals | Scrubs | Register ms | Pattern ms | Replace ms | Total scrub ms | Request and inspection ms |' \
-              '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
-            for variant in O N NB; do
-              metrics="$evidence/$variant/evidence-metrics.jsonl"
-              if [ ! -s "$metrics" ]; then
-                continue
-              fi
-              for id in CT-W1-006 CT-W1-007 CT-W1-008; do
-                body="$evidence/$variant/wire/case-diagnostics/$id/body"
-                request_ms=0
-                if [ -s "$body" ]; then
-                  request_ms=$(jq '[.requestTimings[]?.elapsedMs] | add // 0' "$body")
-                fi
-                jq -r --arg id "$id" --arg variant "$variant" --arg ms "$request_ms" \
-                  'select(.test == $id) | "| \($variant) | \(.test) | \(.elapsedMs | round) | \(.literals) | \(.literalsTotal) | \(.scrubCalls) | \(.registerMs | round) | \(.buildMs | round) | \(.replaceMs | round) | \(.scrubMs | round) | \($ms) |"' \
-                  "$metrics"
-              done
-            done
-            printf '\n%s\n' 'Total scrub time includes replacement and lazy pattern creation. The registration column also counts literals registered outside a scrub. The regex engine may compile on its first replacement.'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep diagnostic evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: compat-diagnose-macos-node-20
           path: ${{ runner.temp }}/telepty-evidence
 
   diagnose-windows-guard:

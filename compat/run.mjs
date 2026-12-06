@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { enterNativeScratch, macChildOpenFileLimit, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
+import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
 import { checkCaseActive, errorCodes, runFixtureCase } from './case-scope.mjs';
 
 const hostedCaseSeconds = 300;
@@ -10,21 +10,12 @@ const resolveArg = value => native && value && value !== '-' ? path.resolve(valu
 const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selection] = process.argv.slice(2);
 const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, outputArg, consumerArg].map(resolveArg);
 const lifecycle = selection[0] === '--class-d';
-const diagnose = selection.includes('--diagnose-w1');
 const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
-const diagnosticVariant = diagnose ? selection[1] : undefined;
-if (diagnose) {
-  assert(selection.length === 2 && selection[0] === '--diagnose-w1' && ['O', 'N', 'NB'].includes(diagnosticVariant),
-    'Diagnostic selection requires exactly one of variants O, N or NB');
-  assert(runtime === 'macos/node20' && process.env.GITHUB_JOB === 'diagnose',
-    'Diagnostic selection requires the macOS Node 20 diagnose job');
-}
-const selected = diagnose ? ['CT-W1-006', 'CT-W1-007', 'CT-W1-008'] : lifecycle ? selection.slice(1) : selection;
+const selected = lifecycle ? selection.slice(1) : selection;
 assert(!lifecycle || !native, 'Class D requires the Linux lifecycle container');
-assert(!native || diagnose || !selected.length, 'Hosted cross runs require the complete class-H suite');
+assert(!native || !selected.length, 'Hosted cross runs require the complete class-H suite');
 const requireConsumer = native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1';
 const scratch = native ? enterNativeScratch() : requireEnvironment();
-const childOpenFileLimit = macChildOpenFileLimit();
 const interpreters = prepareConsumerInterpreters(process.cwd());
 
 const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3H }, { casesW4 },
@@ -116,16 +107,10 @@ for (const id of caseIds) {
 const ordered = lifecycle ? caseIds : [...new Set(caseIds.flatMap(id => [
   ...Object.keys(assertions[id].sendCapturesFrom ?? {}), id,
 ]))];
-if (diagnose) assert.deepEqual(ordered, selected, 'The diagnostic variants must all run exactly the three selected cases');
 let suite;
 try {
-  const evidenceOptions = diagnose ? { measure: true } : undefined;
-  if (diagnosticVariant === 'O') {
-    const { regexOracle } = await import('./evidence-selfcheck.mjs');
-    evidenceOptions.makeMatcher = regexOracle;
-  }
   suite = lifecycle ? await openLifecycle(archive, digest, dependencies)
-    : openSuite(archive, digest, dependencies, scratch, evidenceOptions);
+    : openSuite(archive, digest, dependencies, scratch);
 } catch (error) {
   console.error(error.message);
   process.exit(1);
@@ -202,8 +187,6 @@ try {
   writeText(path.join(destination, 'subject.json'), JSON.stringify({
     commit: matrix.tagCommit, version: matrix.version, sha256: digest,
     ...(interpreters ? { interpreters } : {}),
-    childOpenFileLimit,
-    diagnosticVariant,
   }, null, 2) + '\n');
   for (const id of ordered) {
     const spec = assertions[id];
@@ -221,7 +204,6 @@ try {
       transport: 'json', bytes: Buffer.from(JSON.stringify(diagnostics, null, 2) + '\n'),
     });
     const started = performance.now();
-    const metricsBefore = suite.evidenceMetrics?.();
     try {
       const measured = await runFixtureCase(async () => {
         for (const [source, labels] of sources) {
@@ -240,8 +222,7 @@ try {
           },
         });
         return true;
-      }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren,
-        sampleRequestProgress: process.platform === 'darwin' && id === 'CT-W1-007', diagnosticVariant });
+      }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren });
       if (!measured) {
         record(id, spec, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;
@@ -258,13 +239,6 @@ try {
       recordGaps(id);
       if ((spec.consumer || spec.consumerOnly) && !parser.layout) {
         recordGaps(id, [gapEntry(id, spec, '[fixture] Bound consumer snapshot absent', gaps.get(id).length)]);
-      }
-      if (metricsBefore) {
-        const after = suite.evidenceMetrics();
-        const delta = Object.fromEntries(Object.entries(after).map(([key, value]) => [key, value - metricsBefore[key]]));
-        fs.appendFileSync(path.join(destination, 'evidence-metrics.jsonl'), JSON.stringify({
-          test: id, elapsedMs: performance.now() - started, ...delta, literalsTotal: after.literals,
-        }) + '\n');
       }
     }
   }

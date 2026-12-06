@@ -27,9 +27,7 @@ function literalTrie() {
         }
         current = child;
       }
-      if (current.replacement !== undefined) return false;
-      current.replacement = replacement;
-      return true;
+      current.replacement ??= replacement;
     },
     replace(input) {
       // Visit only descendants of the current byte prefix. Keep the deepest match.
@@ -67,20 +65,12 @@ export function evidenceSecrets(...roots) {
   return createEvidence(roots);
 }
 
-export function createEvidence(roots, { makeMatcher = literalTrie, measure = false } = {}) {
+export function createEvidence(roots, { makeMatcher = literalTrie } = {}) {
   const matcher = makeMatcher();
-  const stats = measure ? { literals: 0, scrubCalls: 0, registerMs: 0, buildMs: 0, replaceMs: 0, scrubMs: 0 } : null;
-  function updateMatcher(metric, action) {
-    if (!stats) return action();
-    const started = performance.now();
-    try { return action(); }
-    finally { stats[metric] += performance.now() - started; }
-  }
   const binary = value => Buffer.from(value).toString('latin1');
   function remember(value, replacement) {
     for (const spelling of new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)])) {
-      const bytes = binary(spelling);
-      if (updateMatcher('registerMs', () => matcher.remember(bytes, replacement)) && stats) stats.literals++;
+      matcher.remember(binary(spelling), replacement);
     }
   }
   for (const root of roots) remember(root, scratch);
@@ -134,22 +124,13 @@ export function createEvidence(roots, { makeMatcher = literalTrie, measure = fal
   }
 
   function scrubBytes(bytes) {
-    const started = stats ? performance.now() : 0;
-    if (stats) stats.scrubCalls++;
     // Latin-1 provides a reversible byte-to-character mapping, including NUL, ANSI and OSC.
     const input = registerOutput(bytes);
     // Drop the lock record as a unit when a daemon diagnostic or structured dump exposes it.
     const withoutLocks = input.replace(/\{\s*["']?pid["']?\s*:\s*\d+\s*,\s*["']?token["']?\s*:\s*["'][0-9a-f]{32}["']\s*,\s*["']?started_at["']?\s*:\s*["'][^"']+["']\s*\}/g,
       '"' + redacted + '"');
-    if (matcher.prepare) updateMatcher('buildMs', () => matcher.prepare());
-    const replacing = stats ? performance.now() : 0;
-    const output = matcher.replace(withoutLocks);
-    if (stats) stats.replaceMs += performance.now() - replacing;
-    const result = Buffer.from(output, 'latin1');
-    if (stats) stats.scrubMs += performance.now() - started;
-    return result;
+    return Buffer.from(matcher.replace(withoutLocks), 'latin1');
   }
   const scrubText = value => scrubBytes(Buffer.from(value)).toString('utf8');
-  return { registerSecret, registerFields, registerJson, registerOutput, scrubBytes, scrubText,
-    ...(stats && { evidenceMetrics: () => ({ ...stats }) }) };
+  return { registerSecret, registerFields, registerJson, registerOutput, scrubBytes, scrubText };
 }

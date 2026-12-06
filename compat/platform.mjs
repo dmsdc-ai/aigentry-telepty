@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { caseCommandTimeout, startRequestStep } from './case-scope.mjs';
+import { caseCommandTimeout } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 
 export const defaultPort = 3848;
@@ -60,6 +60,15 @@ function linuxOwnsListener(pid, port, singleIPv4) {
   });
 }
 
+function scrubInspectionMessage(value, ...extraRoots) {
+  const roots = [os.userInfo().homedir, os.homedir(), process.env.RUNNER_TEMP, process.env.GITHUB_WORKSPACE,
+    admittedRoot, ...extraRoots].filter(Boolean).flatMap(scratchSpellings);
+  const { scrubText } = evidenceSecrets(...roots);
+  return scrubText(value)
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\(?=[\w.$-]))[^\r\n"'<>|]*/g, '<path>')
+    .replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 512);
+}
+
 function inspectionOutput(file, result, started) {
   const reasons = [
     result.error?.code === 'ETIMEDOUT' ? 'timed out' : result.error ? 'could not complete (' + result.error.code + ')' : '',
@@ -68,10 +77,7 @@ function inspectionOutput(file, result, started) {
     result.stderr ? 'wrote to stderr' : '',
   ].filter(Boolean);
   if (!result.error && result.status === 0 && result.stderr === '') return result.stdout;
-  const roots = [os.userInfo().homedir, os.homedir(), process.env.RUNNER_TEMP, process.env.GITHUB_WORKSPACE, admittedRoot]
-    .filter(Boolean).flatMap(scratchSpellings);
-  const { scrubText } = evidenceSecrets(file, ...roots);
-  const excerpt = scrubText(result.stderr ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 512);
+  const excerpt = scrubInspectionMessage(result.stderr ?? '', file);
   throw Object.assign(new Error(`Could not inspect machine with ${path.basename(file)} after ${Math.round(performance.now() - started)} ms`
     + `: ${reasons.join(', ') || 'missing command result'}${excerpt ? ' | ' + excerpt : ''}`), {
     inspectionShape: JSON.stringify({ timedOut: result.error?.code === 'ETIMEDOUT', error: Boolean(result.error),
@@ -79,18 +85,13 @@ function inspectionOutput(file, result, started) {
   });
 }
 
-function macCommand(file, args, timeout = caseCommandTimeout(10000)) {
+function macCommand(file, args) {
   const started = performance.now();
-  const finish = startRequestStep('inspect-' + path.basename(file));
-  try {
-    const result = spawnSync(file, args, {
-      encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
-      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
-    });
-    return inspectionOutput(file, result, started);
-  } finally {
-    finish?.();
-  }
+  const result = spawnSync(file, args, {
+    encoding: 'utf8', timeout: caseCommandTimeout(10000), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
+    env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL: 'C', TZ: 'UTC' },
+  });
+  return inspectionOutput(file, result, started);
 }
 
 function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32, timeout = 15000) {
@@ -182,77 +183,6 @@ function macListeners(port) {
     }
   }
   return listeners;
-}
-
-function macDiagnostic(read) {
-  try { return read(); } catch { return null; } // Preserve the original request outcome and omit raw command output.
-}
-
-export function macChildOpenFileLimit() {
-  if (process.platform !== 'darwin') return undefined;
-  assert(admittedRoot, 'macOS diagnostics require admitted runner scratch');
-  return macDiagnostic(() => {
-    const limits = macCommand('/bin/sh', ['-c', 'ulimit -Sn && ulimit -Hn'], 2000).trim().split('\n');
-    assert(limits.length === 2 && limits.every(value => /^(?:\d+|unlimited)$/.test(value)));
-    const [soft, hard] = limits.map(value => value === 'unlimited' ? value : Number(value));
-    return { soft, hard };
-  });
-}
-
-const tcpState = /^(?:LISTEN|CLOSED|SYN_SENT|SYN_RCVD|ESTABLISHED|CLOSE_WAIT|FIN_WAIT_1|CLOSING|LAST_ACK|FIN_WAIT_2|TIME_WAIT)$/;
-const countState = (counts, state) => { counts[state] = (counts[state] ?? 0) + 1; };
-
-export function macFixtureNetworkSnapshot(child, port, completedRequests) {
-  assert(process.platform === 'darwin' && admittedRoot, 'macOS diagnostics require admitted runner scratch');
-  assert(Number.isSafeInteger(child.pid) && child.pid > 0 && child.pid !== process.pid);
-  assert(Number.isSafeInteger(port) && port > 0 && port <= 65535 && port !== defaultPort);
-  const suffix = '.' + port;
-  const daemonDescriptors = macDiagnostic(() => {
-    const fields = macCommand('/usr/sbin/lsof', ['-nP', '-p', String(child.pid), '-Ff'], 2000);
-    return fields.split('\n').filter(line => /^f\d+$/.test(line)).length;
-  });
-  let listenQueue = null, listenQueueShape;
-  const queueTable = macDiagnostic(() => macCommand('/usr/sbin/netstat', ['-n', '-L', '-p', 'tcp'], 2000));
-  if (queueTable === null) {
-    listenQueueShape = ['inspection unavailable'];
-  } else {
-    const lines = queueTable.trim().split('\n').filter(Boolean);
-    const endpoint = new RegExp('(?:^|\\s)(?:127\\.0\\.0\\.1|127\\.1)[.:]' + port + '(?=\\s|$)');
-    const row = lines.find(line => endpoint.test(line));
-    const queue = row?.match(/(?:^|\s)(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)(?=\s|$)/);
-    if (queue) {
-      const [current, incomplete, maximum] = queue.slice(1).map(Number);
-      listenQueue = { current, incomplete, maximum };
-    } else {
-      listenQueueShape = [...new Set((row ? [row] : lines).map(networkRowShape))].slice(0, 12);
-    }
-  }
-  const portTcpByState = macDiagnostic(() => {
-    const table = macCommand('/usr/sbin/netstat', ['-an', '-p', 'tcp'], 2000);
-    const states = {};
-    for (const line of table.trimEnd().split('\n').slice(2)) {
-      const [protocol, , , local, remote, state] = line.trim().split(/\s+/);
-      assert(/^tcp[46]+$/.test(protocol) && local && remote && tcpState.test(state));
-      if (local.endsWith(suffix) || remote.endsWith(suffix)) countState(states, state);
-    }
-    return states;
-  });
-  const harnessTcp = macDiagnostic(() => {
-    const fields = macCommand('/usr/sbin/lsof', ['-nP', '-p', String(process.pid), '-FfnPT', '-Ts'], 2000);
-    const all = {}, fixturePort = {};
-    for (const descriptor of fields.split(/^f/m).slice(1)) {
-      const lines = descriptor.split('\n');
-      if (!lines.includes('PTCP')) continue;
-      const state = lines.find(line => line.startsWith('TST='))?.slice(4);
-      assert(tcpState.test(state));
-      countState(all, state);
-      const endpoints = lines.find(line => line.startsWith('n'))?.slice(1).split('->') ?? [];
-      if (endpoints.some(endpoint => endpoint.endsWith(':' + port))) countState(fixturePort, state);
-    }
-    return { all, fixturePort };
-  });
-  return { completedRequests, daemonDescriptors, listenQueue, ...(listenQueueShape && { listenQueueShape }),
-    portTcpByState, harnessTcp };
 }
 
 export function portIsVacant(port) {
@@ -537,9 +467,7 @@ export function diagnoseWindowsGuard() {
       console.log(name + ' | pass');
     } catch (error) {
       failed = true;
-      console.log(name + ' | fail | ' + (error.inspectionShape ?? JSON.stringify({
-        error: error.name, ...(error.code && { code: error.code }),
-      })));
+      console.log(name + ' | fail | ' + (error.inspectionShape ?? scrubInspectionMessage(error.message ?? String(error))));
     }
   }
   return failed ? 1 : 0;
@@ -661,19 +589,29 @@ function findWindowsInterpreter(name, cwd) {
     .filter(name => /^3\.\d+\.\d+$/.test(name))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
     .map(name => path.join(cache, name, 'x64')) : [];
+  // The hosted Git Bash uses a Cygwin triple with the bundled MSYS runtime.
   const [candidates, versionPattern] = name === 'bash'
-    ? [[path.join(gitRoot, 'bin'), path.join(gitRoot, 'usr', 'bin')], /GNU bash, version .*\bmsys\b/i]
+    ? [[path.join(gitRoot, 'bin'), path.join(gitRoot, 'usr', 'bin')],
+      /^GNU bash, version \d+\.\d+\.\d+\(\d+\)-release \((?:x86_64|i[3-6]86|aarch64)-(?:pc|w64)-(?:cygwin|msys|mingw32|mingw64)\)$/i]
     : [pythonRoots, /^Python 3\.\d+/];
   for (const directory of [...candidates, ...pathEntries]) {
     const candidate = installedFile(path.join(directory, name + '.exe'));
     if (!candidate || path.basename(candidate).toLowerCase() !== name + '.exe' ||
       /[\\/]WindowsApps[\\/]/i.test(candidate)) continue;
+    let candidateKind;
     if (name === 'bash') {
       const match = /^(.*?)[\\/]((?:usr[\\/])?bin)[\\/]bash\.exe$/i.exec(candidate);
       if (!match || !installedFile(path.join(match[1], 'cmd', 'git.exe')) ||
         !installedFile(path.join(match[1], 'usr', 'bin', 'msys-2.0.dll'))) continue;
+      const location = match[2].toLowerCase().startsWith('usr') ? 'Git usr/bin' : 'Git bin';
+      candidateKind = location + (candidates.includes(directory) ? ' (standard install)' : ' (PATH)');
     }
     const version = winCommand(candidate, ['--version'], cwd).split(/\r?\n/, 1)[0];
+    if (candidateKind && !versionPattern.test(version)) {
+      const shape = scrubInspectionMessage(version, candidate).replace(/\d/g, '#');
+      const message = 'Unexpected Windows Bash version for ' + candidateKind + ': ' + (shape || '<empty>');
+      throw Object.assign(new Error(message), { inspectionShape: message });
+    }
     assert.match(version, versionPattern, 'Unexpected Windows ' + name + ' interpreter version');
     return { path: candidate, version };
   }
