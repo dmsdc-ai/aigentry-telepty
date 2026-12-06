@@ -13,6 +13,7 @@ const since = '2020-01-01T00:00:00Z';
 const denied = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
 const title = id => `\x1b]0;⚡ telepty :: ${id}\x07`;
 const text = bytes => bytes.toString('utf8');
+const replayResult = result => ({ rc: result.rc, stdout: text(result.stdout), stderr: text(result.stderr) });
 
 function cliOutput(result, rc = 0, stderr = '') {
   assert.equal(result.signal, null, 'CLI termination signal');
@@ -69,26 +70,46 @@ async function notice(daemon, capture, label, flags, id, prompt, { submit = fals
   assert.equal(cliOutput(refusal, 1, `❌ Session '${missing}' was not found on any discovered host.\n`), '');
   observeSend?.(`${label}/sent`, reply, 'handed_over');
   observeSend?.(`${label}/missing`, refusal, 'refused_definite');
-  return { injectId, reply };
+  return { injectId, reply, refusal };
 }
 
 export const casesB = {
-  async 'CT-I2-5'({ suite, capture }) {
+  async 'CT-I2-5'({ suite, capture, w0 }) {
     await using(suite, { offline: true }, async daemon => {
       const result = await daemon.cli(['boot-capabilities']);
       capture('I2-5/supported', result);
       assert.equal(cliOutput(result),
         '{"schema":"telepty-boot-capabilities-v1","verbs":["allow-create-v1","inject-bound-v1","clear-strand-v1"],"viewer_detach":"nondeleting-v1"}\n');
+      if (w0) {
+        const [init, dispatch, refusal] = w0.capabilities(result);
+        assert.equal(init.kind, 'ok');
+        assert.equal(dispatch.kind, 'ok');
+        assert.equal(refusal, null);
+        for (const [label, stdout, expectation] of [
+          ['malformed', 'telepty help\n', ['inconclusive', 'inconclusive', false]],
+          ['missing-verbs', '{"schema":"telepty-boot-capabilities-v1","verbs":[],"viewer_detach":"nondeleting-v1"}\n',
+            ['refused', 'lacks', true]],
+        ]) {
+          const entry = { stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), rc: 0 };
+          capture('I2-5/' + label, entry, 'constructed');
+          const [initResult, dispatchResult, bootRefusal] = w0.capabilities(entry);
+          assert.deepEqual([initResult.kind, dispatchResult.kind, bootRefusal.confirmed], expectation);
+        }
+      }
       for (const [label, args] of [['help', ['--help']], ['extra', ['extra']], ['separator', ['--']]]) {
         const usage = await daemon.cli(['boot-capabilities', ...args]);
         capture(`I2-5/${label}`, usage);
         assert.equal(cliOutput(usage, 2, 'Usage: telepty boot-capabilities\n'), '');
+        if (w0) {
+          const [init, dispatch, refusal] = w0.capabilities(usage);
+          assert.deepEqual([init.kind, dispatch.kind, refusal.confirmed], ['inconclusive', 'inconclusive', false]);
+        }
       }
       assert.equal(fs.existsSync(path.join(daemon.state, 'daemon-state.json')), false, 'Boot created a daemon claim');
     });
   },
 
-  async 'CT-I2-11'({ suite, capture, submitOutcome, observeSend }) {
+  async 'CT-I2-11'({ suite, capture, submitOutcome, parseInjectId, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'report-target');
       const flags = ['--submit', '--no-submit-force', '--submit-retry', '2', '--from', 'orchestrator'];
@@ -101,19 +122,91 @@ export const casesB = {
       if (submitOutcome) assert.equal(submitOutcome({
         rc: reply.rc, stdout: text(reply.stdout), stderr: text(reply.stderr),
       }), 'unknown');
+      if (w0) {
+        const args = ['inject', ...flags, 'report-target', 'report fixture'];
+        const result = w0.reportPort(reply, 'orchestrator', args).inject('report-target', 'report fixture');
+        assert.equal(parseInjectId(result.stdout), injectId);
+        assert.equal(submitOutcome(result), 'unknown');
+        await wrap(daemon, 'orchestrator');
+        const prompt = 'controller notice fixture';
+        const controllerFlags = ['--submit', '--no-submit-force', '--submit-retry', '2', '--from', 'controller-link'];
+        const controller = await notice(daemon, capture, 'I2-11/controller', controllerFlags, 'orchestrator', prompt, { submit: true });
+        for (const [wire, sid, expectedOutcome, id] of [
+          [controller.reply, 'orchestrator', 'unknown', controller.injectId],
+          [controller.refusal, 'wave-b-missing', 'failed', ''],
+        ]) {
+          const observed = await w0.controllerNotice(wire, ['inject', ...controllerFlags, sid, prompt], sid, prompt);
+          assert.equal(parseInjectId(observed.stdout), id);
+          assert.equal(submitOutcome(observed), expectedOutcome);
+        }
+      }
     });
+    if (w0) {
+      const flags = ['inject', '--submit', '--no-submit-force', '--submit-retry', '2', '--from', 'orchestrator'];
+      await using(suite, { prepare: ({ env }) => { env.TELEPTY_SUBMIT_GATE = 'off'; } }, async daemon => {
+        const sid = 'legacy-notice';
+        const record = await register(daemon, sid);
+        const owner = await daemon.websocket(session(sid, '?owner=1'), { 'x-telepty-session-token': record.session_token });
+        await until(() => owner.frames.some(frame => frame.type === 'owner_token'), 'legacy report notice owner');
+        const prompt = 'legacy report notice';
+        const argv = [...flags, sid, prompt];
+        const wire = await daemon.cli(argv);
+        capture('I2-11/legacy-retries', wire);
+        assert.match(cliOutput(wire), /Submitted via pty_cr \(3 attempts\)/);
+        const enters = () => owner.frames.filter(frame => frame.type === 'inject' && frame.data === '\r');
+        await until(() => enters().length >= 3, 'three legacy Enter frames');
+        assert.equal(enters().length, 3);
+        const replay = w0.reportPort(wire, 'orchestrator', argv).inject(sid, prompt);
+        assert.equal(submitOutcome(replay), 'unknown');
+        assert.match(parseInjectId(replay.stdout), new RegExp('^' + uuid + '$'));
+      });
+      await using(suite, {}, async daemon => {
+        const sid = 'bootstrap-notice';
+        await register(daemon, sid, { command: 'claude' });
+        const prompt = 'bootstrap report notice';
+        const argv = [...flags, sid, prompt];
+        const wire = await daemon.cli(argv);
+        capture('I2-11/bootstrap-timeout', wire);
+        assert.match(cliOutput(wire), /Submit gated-timeout \(bootstrap_not_ready, /);
+        const replay = w0.reportPort(wire, 'orchestrator', argv).inject(sid, prompt);
+        assert.equal(submitOutcome(replay), 'gate_timeout');
+        assert.match(parseInjectId(replay.stdout), new RegExp('^' + uuid + '$'));
+      });
+    }
   },
 
-  async 'CT-I2-12'({ suite, capture, observeSend }) {
+  async 'CT-I2-12'({ suite, capture, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'orchestrator');
-      await notice(daemon, capture, 'I2-12', ['--submit-force', '--from', 'orchestrator'],
+      const sent = await notice(daemon, capture, 'I2-12', ['--submit-force', '--from', 'orchestrator'],
         'orchestrator', 'forced notice fixture', { observeSend });
+      if (w0) for (const [wire, target, success] of [
+        [sent.reply, 'orchestrator', true], [sent.refusal, 'wave-b-missing', false],
+      ]) {
+        const hitl = w0.noticeCaller('hitl', wire, target);
+        const reconciler = w0.noticeCaller('reconciler', wire, target);
+        for (const { calls } of [hitl, reconciler]) {
+          assert.equal(calls.length, 1);
+          assert.deepEqual(calls[0].slice(0, -1), ['inject', '--submit-force', '--from', 'orchestrator', target]);
+        }
+        assert.equal(hitl.decision, success);
+        assert.match(reconciler.alerts[0], success ? /^SLEEP_RESUME sid=/ : /^SLEEP_RESUME_FAILED sid=/);
+        const decided = await w0.gateDecision(wire, target);
+        assert.deepEqual(decided.calls, [['inject', '--submit-force', '--from', 'orchestrator', target, '[APPROVED] gate fixture']]);
+        assert.equal(decided.status, success ? 0 : 1);
+        assert.equal(decided.patches[0].resume_error, success ? '' : 'resume inject to ' + target + ' failed');
+      }
+      if (w0) for (const [wire, success] of [[sent.reply, true], [sent.refusal, false]]) {
+        const digest = w0.sleepDigest(wire);
+        assert.deepEqual(digest.calls[0].slice(0, -1), ['inject', '--submit-force', '--from', 'orchestrator', 'orchestrator']);
+        assert.equal(digest.removed, success);
+        assert.equal(digest.alerts.length, success ? 0 : 1);
+      }
       await daemon.verify();
     });
   },
 
-  async 'CT-I2-15'({ suite, capture }) {
+  async 'CT-I2-15'({ suite, capture, w0 }) {
     await using(suite, {}, async daemon => {
       const sender = await mailbox(daemon, 'controller-link');
       await mailbox(daemon, 'orchestrator');
@@ -143,18 +236,33 @@ export const casesB = {
         ['controller', 'orchestrator', '3', ['--from', 'controller-link'], [rows[1]]],
         ['empty', 'missing', '200', [], []],
       ]) {
-        const result = await daemon.cli(['injects', '--json', '--to', recipient, ...filters, '--since', since, '--limit', limit]);
+        const argv = ['injects', '--json', '--to', recipient, ...filters, '--since', since, '--limit', limit];
+        const result = await daemon.cli(argv);
         capture(`I2-15/${label}-page`, result);
         const page = JSON.parse(cliOutput(result));
         assert.deepEqual(Object.keys(page).sort(), ['injects', 'next_cursor']);
         assert.equal(page.next_cursor, null);
         assert.deepEqual(page.injects.map(row => Object.fromEntries(
           Object.keys(rows[0]).map(key => [key, row[key]]))), expected);
+        if (w0) {
+          const read = wire => label === 'controller'
+            ? w0.controllerAudit(wire, argv, { to: recipient, from: filters[1], since, limit })
+            : Promise.resolve(JSON.parse(JSON.stringify(w0.reportPort(wire, undefined, argv).injects(recipient, since))));
+          assert.deepEqual(await read(result), label === 'controller' ? { rows: page.injects } : page.injects);
+          for (const [kind, malformed] of [
+            ['array', { ...result, stdout: Buffer.from('[]\n') }],
+            ['nonzero', { ...result, rc: 1 }],
+            ['truncated', { ...result, stdout: result.stdout.subarray(0, 8), truncated: true }],
+          ]) {
+            capture('I2-15/' + label + '-' + kind, malformed, 'constructed');
+            assert.equal(await read(malformed), null);
+          }
+        }
       }
     });
   },
 
-  async 'CT-I2-17'({ suite, capture }) {
+  async 'CT-I2-17'({ suite, capture, w0 }) {
     await using(suite, {}, async daemon => {
       const meta = await daemon.request('/api/meta');
       capture('I2-17/authenticated', meta);
@@ -167,17 +275,35 @@ export const casesB = {
       const refusal = await daemon.request('/api/meta', { auth: false });
       capture('I2-17/unauthenticated', refusal);
       assert.deepEqual(json(refusal, 401), denied);
+      if (w0) {
+        await using(suite, { offline: true }, async offline => {
+          const capability = await offline.cli(['boot-capabilities']);
+          capture('I2-17/capabilities', capability);
+          const missing = await daemon.request(session('boot-target'));
+          capture('I2-17/boot-target-missing', missing);
+          const sid = 'boot-target';
+          assert.equal(w0.boot(capability, { port: daemon.port,
+            replies: { '/api/meta': meta, '/api/sessions/boot-target': missing } }).bootPreflight(sid).verdict, 'FRESH');
+          assert.equal(w0.boot(capability, { port: daemon.port,
+            replies: { '/api/meta': refusal } }).bootPreflight(sid).verdict, 'CREDENTIAL_REFUSED');
+        });
+        assert.equal(w0.probeHost(refusal.status, daemon.port), 'answered');
+        constructed(capture, 'I2-17/curl-silent', { rc: 7, stdout: '000' });
+        assert.equal(w0.probeHost(0, daemon.port), 'silent');
+      }
     });
   },
 
-  async 'CT-I2-18'({ suite, capture }) {
+  async 'CT-I2-18'({ suite, capture, w0 }) {
     await using(suite, {}, async daemon => {
       const empty = await daemon.request(sessions);
       capture('I2-18/empty', empty);
       assert.equal(text(empty.bytes), '[]');
       assert.deepEqual(json(empty), []);
+      const emptyCli = w0 && await daemon.cli(['list', '--json']);
+      if (emptyCli) capture('I2-18/cli-empty', emptyCli);
       await register(daemon, 'worker', { cwd: path.join(daemon.cwd, 'one') });
-      await register(daemon, 'worker-extra', { cwd: path.join(daemon.cwd, 'two') });
+      await register(daemon, 'worker-extra', { cwd: path.join(daemon.cwd, 'two'), command: 'fixture-extra' });
       const populated = await daemon.request(sessions);
       capture('I2-18/populated', populated);
       assert.deepEqual(json(populated).map(({ id, cwd }) => [id, cwd]).sort(),
@@ -185,10 +311,23 @@ export const casesB = {
       const refusal = await daemon.request(sessions, { headers: { 'x-telepty-token': 'wrong-fixture-token' } });
       capture('I2-18/bad-header', refusal);
       assert.deepEqual(json(refusal, 401), denied);
+      if (w0) {
+        const list = await daemon.cli(['list', '--json']);
+        capture('I2-18/cli-populated', list);
+        assert.deepEqual(w0.listingVerdict(empty, emptyCli, 'worker', daemon.port), ['ok', 1]);
+        assert.deepEqual(w0.listingVerdict(populated, list, 'worker', daemon.port), ['ok', 0]);
+        assert.deepEqual(w0.listingVerdict(refusal, emptyCli, 'worker', daemon.port), ['unauthorized', 2]);
+        constructed(capture, 'I2-18/disagreeing-inputs', { cli: 'cli-empty', http: 'populated' });
+        assert.deepEqual(w0.listingVerdict(populated, emptyCli, 'worker', daemon.port), ['ok', 1]);
+        assert.equal(w0.contextSession(populated, 'worker-extra').split('\x1f')[0], 'fixture-extra');
+        assert.equal(w0.contextSession(populated, 'worker').split('\x1f')[0], 'fixture');
+        assert.equal(w0.contextSession(populated, 'missing'), '');
+        assert.equal(w0.contextSession(refusal, 'worker'), '');
+      }
     });
   },
 
-  async 'CT-I2-21'({ suite, capture, observeSend }) {
+  async 'CT-I2-21'({ suite, capture, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
       await register(daemon, 'parked', { command: 'claude' });
       const sent = await notice(daemon, capture, 'I2-21', ['--from', 'orchestrator'], 'parked', 'parked fixture',
@@ -236,18 +375,53 @@ export const casesB = {
       const refusal = await daemon.request(route + sent.injectId, { auth: false });
       capture('I2-21/refused', refusal);
       assert.deepEqual(json(refusal, 401), denied);
+      if (w0) {
+        const observed = w0.trackerObservation(tracked, daemon.port, 'parked', sent.injectId);
+        assert.equal(observed.hold, false);
+        assert.equal(observed.observations.length, 1);
+        assert(observed.observations[0].includes('inject_parked'));
+        assert(observed.observations[0].includes('consumption=not_established'));
+        for (const [wire, id, reason] of [
+          [missing, missingId, 'not_observed_by_daemon_epoch'],
+          [refusal, sent.injectId, 'observation_poll_unauthorized'],
+        ]) {
+          const outcome = w0.trackerObservation(wire, daemon.port, 'parked', id);
+          assert.equal(outcome.hold, true);
+          assert(outcome.observations[0].includes('reason=' + reason));
+          assert(outcome.alerts[0].includes('reason=' + reason));
+        }
+      }
     });
   },
 
-  async 'CT-I2-24'({ suite, capture }) {
+  async 'CT-I2-24'({ suite, capture, w0 }) {
     await using(suite, {}, async daemon => {
       const executable = daemon.linkPackedBin();
       for (const [verb, id] of [['allow', 'legacy-fixture'], ['allow-create-v1', 'versioned-fixture']]) {
-        const { bytes, argv } = await daemon.captureBridgeCommand(executable, verb, id);
+        const { bytes, argv, pid } = await daemon.captureBridgeCommand(executable, verb, id);
         capture('I2-24/' + verb + '-cmdline', { bytes, transport: 'process-argv' });
         const [node, ...command] = text(bytes).split('\0');
         assert.equal(path.basename(node), 'node');
         assert.deepEqual(command, [executable, ...argv, '']);
+        if (w0) {
+          const words = [node, ...command.slice(0, -1)];
+          const snapshot = 'PID PPID COMMAND\n' + pid + ' ' + process.pid + ' ' + words.join(' ') + '\n';
+          capture('I2-24/' + verb + '-ps-input', { bytes: Buffer.from(snapshot), transport: 'process-table' }, 'constructed');
+          assert.equal(w0.platformPid(snapshot, id), String(pid));
+          assert(w0.bridgeProcess(words, id));
+          const versioned = verb === 'allow-create-v1';
+          assert.deepEqual(w0.cleanupProcess(snapshot, id), {
+            view: versioned ? 'known-versioned' : 'known-no-versioned',
+            signals: versioned ? [] : [['-TERM', String(pid)]],
+          });
+          assert.equal(w0.platformPid(snapshot, id + '-suffix'), '');
+          assert(!w0.bridgeProcess(words, id + '-suffix'));
+          assert.deepEqual(w0.cleanupProcess(snapshot, id + '-suffix'), { view: 'known-no-versioned', signals: [] });
+        }
+      }
+      if (w0) {
+        assert.deepEqual(w0.cleanupProcess('', 'missing', { status: 1 }), { view: 'unknown:query-failed', signals: [] });
+        assert.deepEqual(w0.cleanupProcess('garbage', 'missing'), { view: 'unknown:malformed', signals: [] });
       }
     });
   },
@@ -281,25 +455,57 @@ export const casesB = {
     });
   },
 
-  async 'CT-I2-28'({ suite, capture, observeSend }) {
+  async 'CT-I2-28'({ suite, capture, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'ask-target');
       await wrap(daemon, 'orchestrator');
-      await notice(daemon, capture, 'I2-28/ask', ['--from', 'orchestrator', '--submit'],
+      const asked = await notice(daemon, capture, 'I2-28/ask', ['--from', 'orchestrator', '--submit'],
         'ask-target', 'ask fixture', { submit: true, observeSend });
-      await notice(daemon, capture, 'I2-28/self', ['--submit', '--from', 'orchestrator'],
+      const self = await notice(daemon, capture, 'I2-28/self', ['--submit', '--from', 'orchestrator'],
         'orchestrator', 'context restore fixture', { submit: true, observeSend });
+      if (w0) for (const [wire, target] of [[asked.reply, 'ask-target'], [asked.refusal, 'wave-b-missing']]) {
+        const replay = w0.askInject(wire, 'orchestrator', target, 'ask fixture');
+        assert.deepEqual(replay, { ...replayResult(wire), stdout: text(wire.stdout).trimEnd(),
+          argv: ['inject', '--from', 'orchestrator', '--submit', target, 'ask fixture'] });
+      }
+      if (w0) for (const [wire, target, status] of [
+        [self.reply, 'orchestrator', 0], [self.refusal, 'wave-b-missing', 4],
+      ]) {
+        const restored = w0.contextRestore(wire, target);
+        assert.equal(restored.rc, status);
+        assert.match(restored.stdout, status === 0 ? /restore injected$/ : /restore inject failed$/);
+        assert.deepEqual(restored.argv.slice(0, -1), ['inject', '--submit', '--from', target, target]);
+      }
     });
   },
 
-  async 'CT-I2-29'({ suite, capture, observeSend }) {
+  async 'CT-I2-29'({ suite, capture, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
-      await wrap(daemon, 'notice-target');
-      await notice(daemon, capture, 'I2-29', ['--from', 'orchestrator'], 'notice-target', 'tracker fixture', { observeSend });
+      const receiver = "process.stdin.setRawMode(true); let input = ''; " +
+        "process.stdout.write('tracker-wire-ready\\n'); process.stdin.on('data', bytes => { " +
+        "input += bytes.toString(); const enter = input.indexOf('\\r'); " +
+        "if (enter >= 0) process.stdout.write('tracker-wire-enter:' + JSON.stringify(input.slice(0, enter)) + '\\n'); });";
+      await wrap(daemon, 'notice-target', 'allow', ['--', process.execPath, '-e', receiver]);
+      const read = async marker => until(async () => {
+        const screen = await daemon.request(session('notice-target', '/screen?raw=true&lines=30'));
+        return json(screen).screen.includes(marker) && screen;
+      }, 'tracker receiver output for ' + marker);
+      await read('tracker-wire-ready');
+      const sent = await notice(daemon, capture, 'I2-29', ['--from', 'orchestrator'], 'notice-target', 'tracker fixture', { observeSend });
+      const screen = await read('tracker-wire-enter:');
+      capture('I2-29/receiver', screen);
+      const marker = /tracker-wire-enter:("[^\r\n]+")/.exec(json(screen).screen);
+      assert(marker, 'The fixture receiver did not report what preceded Enter');
+      assert.equal(JSON.parse(marker[1]).replace(/\x1b\[20[01]~/g, ''), 'tracker fixture');
+      if (w0) for (const [wire, target] of [[sent.reply, 'notice-target'], [sent.refusal, 'wave-b-missing']]) {
+        const { calls, decision } = w0.noticeCaller('tracker', wire, target, { prompt: 'tracker fixture' });
+        assert.deepEqual(calls, [['inject', '--from', 'orchestrator', target, 'tracker fixture']]);
+        assert.equal(decision, undefined); // The forwarding function does not propagate the CLI status.
+      }
     });
   },
 
-  async 'CT-I2-33'({ suite, capture }) {
+  async 'CT-I2-33'({ suite, capture, w0 }) {
     await using(suite, {}, async daemon => {
       const owner = await wrap(daemon, 'live-owner');
       await register(daemon, 'null-owner');
@@ -309,10 +515,27 @@ export const casesB = {
       const rows = JSON.parse(cliOutput(reply));
       assert.deepEqual(rows.map(({ id, ownerPid, owner_alive }) => [id, ownerPid, owner_alive]).sort(),
         [['live-owner', owner.child.pid, true], ['null-owner', null, null]]);
+      if (w0) {
+        const row = rows.find(entry => entry.id === 'live-owner');
+        const nullOwner = rows.find(entry => entry.id === 'null-owner');
+        const supervisor = row.ownerPid + 100000;
+        const child = supervisor + 1;
+        const snapshot = 'PID PPID COMMAND\n' + row.ownerPid + ' 1 bridge\n' +
+          supervisor + ' ' + row.ownerPid + ' supervisor\n' + child + ' ' + supervisor + ' child\n';
+        const veto = (listing, view = snapshot) =>
+          w0.cleanupProcess(view, row.id, { rows: listing, supervisor, child });
+        capture('I2-33/process-input', { bytes: Buffer.from(snapshot), transport: 'process-table' }, 'constructed');
+        assert.equal(veto([row]), '');
+        assert.equal(veto([row, row]), 'listing-duplicate');
+        assert.equal(veto([nullOwner]), 'owner-missing');
+        assert.equal(veto([{}]), 'owner-missing');
+        assert.equal(veto([{ ownerPid: String(row.ownerPid) }]), 'owner-malformed');
+        assert.equal(veto([row], snapshot.replace(child + ' ' + supervisor, child + ' 1')), 'owner-mismatch');
+      }
     });
   },
 
-  async 'CT-I2-37'({ suite, capture }) {
+  async 'CT-I2-37'({ suite, capture, w0 }) {
     await using(suite, { prepare: ({ env }) => { env.TELEPTY_SESSION_ID = 'orchestrator'; } }, async daemon => {
       const top = await daemon.cli(['--help']);
       capture('I2-37/help', top);
@@ -376,6 +599,29 @@ export const casesB = {
       const multicast = await daemon.cli(multicastArgs);
       capture('I2-37/multicast', multicast);
       assert.equal(cliOutput(multicast), '✅ Context multicasted successfully to 2 session(s).\n');
+      if (w0) {
+        const listing = await daemon.cli(['list']);
+        const deniedApi = await daemon.request(sessions, { auth: false });
+        capture('I2-37/devkit-list', listing);
+        capture('I2-37/devkit-api-refusal', deniedApi);
+        assert.equal(deniedApi.status, 401);
+        const decisions = w0.devkit({
+          '--help': top, 'deliberate --help': deliberateHelp, inject,
+        }, listing, deniedApi, {
+          deliberate: { participants: 'thread-target', topic, result: opened },
+          multicast: { participants: multicastArgs[1], topic, result: multicast },
+        }, daemon.port);
+        assert.deepEqual(decisions.features, {
+          current_session_id: 'orchestrator', has_sessions_api: false, has_deliberate: true,
+          has_reply: true, has_handoff: true, supports_routing_flags: true,
+        });
+        const [launch, fallback] = decisions.launches;
+        assert.deepEqual(launch.slice(0, -1), ['telepty', ...threadArgs, '--context']);
+        assert.equal(path.dirname(launch.at(-1)), suite.root);
+        assert.deepEqual(fallback.slice(0, -1), ['telepty', ...multicastArgs.slice(0, -1)]);
+        assert(fallback.at(-1).includes(topic));
+        assert.deepEqual(decisions.results, { deliberate: replayResult(opened), multicast: replayResult(multicast) });
+      }
       const missing = await daemon.cli(['multicast', 'first-recipient,missing-recipient', 'must not be queued']);
       capture('I2-37/multicast-missing', missing);
       assert.equal(cliOutput(missing, 0, "❌ Session 'missing-recipient' was not found on any discovered host.\n"), '');
@@ -402,18 +648,36 @@ export const casesB = {
       assert.deepEqual(json(inbox).pending.map(row => row.payload), [payload, 'reply fixture']);
 
     });
-    await cases['CT-I2-9']({ suite, capture: (label, reply) => capture(`I2-37/${label}`, reply) });
+    let spawned;
+    await cases['CT-I2-9']({ suite, capture: (label, reply) => {
+      capture('I2-37/' + label, reply);
+      spawned = reply;
+    } });
+    if (w0) {
+      assert.deepEqual(w0.openSessionFallback(spawned, 'fixture', suite.root, false), {
+        sid: 'fixture', argv: ['spawn', '--id', 'fixture', '--', 'bash', '-c', "cd '" + suite.root + "' && exec /bin/cat"],
+      });
+      assert.deepEqual(w0.openSessionFallback(spawned, 'fixture', suite.root, true), {
+        sid: 'fixture', argv: ['fixture', suite.root, "telepty allow --id 'fixture' --auto-restart /bin/cat"],
+      });
+    }
   },
 
-  async 'CT-I2-38'({ suite, capture }) {
+  async 'CT-I2-38'({ suite, capture, w0 }) {
     await using(suite, { offline: true }, async daemon => {
       const reply = await daemon.cli(['--version']);
       capture('I2-38/version', reply);
       assert.equal(cliOutput(reply), '0.11.4\n');
+      if (w0) {
+        const thresholds = ['0.11.1', '0.12.0'];
+        constructed(capture, 'I2-38/version-thresholds', thresholds);
+        assert.deepEqual(w0.hookVersion(reply, thresholds[0]), ['0.11.4', 'supported']);
+        assert.deepEqual(w0.hookVersion(reply, thresholds[1]), ['0.11.4', 'old']);
+      }
     });
   },
 
-  async 'CT-I2-39'({ suite, capture }) {
+  async 'CT-I2-39'({ suite, capture, w0 }) {
     await using(suite, {}, async daemon => {
       await daemon.withBus('query', async frames => {
         const input = { type: 'compat_event', message: 'deliberation fixture' };
@@ -433,6 +697,15 @@ export const casesB = {
         assert.equal(frames.filter(entry => text(entry.bytes) === JSON.stringify(input)).length, 1);
         assert.equal(frames.some(entry => text(entry.bytes) === JSON.stringify(deniedInput)), false,
           'Unauthenticated publication reached the subscriber');
+        if (w0) {
+          assert.deepEqual(await w0.deliberation(frame.bytes, input, reply, daemon, true),
+            { event: input, outcome: { ok: true, delivered: 1 } });
+          assert.deepEqual(await w0.deliberation(frame.bytes, deniedInput, rejected, daemon, false),
+            { event: input, outcome: { ok: false, status: 401, error: denied.error } });
+          constructed(capture, 'I2-39/configured-consumer-address', { host: 'configured.invalid', port: 3850 });
+          assert.deepEqual(await w0.deliberation(frame.bytes, input, reply, daemon, true, 'configured.invalid', 3850),
+            { event: input, outcome: { ok: true, delivered: 1 } });
+        }
       });
     });
   },
@@ -497,7 +770,7 @@ export const casesB = {
     });
   },
 
-  async 'CT-I2-41'({ suite, capture, observeSend }) {
+  async 'CT-I2-41'({ suite, capture, observeSend, w0 }) {
     await using(suite, {}, async daemon => {
       await wrap(daemon, 'orchestrator');
       const id = 'orchestrator';
@@ -511,7 +784,12 @@ export const casesB = {
       }, 'attach banner for selected session');
       capture('I2-41/attach', running(attached));
       const payload = 'aterm fallback fixture';
-      await notice(daemon, capture, 'I2-41/inject', ['--from', 'aterm-sender'], id, payload, { observeSend });
+      const sent = await notice(daemon, capture, 'I2-41/inject', ['--from', 'aterm-sender'], id, payload, { observeSend });
+      if (w0) for (const [wire, target] of [[sent.reply, id], [sent.refusal, 'wave-b-missing']]) {
+        const { argv, result } = w0.atermFallback(wire, 'aterm-sender', target, payload);
+        assert.deepEqual(argv, ['telepty', 'inject', '--from', 'aterm-sender', target, payload]);
+        assert.equal(result.rc, wire.rc);
+      }
       const status = await daemon.cli(['status', id]);
       capture('I2-41/status', status);
       const statusText = cliOutput(status);

@@ -6,112 +6,112 @@ This package supplies 22 case implementations. The Linux assertions target Node 
 
 - Rows — I2-5, I1-CLI-5, I1-CLI-247, I1-CLI-258.
 - Asserts the daemon-free capability line byte for byte and the usage streams and exit 2 for help, extra argv, and the separator.
-- Gaps — Bound boot, init, and dispatch parser decisions for accepted and malformed capability lines are pending.
+- Bound replay — Init, dispatch and boot replay live capability and usage output plus constructed malformed and missing-verb replies.
 - Design and tag — The tag prints the same command-specific usage for `--help` as for other extra argv (`cli.js:2383–2397,2491–2524`).
 
 ## CT-I2-11
 
 - Rows — I2-11, I1-CLI-43, I1-CLI-154, I1-CLI-156, I1-CLI-157, I1-CLI-158, I1-CLI-245, I1-CLI-246, I1-HTTP-33, I1-HTTP-32.
 - The retry-2 argv yields one stdout ID joined to its audit row, an exact immediate bridge-submit line, and exit 0. Bound `submitOutcome` returns `unknown` when supplied. The missing target uses exit 1 and exact stderr.
-- Gaps — Direct replay of `parseInjectId`, legacy retry and timeout paths, and the report/controller pump decisions are pending.
+- Bound replay — Report and controller notice ports replay live ID and submit classification, including legacy retry and bootstrap timeout controls.
 - Design and tag — The immediate bridge handles submit in one attempt even with retry 2. The CLI reports bridge handoff and unknown consumption (`cli.js:4351–4369,4387–4392`, `src/routes/session-actions.js:1027–1033,1107–1136,1276`).
 
 ## CT-I2-12
 
 - Rows — I2-12, I1-CLI-43, I1-CLI-155, I1-CLI-158, I1-CLI-246.
 - Pins successful self-target and missing-target streams and exit statuses for `--submit-force --from` without `--submit`.
-- Gaps — The HITL/reconciler call sites and the downstream effect on a native recipient UI are pending.
+- Gaps — The named HITL and reconciler declarations are replayed. Downstream behavior on a native recipient UI remains unmeasured.
 - Design and tag — The force flag alone does not select the separate `/submit` request. That depends on `--submit` (`cli.js:4192–4211,4321–4326,4357–4369`).
 
 ## CT-I2-15
 
 - Rows — I2-15, I1-CLI-33, I1-CLI-113, I1-CLI-115, I1-CLI-116, I1-CLI-118, I1-CLI-119, I1-CLI-272, I1-CLI-273, I1-HTTP-25, I1-HTTP-63.
 - Exercises the report and controller argv on two queued deliveries. Checks the ID, target, claimed and verified sender, hash, cross-host claim, delivery result, and empty object envelope.
-- Gaps — Bound audit reader rejection for top-level arrays, nonzero status, and truncated output is pending. Wave 1 covers the independent pagination and spoof controls.
+- Bound replay — Both audit readers replay live pages and reject constructed arrays, nonzero status and truncated output.
 - Design and tag — `claimed_cross_host` is emitted with claimed return metadata. The fixture gives both rows a reply locator (`src/routes/session-actions.js:1572–1575`, `src/audit/inject-log.js:64–68`).
 
 ## CT-I2-17
 
 - Rows — I2-17, I1-HTTP-8, I1-HTTP-72, I1-HTTP-73.
 - Pins both required capabilities in authenticated meta and the exact 401 body in an unauthenticated loopback probe.
-- Gaps — Bound boot status decisions, report-target curl's silent branch, and reachability against a remote host are pending.
+- Gaps — The local boot preflight and report-target answered/silent decisions are replayed. Reachability of a non-loopback host requires a separate fixture.
 - Design and tag — The reachable 401 is a response the report-target caller considers answered.
 
 ## CT-I2-18
 
 - Rows — I2-18, I1-HTTP-26, I1-CLI-248.
 - Pins the empty array bytes, distinct exact-ID `cwd` rows for two prefix-sharing IDs, and the bad-header refusal envelope.
-- Gaps — Bound shell extraction and HTTP-versus-CLI disagreement are pending. The wave 1 list-trust replay uses a supplied HTTP status.
+- Bound replay — Listing trust and exact-ID session extraction replay live HTTP and CLI replies, including a constructed pairing of differing views.
 - Design and tag — HTTP rows come from the local session map (`src/routes/session-inspection.js:208–213`).
 
 ## CT-I2-21
 
 - Rows — I2-21, I1-HTTP-11.
 - Joins a CLI inject ID to its parked v2 observation. Pins the unknown ID's v2 envelope and named reason, plus a separate authentication refusal.
-- Gaps — Bound tracker decisions, observed consumption on a qualified native UI, and unavailable store faults are pending.
+- Gaps — The tracker records a valid observation and issues HOLD for unavailable or unauthorized responses. Consumption on a qualified native UI and independent store-fault controls remain unmeasured.
 - Design and tag — The unknown ID still gets HTTP 200 with `not_observed_by_daemon_epoch`. An unauthenticated probe gets a distinct 401 envelope (`daemon.js:1951–1987`).
 
 ## CT-I2-24
 
 - Rows — I2-24, I1-CLI-35, I1-CLI-38, I1-CLI-123, I1-INSTALL-18.
 - Launches both bridge verbs through the packaged `telepty` bin symlink. Reads each owned bridge's NUL-delimited Linux argv and checks the executable basename, verb, `--id` position, ID, and child argv after the bridge owns the ready session.
-- Gaps — Bound process-table matcher replays, including rejection controls, are pending. Missing or older daemon cases belong to the separate install matrix.
+- Bound replay — Platform, cleanup and bridge matchers use live process argv. A stub records the cleanup signal request.
 - Design and tag — The packaged bin uses the Node shebang, and the bridge owns its registered PID (`package.json:7`, `cli.js:1,3109,3344–3347`, `src/transport/websocket.js:429–434`).
 
 ## CT-I2-25
 
 - Rows — I2-25, I1-CLI-249.
 - Pins the complete local OSC 0 frame. When bound, the real layout parser receives the title extracted from that frame and two constructed titles that exercise pattern priority and fallback.
-- Gaps — The local runtime capture repeats CT-FIX-04. Only the two constructed parser arms for priority and fallback add evidence. Wave 1 has the peer-title control. Native window enumeration is outside this case.
+- Gaps — The bound parser is exercised on live local titles and constructed priority and fallback inputs. Native window enumeration remains unmeasured.
 - Design and tag — The unanchored matcher maps `foo-claude-extra` to `foo-claude` and gives no mapping for `foo-codex`. The named peer renders as its resolved endpoint in wave 1 (`cli.js:4078–4080`).
 
 ## CT-I2-27
 
 - Rows — I2-27, I1-CLI-43, I1-CLI-154, I1-CLI-246.
 - Pins the exact ready bridge handoff and missing-target refusal for `inject --submit` without a sender.
-- Gaps — The bridge/comms auditor call sites and a sender inherited from an already wrapped environment are pending.
+- Gaps — The bridge auditor inject is in its top-level sweep and the comms auditor inject is inside main after the audit cursor update. Neither has an isolated caller declaration. Inherited sender identity remains unmeasured.
 - Design and tag — The tag reports the immediate submit handoff with unknown consumption.
 
 ## CT-I2-28
 
 - Rows — I2-28, I1-CLI-43, I1-CLI-154, I1-CLI-158, I1-CLI-246.
 - Pins success and missing-target refusal for the ask flag order and for context-compact's submit-first self-send.
-- Gaps — Bound shell call sites and their error-handling decisions are pending.
+- Gaps — The ask inject helper and context restore waiter are replayed. The initial compact action is top-level and cannot be bound as a declaration without running the context-compact entry point.
 - Design and tag — Both flag positions select the same immediate submit path on the ready bridge.
 
 ## CT-I2-29
 
 - Rows — I2-29, I1-CLI-43, I1-CLI-158, I1-CLI-246.
 - Pins the tracker-style named-sender success line, inject ID, and missing-target refusal without an explicit submit flag.
-- Gaps — The bound tracker call site and receiver-side Enter timing are pending.
+- Bound replay — Tracker forwarding replays live exit status. A raw fixture receiver records the prompt before Enter.
 - Design and tag — The ordinary send prints the handoff and ID without a separate submit line.
 
 ## CT-I2-33
 
 - Rows — I2-33, I1-CLI-30, I1-CLI-248.
 - The live wrapper's CLI row names the fixture child as `ownerPid` and reports `owner_alive: true`. A non-owner row exposes both as null.
-- Gaps — The bound cleanup veto, supervisor parent relation, duplicate rows, and malformed or missing owner fields are pending.
+- Bound replay — The cleanup veto uses live owner rows and constructed parent tables.
 - Design and tag — The listing supplies identity inputs. The parent relation is a separate consumer decision.
 
 ## CT-I2-37
 
 - Rows — I2-37, I1-CLI-2, I1-CLI-34, I1-CLI-35, I1-CLI-52, I1-CLI-55, I1-CLI-62, I1-CLI-284.
 - Pins exact `inject --help`, top-level feature markers and Handoff block, and `deliberate --help` matching global help. Exercises live allow, spawn, thread creation, multicast targets, and reply to the recorded locator.
-- Gaps — Bound devkit feature detection and selected argv generation are pending.
+- Bound replay — Devkit feature detection, kickoff argv and shell spawn and allow fallback replay hosted evidence with external calls stubbed.
 - Design and tag — Top-level help comes from the fallthrough at `cli.js:5920`. Subcommand help is intercepted at `cli.js:2524` and uses either the tailored text or the global printer (`cli.js:2135–2141`, `src/cli/security-actions.js:157–197`).
 
 ## CT-I2-38
 
 - Rows — I2-38, I1-CLI-3, I1-CLI-15, I1-CLI-25, I1-INSTALL-10.
 - Pins the daemon-free tag version line with empty stderr and exit 0.
-- Gaps — Bound hook advice and install argv, update, postinstall, and foreground CLI daemon launch are pending. Lifecycle execution is class D.
+- Gaps — The hook's version parser and comparison are replayed. Its advice branch is inline in the hook entry point, and the PowerShell installer and class-D lifecycle paths cannot run in this Linux fixture.
 - Design and tag — The fixture starts the daemon entry file for hosted controls. The devkit launch path goes through the CLI daemon verb.
 
 ## CT-I2-39
 
 - Rows — I2-39, I1-WS-2, I1-HTTP-38, I1-ENV-60.
 - A query-only loopback subscriber receives the exact text frame from an authenticated `/api/bus/publish` request. A request without a credential gets the exact 401 body.
-- Gaps — Bound deliberation URL/port resolution and event decoding are pending. A configured non-loopback host is outside this fixture.
+- Bound replay — Bus URL, publication and event handling use live replies and frames. An alternate configured address is exercised through a stub.
 - Design and tag — The tag accepts the legacy WS query carrier and the consumer's publication route uses the token header (`src/transport/websocket.js:974–981`, `aigentry-deliberation/lib/telepty.js:621`).
 
 ## CT-I2-40
@@ -125,7 +125,7 @@ This package supplies 22 case implementations. The Linux assertions target Node 
 
 - Rows — I2-41, I1-CLI-40, I1-CLI-43, I1-CLI-53, I1-WS-2.
 - Pins the selected session in the attach title and banner, exercises the constructed inject and status fallback shapes, and verifies header-authenticated bus delivery.
-- Gaps — Bound native aterm selection and shell fallback generation are pending.
+- Gaps — The embedded Python inject fallback is replayed. Status fallback is inline in the shell command dispatcher, and the native Swift attach selector requires macOS.
 - Design and tag — Attach builds a token-query session URL. The aterm bus client separately uses the token header (`cli.js:4072–4082`, `src/transport/websocket.js:974–981`).
 
 ## CT-I2-43
@@ -208,7 +208,7 @@ Extend CT-I2-31's `sendCapturesFrom` with the labels below. Every stem emits `/s
 
 ## Proposed dispositions before the freeze
 
-Each implemented Linux arm, and each native OS cell still listed in the matrix, is **required, unrun**. The table covers the remaining arms separately. The coordinator decides which dispositions enter the frozen matrix.
+This table records the original wave 2b proposals. The current cases and remaining gaps are in `required.json` and the case notes above.
 
 | Case | Required arm pending | Later wave or proposed hold |
 | --- | --- | --- |
@@ -236,45 +236,28 @@ Each implemented Linux arm, and each native OS cell still listed in the matrix, 
 | CT-I2-46 | Bound replay unavailable | |
 | CT-I2-47 | Constructed coverage pending | Hold native managed-service arms until a suitable class-D matrix exists. |
 
-## Bound consumer functions still needed
+## Bound public consumers
 
-- `aigentry-orchestrator` · `bin/init/cli.mjs` · name unconfirmed · CT-I2-5.
-- `aigentry-orchestrator` · `src/dispatch/cli.ts` · name unconfirmed · CT-I2-5.
-- `aigentry-orchestrator` · `src/orchestrator-boot/cli.ts` · `bootCapabilitiesRefusal` · CT-I2-5.
-- `aigentry-orchestrator` · `src/dispatch/inject-id.ts` · `parseInjectId`, already loaded internally; expose it · CT-I2-11.
-- `aigentry-orchestrator` · `src/report/pump.ts` · `defaultTeleptyPort` · CT-I2-11, 15.
-- `aigentry-orchestrator` · `src/controller-link/pump.ts` · name unconfirmed · CT-I2-11.
-- `aigentry-orchestrator` · `src/hitl/cli.ts` · name unconfirmed · CT-I2-12.
-- `aigentry-orchestrator` · `src/reconciler/cli.ts` · name unconfirmed · CT-I2-12.
-- `aigentry-orchestrator` · `src/controller-link/cli.ts` · `defaultAuditReader` · CT-I2-15.
-- `aigentry-orchestrator` · `src/orchestrator-boot/cli.ts` · `bootPreflight` · CT-I2-17.
-- `aigentry-orchestrator` · `src/report-target/cli.ts` · `probeHost` · CT-I2-17.
-- `aigentry-orchestrator` · `bin/lib/telepty-listing.sh` · `telepty_listing_verdict` · CT-I2-18.
-- `aigentry-orchestrator` · `bin/lib/telepty-listing.sh` · `telepty_sid_live` · CT-I2-18.
-- `aigentry-orchestrator` · `bin/context-compact.sh` · name unconfirmed · CT-I2-18, 28.
-- `aigentry-orchestrator` · `src/tracker/cli.ts` · `pollObservationsAndHold` · CT-I2-21.
-- `aigentry-orchestrator` · `bin/lib/platform-unix.sh` · `platform::session_pid` · CT-I2-24.
-- `aigentry-orchestrator` · `src/cleanup/cli.ts` · `initialProcessView` · CT-I2-24.
-- `aigentry-orchestrator` · `src/cleanup/cli.ts` · `killParentTeleptyAllow` · CT-I2-24.
-- `aigentry-orchestrator` · `src/cleanup/cli.ts` · `metaClearVeto` · CT-I2-33.
-- `aigentry-orchestrator` · `src/bridge-auditor/cli.ts` · `isOrchestratorBridge` · CT-I2-24.
-- `aigentry-orchestrator` · `src/bridge-auditor/cli.ts` · inject caller name unconfirmed · CT-I2-27.
-- `aigentry-orchestrator` · `src/comms-auditor/cli.ts` · name unconfirmed · CT-I2-27.
-- `aigentry-orchestrator` · `bin/ask.sh` · name unconfirmed · CT-I2-28.
-- `aigentry-orchestrator` · `src/tracker/cli.ts` · inject caller name unconfirmed · CT-I2-29.
-- `aigentry-devkit` · `skills/telepty-deliberate/scripts/telepty_deliberation_helper.py` · `detect_features` · CT-I2-37.
-- `aigentry-devkit` · `skills/telepty-deliberate/scripts/telepty_deliberation_helper.py` · `kickoff_deliberate` · CT-I2-37.
-- `aigentry-devkit` · `skills/telepty-deliberate/scripts/telepty_deliberation_helper.py` · `kickoff_fallback` · CT-I2-37.
-- `aigentry-devkit` · `bin/open-session.sh` · name unconfirmed · CT-I2-37.
-- `aigentry-devkit` · `install.ps1` · name unconfirmed · CT-I2-38.
-- `aigentry-devkit` · `templates/scaffold/hooks/claude/context-ref.sh` · name unconfirmed · CT-I2-38.
-- `aigentry-deliberation` · `lib/telepty.js` · `resolveTeleptyBusUrl` · CT-I2-39.
-- `aigentry-deliberation` · `lib/telepty.js` · `notifyTeleptyBus` · CT-I2-39.
-- `aigentry-deliberation` · `lib/telepty.js` · `handleTeleptyBusMessage` · CT-I2-39.
+The runner verifies 34 pinned files in repository-specific directories. Replays select named declarations and replace process, network, and storage calls with fixture inputs.
+
+| Case | Declarations exercised |
+| --- | --- |
+| CT-I2-5 | `teleptyCapabilityVerdict`, `boundVerbVerdict`, and `bootCapabilitiesRefusal` |
+| CT-I2-11, 15 | `defaultTeleptyPort`, `runnerNoticePort`, `parseInjectId`, `submitOutcome`, and `defaultAuditReader` |
+| CT-I2-12 | `notifyGate`, `cmdDecide`, `resumeWorker`, and `deliverSleepDigest` |
+| CT-I2-17, 18 | `bootPreflight`, `probeHost`, `telepty_listing_verdict`, `telepty_sid_live`, and `session_probe` |
+| CT-I2-21 | `pollObservationsAndHold` |
+| CT-I2-24, 33 | `platform::session_pid`, `initialProcessView`, `killParentTeleptyAllow`, `isOrchestratorBridge`, and `metaClearVeto` |
+| CT-I2-28, 29 | `inject_peer`, `wait_and_restore`, and `forwardToOrch` |
+| CT-I2-37, 38 | `detect_features`, `kickoff_deliberate`, `kickoff_fallback`, `fallback_spawn`, `parse_semver`, and `semver_ge` |
+| CT-I2-39 | `resolveTeleptyBusUrl`, `notifyTeleptyBus`, and `handleTeleptyBusMessage` |
+| CT-I2-41 | aterm's embedded Python `telepty_fallback` |
+
+The CT-I2-27 auditor paths, initial CT-I2-28 compact injection, CT-I2-38 hook advice, and CT-I2-41 status shim are inline in their respective entry points. The PowerShell installer and Swift attach selector remain pinned for their native cells.
+
+## Non-public consumer sources
+
 - CT-I2-40 — consumer `aigentry-telesession`: source not public; represented by constructed requests; bound replay not available.
-- `aigentry-aterm` · `macos/Sources/AppDelegate.swift` · name unconfirmed · CT-I2-41.
-- `aigentry-aterm` · `bin/aterm` · `telepty_fallback` · CT-I2-41.
-- `aigentry-aterm` · `bin/aterm` · status branch name unconfirmed · CT-I2-41.
 - CT-I2-43 — consumer `aigentry-registry`: source not public; represented by constructed requests; bound replay not available.
 - CT-I2-44 — consumer `aigentry-hooks`: source not public; represented by constructed requests; bound replay not available.
 - CT-I2-45 — consumer `aigentry-starter` and `aigentry-sandbox`: source not public; represented by constructed requests; bound replay not available.

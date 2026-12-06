@@ -18,6 +18,6 @@ archive=$(npm pack --ignore-scripts --offline --pack-destination "$scratch" --js
 digest=$(sha256sum "$scratch/$archive" | cut -d ' ' -f 1)
 cp "$scratch/$archive" /evidence/subject.tgz
 consumer=-
-if test -d /consumer/src; then consumer=/consumer; fi
+if test -d /consumer; then consumer=/consumer; fi
 exec node "$scratch/compat/run.mjs" "$scratch/$archive" "$digest" \
     /opt/compat-dependencies/node_modules /evidence/run "$consumer" "$@"

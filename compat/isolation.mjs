@@ -63,13 +63,26 @@ function launch(file, argv, env, cwd) {
   const child = spawn(file, argv, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = Buffer.alloc(0);
   let stderr = Buffer.alloc(0);
-  const done = new Promise(resolve => {
-    child.once('error', error => resolve({ error }));
-    child.once('close', (rc, signal) => resolve({ rc, signal }));
+  let closed = false;
+  let spawnError;
+  const signalErrors = [];
+  child.on('error', error => {
+    if (child.pid !== undefined) signalErrors.push(error);
+    else spawnError = error;
   });
+  const done = new Promise(resolve => {
+    child.once('close', (rc, signal) => {
+      closed = true;
+      resolve(spawnError ? { error: spawnError } : { rc, signal });
+    });
+  });
+  function signal(name) {
+    if (closed || child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+    try { child.kill(name); } catch (error) { signalErrors.push(error); }
+  }
   function collect(previous, chunk) {
     if (previous.length + chunk.length > 8 * 1024 * 1024) {
-      child.kill('SIGKILL');
+      signal('SIGKILL');
       return previous;
     }
     return Buffer.concat([previous, chunk]);
@@ -77,7 +90,8 @@ function launch(file, argv, env, cwd) {
   child.stdout.on('data', chunk => { stdout = collect(stdout, chunk); });
   child.stderr.on('data', chunk => { stderr = collect(stderr, chunk); });
   child.stdin.on('error', () => {});
-  return { child, done, get stdout() { return stdout; }, get stderr() { return stderr; } };
+  return { child, done, signal, signalErrors, get closed() { return closed; },
+    get stdout() { return stdout; }, get stderr() { return stderr; } };
 }
 
 function waitForClose(run, timeoutMs) {
@@ -87,14 +101,24 @@ function waitForClose(run, timeoutMs) {
 }
 
 async function stop(run) {
-  run.child.kill('SIGTERM');
-  if (await waitForClose(run, 3000)) return;
-  run.child.kill('SIGKILL');
-  if (await waitForClose(run, 5000)) return;
+  run.signal('SIGTERM');
+  if (!await waitForClose(run, 3000)) {
+    run.signal('SIGKILL');
+    await waitForClose(run, 5000);
+  }
+  if (run.closed) {
+    if (run.signalErrors.length) {
+      throw new AggregateError(run.signalErrors, 'Could not signal fixture child: ' +
+        run.signalErrors.map(error => error.message).join(' | '));
+    }
+    return;
+  }
 
   // A descendant can retain an inherited pipe even after the owned child exits.
   for (const pipe of run.child.stdio) pipe?.destroy();
-  throw new Error(`PID ${run.child.pid} did not close its stdio within 5 seconds of SIGKILL`);
+  throw new AggregateError(run.signalErrors, 'Fixture PID ' + run.child.pid +
+    ' did not close after SIGKILL' + (run.signalErrors.length ? ': ' +
+      run.signalErrors.map(error => error.message).join(' | ') : ''));
 }
 
 export function openSuite(archive, digest, dependencyRoot) {
@@ -119,8 +143,12 @@ export function openSuite(archive, digest, dependencyRoot) {
     assert.equal(manifest.bin.telepty, 'cli.js');
     fs.symlinkSync(fs.realpathSync(dependencyRoot), path.join(subject, 'node_modules'), 'dir');
     const dependency = createRequire(path.join(subject, 'package.json'));
-    return { root, cli, daemon, dependency, digest, ...evidence,
-      close: () => fs.rmSync(root, { recursive: true, force: true }) };
+    const fixtures = new Set();
+    return { root, cli, daemon, dependency, digest, ...evidence, fixtures,
+      close() {
+        assert.equal(fixtures.size, 0, 'Retaining scratch for fixture children without a confirmed close');
+        fs.rmSync(root, { recursive: true, force: true });
+      } };
   } catch (error) {
     fs.rmSync(root, { recursive: true, force: true });
     throw new Error(evidence.scrubText(error.message));
@@ -191,6 +219,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const children = [];
   const peers = new Map();
   const sockets = [];
+  suite.fixtures.add(root);
   let run, port, tick, identity;
   const close = async () => {
     const errors = [];
@@ -200,7 +229,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     for (const child of children.reverse()) {
       try { await stop(child); } catch (error) { errors.push(error); }
     }
-    fs.rmSync(root, { recursive: true, force: true });
+    if (children.every(child => child.closed)) {
+      fs.rmSync(root, { recursive: true, force: true });
+      suite.fixtures.delete(root);
+    }
     if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
   };
   function checkHome() {
@@ -333,7 +365,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         const row = reply.json();
         return row.ownerPid === bridge.child.pid && row.ready && row.transport?.bootstrap?.ready;
       }, 'named bridge ' + id + ' to own its registered session');
-      return { bytes: fs.readFileSync('/proc/' + bridge.child.pid + '/cmdline'), argv };
+      const pid = bridge.child.pid;
+      return { bytes: fs.readFileSync('/proc/' + pid + '/cmdline'), argv, pid };
     } finally {
       await stop(bridge);
       children.splice(children.indexOf(bridge), 1);

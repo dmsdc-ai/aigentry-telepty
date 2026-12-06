@@ -7,28 +7,46 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import vm from 'node:vm';
 import { sha256 } from './isolation.mjs';
+import { wave2Replay } from './consumer-w0.mjs';
 
-// Exact orchestrator file bytes. pump.ts, send.ts and orchestrator-boot/cli.ts are pinned at
-// 2c3e8c0e078f8db8827a23f20487c0903eb17d2b. The other files are pinned at
-// da54fed55fea1cbf454637e08133522a838a813a.
+// Keys namespace each pinned path by public repository.
 const sources = {
-  'bin/lib/telepty-auth.sh': '41fa64d72e947b7134d955ea461b48770665deec8f4926c9018dee870d527a2d',
-  'bin/lib/telepty-listing.sh': 'a74247e13412512860ac1125b4058c4528bf813ed98750702b46bf5e3e2546c7',
-  'bin/current_screen.py': 'fec0bbf6b022a126211beee603bdbf69fd0127ddac6c6e1d2b1e2ac3232afa4d',
-  'bin/session-layout.py': 'f955a232d617bd569e69527dd00fd14fd5343d1fe52c9ba93a1160a74a5dca95',
-  'src/report/pump.ts': '3a2f5c0a2be18bc6f8dc3553ded02dc730f7b6b4f7fc93f42b071a49ade60a39',
-  'src/controller-link/send.ts': 'e9d0ed5a857dcea3e5b7a90fc3b7b0c7c88c601435d36aef4bf0c9119c94c176',
-  'src/dispatch/inject-id.ts': '3055de64ab0ac6d2681ff01394f2359e5e1d45f27cee7a475fcdab8c58c645cd',
-  'src/report/turn-hook.ts': 'acbcd83691846c5d79910ad1e711562f86cde8592aac763b3e505261c79376eb',
-  'bin/session-probe.py': 'cb7761e977a1a5c2aca5f4ab98d12252828e38c7b063da6258de25771c8d9a17',
-  'src/bus-bridge/cli.ts': 'b12a06c0317c7f671d8f1776ae2936c8933dfe69952c11c1745edbf812f0975e',
-  'src/cleanup/cli.ts': '4d6822a3545496d4ffedbfb51b8014ba4df49ace65cca1c618463662b153da13',
-  'src/tracker/cli.ts': 'd2b392c16f335ab941b626c305843f3f3bfc1c75a5c356554d2bad565f997051',
-  'src/orchestrator-boot/plan.ts': '98b7d810bd5454d95db842c7715134c2f0cfb6a60a68e1b92b7ca87f3b59cb19',
-  'src/session/worker-sandbox.ts': 'f5dab4a2418affec7b652bc972adfff88ac79d68a1edb3ab297be571f1db4a9e',
-  // Only the listing-trust declarations outside main and the differing import are shared with the operating line.
-  'src/reconciler/cli.ts': '9ddeb77de97e1c47dd2a99ccd9b1869387543b985224e2a5be6dbaa1b65c3abf',
-  'src/orchestrator-boot/cli.ts': 'c0756247c5d810264e801117d3af0d1190869aa770c48b3b4ca1c84f635c4fc1',
+  'aigentry-orchestrator/bin/lib/telepty-auth.sh': '41fa64d72e947b7134d955ea461b48770665deec8f4926c9018dee870d527a2d',
+  'aigentry-orchestrator/bin/lib/telepty-listing.sh': 'a74247e13412512860ac1125b4058c4528bf813ed98750702b46bf5e3e2546c7',
+  'aigentry-orchestrator/bin/current_screen.py': 'fec0bbf6b022a126211beee603bdbf69fd0127ddac6c6e1d2b1e2ac3232afa4d',
+  'aigentry-orchestrator/bin/session-layout.py': 'f955a232d617bd569e69527dd00fd14fd5343d1fe52c9ba93a1160a74a5dca95',
+  'aigentry-orchestrator/src/report/pump.ts': '3a2f5c0a2be18bc6f8dc3553ded02dc730f7b6b4f7fc93f42b071a49ade60a39',
+  'aigentry-orchestrator/src/controller-link/send.ts': 'e9d0ed5a857dcea3e5b7a90fc3b7b0c7c88c601435d36aef4bf0c9119c94c176',
+  'aigentry-orchestrator/src/dispatch/inject-id.ts': '3055de64ab0ac6d2681ff01394f2359e5e1d45f27cee7a475fcdab8c58c645cd',
+  'aigentry-orchestrator/src/report/turn-hook.ts': 'acbcd83691846c5d79910ad1e711562f86cde8592aac763b3e505261c79376eb',
+  'aigentry-orchestrator/bin/session-probe.py': 'cb7761e977a1a5c2aca5f4ab98d12252828e38c7b063da6258de25771c8d9a17',
+  'aigentry-orchestrator/src/bus-bridge/cli.ts': 'b12a06c0317c7f671d8f1776ae2936c8933dfe69952c11c1745edbf812f0975e',
+  'aigentry-orchestrator/src/cleanup/cli.ts': '4d6822a3545496d4ffedbfb51b8014ba4df49ace65cca1c618463662b153da13',
+  'aigentry-orchestrator/src/tracker/cli.ts': 'd2b392c16f335ab941b626c305843f3f3bfc1c75a5c356554d2bad565f997051',
+  'aigentry-orchestrator/src/orchestrator-boot/plan.ts': '98b7d810bd5454d95db842c7715134c2f0cfb6a60a68e1b92b7ca87f3b59cb19',
+  'aigentry-orchestrator/src/session/worker-sandbox.ts': 'f5dab4a2418affec7b652bc972adfff88ac79d68a1edb3ab297be571f1db4a9e',
+  // Reconciler declarations must stay outside main and the differing import.
+  'aigentry-orchestrator/src/reconciler/cli.ts': '9ddeb77de97e1c47dd2a99ccd9b1869387543b985224e2a5be6dbaa1b65c3abf',
+  'aigentry-orchestrator/src/orchestrator-boot/cli.ts': 'c0756247c5d810264e801117d3af0d1190869aa770c48b3b4ca1c84f635c4fc1',
+  'aigentry-orchestrator/bin/init/cli.mjs': 'c057d25e13727753c0cb8d95c8e5736cb1b3d955caaca86853d25a8bcd96a4b1',
+  'aigentry-orchestrator/src/hitl/cli.ts': 'e4d0ab78c5a68a6c00d94a5e99098c2a0856f0727c857d63797c930c67e81c92',
+  'aigentry-orchestrator/src/report-target/cli.ts': '98598b0a0a75e0e6678cdfad3fbe5ba70062450368b504a10ac8929a4a3f176f',
+  'aigentry-orchestrator/bin/context-compact.sh': '3cec173b7036593527671f14f021d9f1def0ea1f9ea39ce750c8b090d76eb130',
+  'aigentry-orchestrator/bin/lib/platform-unix.sh': '0d26886910c30848453789e89acda5e0396d275b973219fd2be8ac29fbdad75f',
+  'aigentry-orchestrator/src/bridge-auditor/cli.ts': 'a1508f6bd12b040c803f6c7528dcb84ee7a49c0f93c5259f03aefd965d107f36',
+  'aigentry-orchestrator/src/comms-auditor/cli.ts': '81f89164e9a0aa552a98462bf73321d58fa482dcb41774b94dcf7aa474d21c35',
+  'aigentry-orchestrator/bin/ask.sh': '669a51842759fa9f2488e057fc3f52c9e82e2d47fd9e35ab05b84c03193c8030',
+  'aigentry-orchestrator/src/controller-link/pump.ts': '6bbab6b5b76a8375ef03b57584cb70ea8227105553637e0bd71f6dbc984b8248',
+  'aigentry-orchestrator/src/controller-link/cli.ts': '8f2360c7cd306ca82ec24fd7182b16dbec815a6bbc58b214a3b741fdfe114b03',
+  // Bind only boundVerbVerdict and its constant, outside the three operating-line differences.
+  'aigentry-orchestrator/src/dispatch/cli.ts': '98f0c976e5f053d2ca4d1a13ac998230785f7e214f39e42e08abc8c4b7473a1b',
+  'aigentry-devkit/skills/telepty-deliberate/scripts/telepty_deliberation_helper.py': '5c6d02cb2556edac256d93c279e41c82689925ecdf5e6a0143d5d0dad620b4e2',
+  'aigentry-devkit/bin/open-session.sh': '667271169a1a3fc7efaec8e0e884fd9828c647e1149ff92933d8dbcf7afdce9a',
+  'aigentry-devkit/install.ps1': '1074f57514cbd4c2846dfedcbc83274861dec5a97e1b9b9a087a4c2e8f5eb137',
+  'aigentry-devkit/templates/scaffold/hooks/claude/context-ref.sh': 'c5712a3e8ac01cc40271137dfa798ac157bbe94d824bb331635b14ccab72b149',
+  'aigentry-deliberation/lib/telepty.js': '9f37f6c6964153a05b7992d2b3b1fcf748618282b29c01531a5c39868909f6b2',
+  'aigentry-aterm/macos/Sources/AppDelegate.swift': '0832e34c795501f00f0b37d34979f3fceadbfcb4b7b95f6aa2a92b9f03c2825b',
+  'aigentry-aterm/bin/aterm': 'f197aac3b6326f0054010daac5961e9e277d2eb3d2a816bb47edc063fe8cdec1',
 };
 
 const layoutAdapter = String.raw`
@@ -61,11 +79,16 @@ export function consumers(suite, root) {
     assert.equal(sha256(bytes), expected, `Wrong bound consumer bytes for ${file}`);
     verified[file] = bytes.toString('utf8');
   }
+  const consumerSource = (file, repository = 'aigentry-orchestrator') => {
+    const source = verified[repository + '/' + file];
+    assert(source, 'Missing verified source: ' + repository + '/' + file);
+    return source;
+  };
 
   // Transpile the unmodified declarations and their constants. This avoids executing the
   // orchestrator entry points and loading their services or filesystem-dependent imports.
-  function declarations(file, names, imports = {}, localExports = []) {
-    const source = ts.createSourceFile(file, verified[file], ts.ScriptTarget.Latest, true);
+  function declarations(file, names, imports = {}, localExports = [], repository) {
+    const source = ts.createSourceFile(file, consumerSource(file, repository), ts.ScriptTarget.Latest, true);
     const selected = source.statements.filter(node =>
       (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
       (ts.isVariableStatement(node) && node.declarationList.declarations.some(item => names.includes(item.name.getText(source)))));
@@ -82,9 +105,9 @@ export function consumers(suite, root) {
   const { submitOutcome, teleptyChildEnv, SID_RE } = declarations('src/report/pump.ts', [
     'submitOutcome', 'TELEPTY_IDENTITY_ENV', 'teleptyChildEnv', 'SID_RE',
   ]);
-  const { classifySend, sendChildEnv } = declarations('src/controller-link/send.ts', [
+  const { classifySend, sendChildEnv, SEND_FROM } = declarations('src/controller-link/send.ts', [
     'DEFINITE_REFUSAL_CODES', 'RESOLVER_REFUSALS', 'SSH_SUCCESS_RE', 'ANSI_RE', 'INJECT_ID_LINE_RE',
-    'stripAnsi', 'classifySend', 'sendChildEnv',
+    'stripAnsi', 'classifySend', 'sendChildEnv', 'SEND_FROM',
   ], { parseInjectId, submitOutcome, teleptyChildEnv });
   const { matchRefPrompt, bindPrompt } = declarations('src/report/turn-hook.ts', [
     'REF_PROMPT_HEAD', 'REF_PROMPT_TAIL', 'matchRefPrompt', 'bindPrompt', 'readBounded', 'REF_MAX_BYTES',
@@ -134,10 +157,10 @@ export function consumers(suite, root) {
 
   function python(file, adapter, input, extraFiles = []) {
     const verifiedCopy = path.join(suite.root, path.basename(file));
-    fs.writeFileSync(verifiedCopy, verified[file]);
+    fs.writeFileSync(verifiedCopy, consumerSource(file));
     const extraCopies = extraFiles.map(name => {
       const copy = path.join(suite.root, path.basename(name));
-      fs.writeFileSync(copy, verified[name]);
+      fs.writeFileSync(copy, consumerSource(name));
       return copy;
     });
     const result = execFileSync('/usr/bin/python3', ['-I', '-B', '-c', adapter, verifiedCopy, ...extraCopies], {
@@ -190,7 +213,7 @@ except module['ScreenUnavailable'] as error:
 
   function listingScript() {
     for (const name of ['telepty-auth.sh', 'telepty-listing.sh']) {
-      fs.writeFileSync(path.join(suite.root, name), verified['bin/lib/' + name]);
+      fs.writeFileSync(path.join(suite.root, name), consumerSource('bin/lib/' + name));
     }
     return path.join(suite.root, 'telepty-listing.sh');
   }
@@ -299,7 +322,8 @@ except module['ScreenUnavailable'] as error:
 
   return { classifySend, submitOutcome, parseInjectId, matchRef: matchRefPrompt, bindPrompt: (args, prompt) => bindPrompt(fs, args, prompt),
     layout, bindScreen, readViewport, listTrust, teleptyChildEnv, sendChildEnv,
-    probeKind, stageWorkerRef, trackerCaller, bootTarget, bootInputPolicy, bridgeListen, registryList, cleanupDelete };
+    probeKind, stageWorkerRef, trackerCaller, bootTarget, bootInputPolicy, bridgeListen, registryList, cleanupDelete,
+    w0: wave2Replay({ suite, declarations, consumerSource, teleptyChildEnv, sendChildEnv, SEND_FROM }) };
 }
 
 export function classifySubmit({ submitOutcome, capture }) {

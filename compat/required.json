@@ -4,7 +4,7 @@
   "scope": "W0 and specifically named CT-FIX cases. A null implementation is pending, not a hold.",
   "counts": {
     "implemented": 53,
-    "partial": 29,
+    "partial": 20,
     "pending": 1,
     "holds": 121,
     "partialHolds": 4
@@ -248,9 +248,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "the daemon-free capability line byte for byte and the usage streams and exit 2 for help, extra argv, and the separator.",
-      "gaps": [
-        "Bound boot, init, and dispatch parser decisions for accepted and malformed capability lines are pending."
-      ]
+      "consumer": true
     },
     "CT-I2-6": {
       "rows": [
@@ -381,9 +379,6 @@
         "windows/node26.13.0"
       ],
       "asserts": "The retry-2 argv yields one stdout ID joined to its audit row, an exact immediate bridge-submit line, and exit 0. Bound `submitOutcome` returns `unknown` when supplied. The missing target uses exit 1 and exact stderr.",
-      "gaps": [
-        "Direct replay of `parseInjectId`, legacy retry and timeout paths, and the report/controller pump decisions are pending."
-      ],
       "consumer": true
     },
     "CT-I2-12": {
@@ -405,8 +400,9 @@
       ],
       "asserts": "Pins successful self-target and missing-target streams and exit statuses for `--submit-force --from` without `--submit`.",
       "gaps": [
-        "The HITL/reconciler call sites and the downstream effect on a native recipient UI are pending."
-      ]
+        "The named HITL and reconciler declarations are replayed. Downstream behavior on a native recipient UI remains unmeasured."
+      ],
+      "consumer": true
     },
     "CT-I2-13": {
       "rows": [
@@ -473,9 +469,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "Exercises the report and controller argv on two queued deliveries. Checks the ID, target, claimed and verified sender, hash, cross-host claim, delivery result, and empty object envelope.",
-      "gaps": [
-        "Bound audit reader rejection for top-level arrays, nonzero status, and truncated output is pending. Wave 1 covers the independent pagination and spoof controls."
-      ]
+      "consumer": true
     },
     "CT-I2-16": {
       "rows": [
@@ -518,8 +512,9 @@
       ],
       "asserts": "Pins both required capabilities in authenticated meta and the exact 401 body in an unauthenticated loopback probe.",
       "gaps": [
-        "Bound boot status decisions, report-target curl's silent branch, and reachability against a remote host are pending."
-      ]
+        "The local boot preflight and report-target answered/silent decisions are replayed. Reachability of a non-loopback host requires a separate fixture."
+      ],
+      "consumer": true
     },
     "CT-I2-18": {
       "rows": [
@@ -537,9 +532,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "Pins the empty array bytes, distinct exact-ID `cwd` rows for two prefix-sharing IDs, and the bad-header refusal envelope.",
-      "gaps": [
-        "Bound shell extraction and HTTP-versus-CLI disagreement are pending. The wave 1 list-trust replay uses a supplied HTTP status."
-      ]
+      "consumer": true
     },
     "CT-I2-19": {
       "rows": [
@@ -592,8 +585,9 @@
       ],
       "asserts": "Joins a CLI inject ID to its parked v2 observation. Pins the unknown ID's v2 envelope and named reason, plus a separate authentication refusal.",
       "gaps": [
-        "Bound tracker decisions, observed consumption on a qualified native UI, and unavailable store faults are pending."
-      ]
+        "The tracker records a valid observation and issues HOLD for unavailable or unauthorized responses. Consumption on a qualified native UI and independent store-fault controls remain unmeasured."
+      ],
+      "consumer": true
     },
     "CT-I2-22": {
       "rows": [
@@ -656,9 +650,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "Launches both bridge verbs through the packaged `telepty` bin symlink. Reads each owned bridge's NUL-delimited Linux argv and checks the executable basename, verb, `--id` position, ID, and child argv after the bridge owns the ready session.",
-      "gaps": [
-        "Bound process-table matcher replays, including rejection controls, are pending. Missing or older daemon cases belong to the separate install matrix."
-      ]
+      "consumer": true
     },
     "CT-I2-25": {
       "rows": [
@@ -676,7 +668,7 @@
       ],
       "asserts": "Pins the complete local OSC 0 frame. When bound, the real layout parser receives the title extracted from that frame and two constructed titles that exercise pattern priority and fallback.",
       "gaps": [
-        "The local runtime capture repeats CT-FIX-04. Only the two constructed parser arms for priority and fallback add evidence. Wave 1 has the peer-title control. Native window enumeration is outside this case."
+        "The bound parser is exercised on live local titles and constructed priority and fallback inputs. Native window enumeration remains unmeasured."
       ],
       "consumer": true
     },
@@ -715,7 +707,7 @@
       ],
       "asserts": "Pins the exact ready bridge handoff and missing-target refusal for `inject --submit` without a sender.",
       "gaps": [
-        "The bridge/comms auditor call sites and a sender inherited from an already wrapped environment are pending."
+        "The bridge auditor inject is in its top-level sweep and the comms auditor inject is inside main after the audit cursor update. Neither has an isolated caller declaration. Inherited sender identity remains unmeasured."
       ]
     },
     "CT-I2-28": {
@@ -737,8 +729,9 @@
       ],
       "asserts": "Pins success and missing-target refusal for the ask flag order and for context-compact's submit-first self-send.",
       "gaps": [
-        "Bound shell call sites and their error-handling decisions are pending."
-      ]
+        "The ask inject helper and context restore waiter are replayed. The initial compact action is top-level and cannot be bound as a declaration without running the context-compact entry point."
+      ],
+      "consumer": true
     },
     "CT-I2-29": {
       "rows": [
@@ -757,9 +750,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "Pins the tracker-style named-sender success line, inject ID, and missing-target refusal without an explicit submit flag.",
-      "gaps": [
-        "The bound tracker call site and receiver-side Enter timing are pending."
-      ]
+      "consumer": true
     },
     "CT-I2-30": {
       "rows": [
@@ -904,9 +895,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "The live wrapper's CLI row names the fixture child as `ownerPid` and reports `owner_alive: true`. A non-owner row exposes both as null.",
-      "gaps": [
-        "The bound cleanup veto, supervisor parent relation, duplicate rows, and malformed or missing owner fields are pending."
-      ]
+      "consumer": true
     },
     "CT-I2-34": {
       "rows": [
@@ -986,9 +975,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "Pins exact `inject --help`, top-level feature markers and Handoff block, and `deliberate --help` matching global help. Exercises live allow, spawn, thread creation, multicast targets, and reply to the recorded locator.",
-      "gaps": [
-        "Bound devkit feature detection and selected argv generation are pending."
-      ]
+      "consumer": true
     },
     "CT-I2-38": {
       "rows": [
@@ -1009,8 +996,9 @@
       ],
       "asserts": "Pins the daemon-free tag version line with empty stderr and exit 0.",
       "gaps": [
-        "Bound hook advice and install argv, update, postinstall, and foreground CLI daemon launch are pending. Lifecycle execution is class D."
-      ]
+        "The hook's version parser and comparison are replayed. Its advice branch is inline in the hook entry point, and the PowerShell installer and class-D lifecycle paths cannot run in this Linux fixture."
+      ],
+      "consumer": true
     },
     "CT-I2-39": {
       "rows": [
@@ -1029,9 +1017,7 @@
         "windows/node26.13.0"
       ],
       "asserts": "A query-only loopback subscriber receives the exact text frame from an authenticated `/api/bus/publish` request. A request without a credential gets the exact 401 body.",
-      "gaps": [
-        "Bound deliberation URL/port resolution and event decoding are pending. A configured non-loopback host is outside this fixture."
-      ]
+      "consumer": true
     },
     "CT-I2-40": {
       "rows": [
@@ -1075,8 +1061,9 @@
       ],
       "asserts": "Pins the selected session in the attach title and banner, exercises the constructed inject and status fallback shapes, and verifies header-authenticated bus delivery.",
       "gaps": [
-        "Bound native aterm selection and shell fallback generation are pending."
-      ]
+        "The embedded Python inject fallback is replayed. Status fallback is inline in the shell command dispatcher, and the native Swift attach selector requires macOS."
+      ],
+      "consumer": true
     },
     "CT-I2-42": {
       "rows": [
