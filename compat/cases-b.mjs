@@ -422,7 +422,7 @@ export const casesB = {
         }
       });
     }
-    if (!windows) await using(suite, {}, async daemon => {
+    await using(suite, {}, async daemon => {
       const { readyOwner } = await import('./owner.mjs');
       const id = 'legacy-consumption';
       const label = 'I2-21/consumed';

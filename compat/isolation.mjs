@@ -11,9 +11,10 @@ import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { beginCaseRequest, checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
-import { bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
+import { assertPrivateFixtureFile, assertWindowsTerminalWitnessDirectory, bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, compileWindowsTerminalWitness,
+  defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   closeWindowsCliPtyHandles, native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram,
-  windows, windowsRemovalCandidates } from './platform.mjs';
+  windows, windowsPtyText, windowsRemovalCandidates } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
   strictOperator } from './strict-cli.mjs';
 
@@ -349,6 +350,28 @@ export async function usingCliPty(suite, daemon, args, use) {
     TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR }, use, owner.ptys, promptRecovery);
 }
 
+export async function usingWindowsPromptRecovery(suite, daemon, use) {
+  requireAdmittedSuite(suite);
+  const owner = fixtureOwners.get(daemon);
+  assert(windows && owner?.suite === suite && suite.fixtures.get(daemon.root) === daemon && daemon.identity,
+    'Prompt recovery requires a live Windows fixture in this suite');
+  const { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME, XDG_CACHE_HOME,
+    PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT, TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO,
+    TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR } = await owner.prepareCli([], undefined, true);
+  const env = { ...fixtureSystemEnvironment, HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME,
+    XDG_DATA_HOME, XDG_CACHE_HOME, PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT, TELEPTY_AUTH_TOKEN,
+    TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR, TERM: 'xterm-256color',
+    TELEPTY_TEST_TRIGGER_PROMPT_EIO_ONCE: '1' };
+  assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
+  const run = launch(process.execPath, [suite.cli], env, daemon.cwd);
+  try {
+    // Leave stdin open without exposing a writer. A pipe preserves both renders.
+    await use({ get stdout() { return suite.scrubBytes(run.stdout); }, get stderr() { return suite.scrubBytes(run.stderr); },
+      get running() { return run.child.exitCode === null && run.child.signalCode === null && !run.closed; } });
+    assert(!run.overflow && run.signalErrors.length === 0, 'Prompt recovery CLI supervision failed');
+  } finally { await run.stop(); }
+}
+
 async function runCliPty(suite, args, cwd, env, use, ptys, promptRecovery = false) {
   checkCaseActive();
   assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
@@ -390,6 +413,136 @@ function fixtureEnvironment(home, tmp, token) {
   };
 }
 
+function installWindowsCmuxStandIn(home, entries) {
+  const directory = path.join(home, 'stand-in-bin');
+  const source = path.join(directory, 'cmux.cs');
+  const executable = path.join(directory, 'cmux.exe');
+  const ps = path.join(directory, 'ps.exe');
+  const log = path.join(directory, 'invocations.log');
+  const table = JSON.stringify(entries);
+  const selectors = Object.freeze({
+    CMUX_WORKSPACE_ID: 'e44f3490-c8a1-4b40-8143-a74595a606cd',
+    CMUX_SURFACE_ID: 'd23fb5de-40c0-49da-9a71-5fa9593bd385',
+  });
+  assert.equal(fs.realpathSync(home), home, 'Stand-in home was redirected');
+  assert(path.dirname(directory) === home && !directory.includes(path.delimiter), 'Unsafe stand-in PATH directory');
+  fs.mkdirSync(directory, { mode: 0o700 });
+  const encode = value => JSON.stringify(Buffer.from(value).toString('base64'));
+  const responses = Object.entries(entries).map(([argv, { stdout, stderr, rc }]) => {
+    const words = JSON.parse(argv).map(encode).join(', ');
+    return `if (Matches(args, new string[] { ${words} })) { Write(${encode(stdout)}, ${encode(stderr)}); return ${rc}; }`;
+  }).join('\n');
+  const program = String.raw`using System;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+internal static class TerminalWitness {
+#pragma warning disable 649 // GetFileInformationByHandle populates this layout.
+  [StructLayout(LayoutKind.Sequential)]
+  private struct FileInfo {
+    public uint Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh,
+      WrittenLow, WrittenHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+  }
+#pragma warning restore 649
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern SafeFileHandle CreateFile(string name, uint access, uint share,
+    IntPtr security, uint creation, uint flags, IntPtr template);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfo info);
+
+  private static void Log(string[] args) {
+    string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "invocations.log");
+    const uint AppendAndReadAttributes = 0x84, ShareRead = 1, OpenExisting = 3, OpenReparsePoint = 0x200000;
+    using (var handle = CreateFile(file, AppendAndReadAttributes, ShareRead, IntPtr.Zero,
+      OpenExisting, OpenReparsePoint, IntPtr.Zero)) {
+      FileInfo info;
+      const uint DirectoryOrReparsePoint = 0x410;
+      if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+        (info.Attributes & DirectoryOrReparsePoint) != 0 || info.Links != 1) throw new IOException("Unsafe witness log");
+      string[] words = Array.ConvertAll(args, word => Convert.ToBase64String(Encoding.UTF8.GetBytes(word)));
+      byte[] line = Encoding.ASCII.GetBytes(String.Join("\t", words) + "\n");
+      using (var stream = new FileStream(handle, FileAccess.Write)) stream.Write(line, 0, line.Length);
+    }
+  }
+
+  private static bool Matches(string[] actual, string[] expected) {
+    if (actual.Length != expected.Length) return false;
+    for (int i = 0; i < actual.Length; i++) {
+      if (Convert.ToBase64String(Encoding.UTF8.GetBytes(actual[i])) != expected[i]) return false;
+    }
+    return true;
+  }
+
+  private static void Write(string stdout, string stderr) {
+    byte[] output = Convert.FromBase64String(stdout), error = Convert.FromBase64String(stderr);
+    Console.OpenStandardOutput().Write(output, 0, output.Length);
+    Console.OpenStandardError().Write(error, 0, error.Length);
+  }
+
+  public static int Main(string[] args) {
+    Log(args);
+    if (Path.GetFileName(Assembly.GetExecutingAssembly().Location).Equals("ps.exe", StringComparison.OrdinalIgnoreCase)) {
+      int pid;
+      if (args.Length != 4 || args[0] != "-o" || args[1] != "tty=" || args[2] != "-p" ||
+        !Int32.TryParse(args[3], out pid) || pid <= 0 || args[3] != pid.ToString()) return 125;
+      Console.WriteLine("compat-tty");
+      return 0;
+    }
+    ${responses}
+    return 125;
+  }
+}
+`;
+  fs.writeFileSync(source, program, { mode: 0o600, flag: 'wx' });
+  const bytes = compileWindowsTerminalWitness(source, executable);
+  fs.writeFileSync(ps, bytes, { mode: 0o600, flag: 'wx' });
+  fs.writeFileSync(log, '', { mode: 0o600, flag: 'wx' });
+  const files = [[source, Buffer.from(program)], [executable, bytes], [ps, bytes], [log, null]].map(([file, contents]) => {
+    const { dev, ino } = fs.lstatSync(file);
+    return { file, contents, dev, ino };
+  });
+  const names = files.map(({ file }) => path.basename(file)).sort();
+  const parentIdentity = fs.lstatSync(directory);
+  function check() {
+    assert.equal(fs.realpathSync(directory), directory, 'Stand-in directory was redirected');
+    const parent = fs.lstatSync(directory);
+    assert(parent.isDirectory() && parent.dev === parentIdentity.dev && parent.ino === parentIdentity.ino,
+      'Stand-in directory changed');
+    assertWindowsTerminalWitnessDirectory(directory);
+    assert.deepEqual(fs.readdirSync(directory).sort(), names, 'Unexpected file in stand-in PATH directory');
+    for (const { file, contents, dev, ino } of files) {
+      const stat = fs.lstatSync(file);
+      assert(stat.isFile() && stat.dev === dev && stat.ino === ino && stat.nlink === 1 && fs.realpathSync(file) === file,
+        'Stand-in file changed: ' + path.basename(file));
+      assertPrivateFixtureFile(file);
+      if (contents) assert(fs.readFileSync(file).equals(contents), 'Stand-in bytes changed: ' + path.basename(file));
+    }
+  }
+  return { directory, check, selectors, handle: Object.freeze({
+    workspaceId: selectors.CMUX_WORKSPACE_ID,
+    surfaceId: selectors.CMUX_SURFACE_ID,
+    readCalls() {
+      check();
+      const lines = fs.readFileSync(log, 'ascii').split('\n');
+      assert.equal(lines.pop(), '', 'Incomplete Windows terminal invocation');
+      return lines.map(line => line.split('\t').map(word => {
+        const bytes = Buffer.from(word, 'base64');
+        assert.equal(bytes.toString('base64'), word, 'Invalid Windows terminal invocation encoding');
+        return bytes.toString('utf8');
+      }));
+    },
+    captureAnswers(capture, label) {
+      capture(label, { bytes: Buffer.from(JSON.stringify({ cmux: JSON.parse(table), ps: { stdout: 'compat-tty\r\n' } }) + '\n'),
+        transport: 'data' }, 'constructed');
+    },
+  }) };
+}
+
 function installCmuxStandIn(home, responses) {
   assert(Array.isArray(responses), 'cmux stand-in responses must be an array');
   const entries = Object.create(null);
@@ -405,6 +558,7 @@ function installCmuxStandIn(home, responses) {
     assert(!Object.hasOwn(entries, key), 'Duplicate cmux stand-in argv');
     entries[key] = { rc, stderr, stdout };
   }
+  if (windows) return installWindowsCmuxStandIn(home, entries);
 
   const directory = path.join(home, 'stand-in-bin');
   const log = path.join(directory, 'invocations.jsonl');
@@ -568,7 +722,7 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus, onAtt
       assert(onBus);
       assert.deepEqual(args, ['listen', '--json']);
     } else if (args[0] === 'attach') {
-      assert(onAttach && !windows);
+      assert(onAttach);
       if (picker) assert.deepEqual(args, ['attach']);
       else assert.deepEqual(args, ['attach', args[1] === 'attach-carrier@attachpeer' ? args[1] : 'attach-carrier']);
     } else {
@@ -651,7 +805,9 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus, onAtt
       await runCliPty(suite, ['attach'], cwd, env, async terminal => {
         let selected = false;
         await use({ get stdout() { return terminal.stdout; }, get exit() { return terminal.exit; }, selectFirst() {
-          assert(!selected && terminal.stdout.includes('Select a session number to attach: '));
+          const prompt = windows ? '\nSelect a session number to attach:' : 'Select a session number to attach: ';
+          const output = windows ? windowsPtyText(terminal.stdout) : terminal.stdout;
+          assert(!selected && output.includes(prompt));
           selected = true;
           terminal.pty.write('1\r');
         } });
@@ -726,7 +882,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   requireAdmittedSuite(suite);
   assert(!strictCli || preparePrincipal, 'Strict CLI requires strict principal verification');
   if (standIns !== undefined) {
-    assert(!native || process.platform === 'darwin', 'The cmux stand-in requires an admitted Linux or macOS fixture');
+    assert(!native || process.platform === 'darwin' || windows, 'The cmux stand-in requires an admitted Linux, macOS or Windows fixture');
     assert(!offline && !negativeBoot, 'Stand-ins require a live daemon fixture');
     assert(standIns && typeof standIns === 'object' && !Array.isArray(standIns), 'Invalid stand-ins');
     assert.deepEqual(Reflect.ownKeys(standIns), ['cmux'], 'Only the cmux stand-in is admitted');

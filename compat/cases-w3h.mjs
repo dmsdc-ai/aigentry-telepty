@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { assertWindowsBootRefusal, register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
+import { assertWindowsBootRefusal, register, sha256, until, using, usingCliPty, usingWindowsPromptRecovery, version, wrap } from './isolation.mjs';
 import { assertPrivateFixtureFile, assertTagFileMode, fixtureTool, windows } from './platform.mjs';
 
 const sessions = '/api/sessions';
@@ -1068,6 +1068,19 @@ export const casesW3H = {
           assert.deepEqual(terminal.stdout.split(warning).map(part => part.split(banner).length - 1), [1, 1]);
           capture('w3h/prompt-eio', result);
         }
+      });
+      if (windows) await usingWindowsPromptRecovery(suite, daemon, async run => {
+        await until(() => {
+          assert(run.running, 'Piped interactive menu exited before rendering');
+          return run.stdout.includes('What would you like to do?');
+        }, 'piped Windows menu after simulated EIO', 5000);
+        const warning = '\n\x1b[33m⚠️ Terminal input was interrupted. Returning to the telepty menu...\x1b[0m\n\n';
+        const [before, after, extra] = String(run.stdout).split(warning);
+        assert.equal(extra, undefined, 'Prompt recovery emitted multiple warnings');
+        assert(before.includes('Telepty Agent Manager') && after?.includes('Telepty Agent Manager'),
+          'Expected one warning between the initial menu and its redraw');
+        assert.equal(String(run.stderr), '');
+        capture('w3h/prompt-eio-windows-pipe', { stdout: run.stdout, stderr: run.stderr, rc: null, signal: null, running: true });
       });
       await daemon.verify();
     });

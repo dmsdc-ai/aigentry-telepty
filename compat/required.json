@@ -9,7 +9,6 @@
     "gaps": {
       "candidate-only": 9,
       "class-d": 7,
-      "fixture": 7,
       "non-public": 5,
       "other-os": 5,
       "person": 4,
@@ -488,12 +487,8 @@
         "I1-WS-11"
       ],
       "implementation": "tag-wire",
-      "asserts": "Live listen output and disconnect, raw-frame fallback, and the bound subscriber's ordered projections of constructed and live cmux surface events.",
+      "asserts": "Live listen output and disconnect, raw-frame fallback, and the bound subscriber's ordered projections of constructed and live cmux surface events. The Windows mismatch arm pins the tag's event projection with a registered PID and a ps witness. The tag's own Windows wraps report a null PTY PID and stop at missing_expected_pty before the tty and surface checks (terminal-backend.js:445–455).",
       "consumer": true,
-      "gaps": [
-        "[fixture] [windows] I1-WS-11 — Live cmux orphan and mismatch events have not been measured on Windows.",
-        "[fixture] [windows] I1-CLI-280 — The raw-frame listen fallback has not been measured on Windows."
-      ],
       "runtimeCells": [
         "linux/node20",
         "linux/node26.13.0",
@@ -593,9 +588,6 @@
         "windows/node26.13.0"
       ],
       "asserts": "Joins the inject ID to parked and consumed v2 observations, including the fresh idle-to-working edge after legacy submit. Pins the unknown ID envelope, authentication refusal, lock conflict and malformed store. Replays observations through the bound tracker.",
-      "gaps": [
-        "[fixture] [windows] I1-HTTP-11 — Positive consumption after legacy owner submit has not been measured on Windows."
-      ],
       "consumer": true
     },
     "CT-I2-22": {

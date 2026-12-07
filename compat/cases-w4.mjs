@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { register, until, using } from './isolation.mjs';
-import { assertTagFileMode, fixtureSocketAddress, windows } from './platform.mjs';
+import { assertTagFileMode, defaultPort, fixtureSocketAddress, ownsListener, windows } from './platform.mjs';
 
 const peerName = 'fixturepeer';
 const sid = 'w4-worker';
@@ -501,6 +502,65 @@ export const casesW4 = {
         assert.equal(inputs.length, 2, 'An inbound receipt replay does not deliver a second time');
       }
     })));
+    if (windows) await using(suite, {}, async local => using(suite, { prepare({ env }) {
+      env.TELEPTY_DELIVERY_TIMEOUT_MS = '15000';
+    } }, async peer => {
+      const requests = [];
+      const server = createHttpServer((request, reply) => {
+        const delivery = { method: request.method, route: request.url, reply, body: '', complete: false };
+        requests.push(delivery);
+        request.setEncoding('utf8');
+        request.on('data', chunk => {
+          if (delivery.body.length + chunk.length > 1024) request.destroy();
+          else delivery.body += chunk;
+        });
+        request.on('end', () => { delivery.complete = true; });
+        request.on('error', () => reply.destroy());
+      });
+      const bind = new AbortController();
+      const close = ownCaseResource(async () => {
+        if (server.listening) {
+          const closed = once(server, 'close', { signal: AbortSignal.timeout(2000) });
+          server.close();
+          server.closeAllConnections();
+          await closed;
+        }
+        bind.abort();
+      });
+      checkCaseActive();
+      try {
+        server.listen({ host: '127.0.0.1', port: 0, signal: bind.signal });
+        await once(server, 'listening', { signal: AbortSignal.timeout(2000) });
+        const { address, port } = server.address();
+        assert(address === '127.0.0.1' && port > 0 && ![defaultPort, local.port, peer.port].includes(port) &&
+          ownsListener(process.pid, port), 'Expected a runner-owned Windows delivery listener on loopback');
+        await register(peer, sid, { delivery_type: 'aterm', delivery_endpoint: `http://127.0.0.1:${port}/delivery` });
+        local.usePeer(peerName, peer);
+        setForwardGrant(local, grant);
+        const body = forwardBody(local, await epochOf(peer));
+        const first = postForward(local, capture, 'windows-forward-http-delivery', body);
+        first.catch(() => {});
+        try {
+          const held = await until(() => requests[0]?.complete && requests[0], 'Windows HTTP receiver holds first reply', 5000);
+          assert.deepEqual([held.method, held.route, JSON.parse(held.body)],
+            ['POST', '/delivery', { text: body.prompt, session_id: sid }]);
+          capture('w4/windows-held-http-delivery', { bytes: Buffer.from(held.body), transport: 'json' });
+          const pending = httpJson(await postForward(local, capture, 'windows-forward-pending-replay', body), 202);
+          assert.deepEqual(pending, expectedReceipt(pending, peer, body, 'pending', {}));
+          assert.equal(requests.length, 1);
+          assert.equal(held.reply.destroyed, false, 'HTTP delivery closed before the fixture released it');
+          capture('w4/windows-http-delivery-refusal-input', { status: 502, bytes: Buffer.alloc(0) }, 'constructed');
+          held.reply.writeHead(502).end();
+          const terminal = httpJson(await first, 202);
+          assert.deepEqual(terminal, { ...pending, state: 'outcome_unknown', remote_status: 502, code: 'REMOTE_REFUSED' });
+          assert.deepEqual(httpJson(await postForward(local, capture, 'windows-forward-http-terminal-replay', body), 202), terminal);
+          assert.equal(requests.length, 1);
+        } finally {
+          await close();
+          await first;
+        }
+      } finally { await close(); }
+    }));
   },
 
   async 'CT-W4-010'({ suite, capture }) {

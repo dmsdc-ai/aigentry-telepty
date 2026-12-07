@@ -1972,7 +1972,7 @@ export const casesW2H = {
         { ...fields, kind: 'bridge_receipt', trigger: 'pty_written:body', bridge_at_ms: at_ms });
       assert.deepEqual(pick(observedBody, ['terminal', 'completion_fact']), { terminal: false, completion_fact: null });
     }));
-    if (!windowsHost) {
+    {
       const id = 'handoff-ack';
       const route = session(id, '/handoff');
       const grants = ['session.register', 'session.owner', 'session.takeover', 'session.inspect']
@@ -2060,7 +2060,7 @@ export const casesW2H = {
         const closed = await until(() => closure, 'released strict owner close');
         record('W2H/handoff-close', { value: closed });
         assert.deepEqual(closed, { code: 4004, reason: 'Cooperative release recorded' });
-      });
+      }, { windowsRefusal: { capture, label: 'W2H/handoff-windows-boot' } });
     }
   },
 

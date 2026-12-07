@@ -148,9 +148,8 @@
   },
   "CT-W2H-025": {
     "rows": ["I1-WS-1", "I1-WS-9", "I1-WS-10"],
-    "asserts": "Owner claim, viewer relay and audit, replay and replacement, heartbeat, bearer-bound epoch, generation-bound bridge queue and committed receipt, and strict handoff release after a sequenced incumbent ACK.",
+    "asserts": "Owner claim, viewer relay and audit, replay and replacement, heartbeat, bearer-bound epoch, and generation-bound bridge queue and committed receipt. Linux and macOS release strict handoff after a sequenced incumbent ACK. Windows checks the strict startup refusal with a valid authority file.",
     "implementation": "tag-wire",
-    "gaps": ["[fixture] [windows] Positive strict handoff acknowledgment has not been measured on Windows."],
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W2H-026": {

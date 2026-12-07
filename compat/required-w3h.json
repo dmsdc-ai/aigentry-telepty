@@ -417,10 +417,9 @@
   },
   "CT-W3H-028": {
     "rows": ["I1-ENV-122"],
-    "asserts": "An empty CLI invocation in a bounded read-only PTY redisplays the menu. Linux and macOS also expose the simulated EIO warning.",
+    "asserts": "A bounded, output-only CLI PTY redisplays the menu after simulated EIO. The PTY on Linux and macOS and a separate output-only pipe on Windows expose one exact warning between the first render and the redraw.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "implementation": "tag-wire",
-    "gaps": ["[fixture] [windows] I1-ENV-122 warning: ConPTY coalesces the clear and redraw, so this fixture observes the recovered menu but cannot distinguish emission of the intervening warning."]
+    "implementation": "tag-wire"
   },
   "CT-W3H-025": {
     "rows": [

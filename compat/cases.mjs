@@ -955,7 +955,7 @@ Object.assign(cases, {
       assert(lines.length <= 1);
       for (const line of lines) assert.match(line, /^\x1b\[31m❌ WebSocket error \(Local\):\x1b\[0m .+$/);
     });
-    if (!windows) {
+    {
       await using(suite, {}, async daemon => {
         const frames = ['compat non-json', '{"type":"compat_barrier"}'];
         const output = '{"host":"127.0.0.1","raw":"compat non-json"}\n'
@@ -983,7 +983,9 @@ Object.assign(cases, {
           if (bridgeListen) assert.deepEqual(await bridgeListen(text(result.stdout)), []);
         } finally { await responder.close(); }
       });
+    }
 
+    if (!windows) {
       const id = 'compat-surface';
       const workspaceId = 'e44f3490-c8a1-4b40-8143-a74595a606cd';
       const list = ['--id-format', 'uuids', 'list-workspaces'];
@@ -1039,6 +1041,73 @@ Object.assign(cases, {
             assert.deepEqual(await bridgeListen(text(listener.stdout)), [{ file: kind.replace('_', '-') + '.jsonl',
               payload: JSON.stringify({ ...fields, timestamp: event.timestamp }) }]);
           }
+        });
+      }
+    }
+    if (windows) {
+      const { scriptedOwner } = await import('./owner.mjs');
+      const id = 'compat-surface';
+      const workspaceId = 'e44f3490-c8a1-4b40-8143-a74595a606cd';
+      const surfaceId = 'd23fb5de-40c0-49da-9a71-5fa9593bd385';
+      const list = ['--id-format', 'uuids', 'list-workspaces'];
+      const tree = ['tree', '--json', '--all'];
+      const answer = (argv, stdout) => ({ argv, stdout, stderr: '', rc: 0 });
+      for (const orphan of [false, true]) {
+        const kind = orphan ? 'surface_orphaned' : 'surface_mismatched';
+        const label = `consumer/windows-${kind}`;
+        const workspaces = orphan ? [] : [{ type: 'workspace', workspaceId,
+          selectedSurface: { type: 'surface', surfaceRef: 'surface:2', title: 'unrelated fixture' } }];
+        const cmux = [answer(['ping'], ''), answer(list, (orphan ? '00000000-0000-4000-8000-000000000001' : workspaceId) + '\n'),
+          answer(tree, JSON.stringify({ workspaces }))];
+        await using(suite, { standIns: { cmux } }, async daemon => {
+          assert.deepEqual([daemon.standIns.cmux.workspaceId, daemon.standIns.cmux.surfaceId], [workspaceId, surfaceId]);
+          daemon.standIns.cmux.captureAnswers(capture, `${label}/answers`);
+          const listener = await daemon.cliStart(['listen', '--json']);
+          await until(() => text(daemon.stdout).includes('[BUS] New agent connected to event bus\n'), 'Windows surface listener connected');
+          assert.equal(listener.child.exitCode, null);
+          assert.equal(listener.child.signalCode, null);
+          const pid = listener.child.pid;
+          assert(Number.isSafeInteger(pid) && pid > 0, 'Expected an owned live process for the modeled PTY PID');
+          const registration = { backend: 'cmux', cmux_workspace_id: workspaceId, cmux_surface_id: surfaceId, pty_pid: pid };
+          capture(`${label}/registration`, { bytes: Buffer.from(JSON.stringify({ ...registration, pty_pid: '<owned-child>' })) }, 'constructed');
+          const before = Date.now();
+          await scriptedOwner(daemon, id, await register(daemon, id, registration), capture, label);
+          const row = response(await daemon.request(session(id)));
+          assert.equal(row.ptyPid, pid);
+          const events = () => text(listener.stdout).split('\n').slice(0, -1).map(line => JSON.parse(line));
+          const event = await until(() => {
+            assert.equal(listener.child.exitCode, null);
+            assert.equal(listener.child.signalCode, null);
+            return events().find(frame => frame.type === kind);
+          }, `precondition: Windows ${kind} debounce and sweep`, 65000);
+          assertStampInWindow(kind, Date.parse(event.timestamp), before, Date.now(), 0, 'Windows surface event timestamp');
+          assert.equal(new Date(event.timestamp).toISOString(), event.timestamp);
+          const identity = { sid: id, backend: 'cmux', cmuxWorkspaceId: workspaceId };
+          assert.deepEqual([event.host, event.type, event.event_type, event.sender, event.session_id,
+            event.sid, event.backend, event.cmuxWorkspaceId], ['127.0.0.1', kind, kind, 'daemon', id, id, 'cmux', workspaceId]);
+          const seconds = orphan ? event.surfaceGoneSeconds : event.mismatchSeconds;
+          assert(Number.isSafeInteger(seconds) && seconds >= (orphan ? 30 : 10));
+          const fields = orphan ? { ...identity, surfaceGoneSeconds: seconds, livenessVerdict: 'gone' }
+            : { ...identity, expectedPtyPid: pid, observedSurface: 'surface:2 "unrelated fixture"', mismatchSeconds: seconds };
+          for (const [key, value] of Object.entries(fields)) assert(event[key] === value, `Unexpected Windows surface event field ${key}`);
+          if (orphan) {
+            assert.deepEqual([event.ownerSocketOpen, event.reclaimed], [true, false]);
+            assert.equal(response(await daemon.request(session(id))).healthStatus, 'CONNECTED');
+          }
+          const calls = daemon.standIns.cmux.readCalls();
+          const ps = ['-o', 'tty=', '-p', String(pid)];
+          const keys = calls.map(args => JSON.stringify(args));
+          for (const args of [list, tree, ps]) assert(keys.includes(JSON.stringify(args)), 'Expected native terminal witness invocation');
+          const admitted = [...cmux.map(entry => entry.argv), ps].map(args => JSON.stringify(args));
+          assert(keys.every(key => admitted.includes(key)), 'Unexpected native terminal witness invocation');
+          const surfaces = events().filter(frame => ['surface_mismatched', 'surface_orphaned'].includes(frame.type));
+          assert(surfaces.length === 1 && surfaces[0].type === kind, 'Expected exactly one matching Windows surface event');
+          capture(`${label}/invocations`, { bytes: Buffer.from(JSON.stringify(calls.map(args => args[0] === '-o'
+            ? [...args.slice(0, 3), '<owned-child>'] : args))), transport: 'json' });
+          capture(`${label}/listen`, { stdout: listener.stdout, stderr: listener.stderr, rc: null, signal: null, running: true });
+          assert.equal(text(listener.stderr), '');
+          if (bridgeListen) assert.deepEqual(await bridgeListen(text(listener.stdout)), [{ file: kind.replace('_', '-') + '.jsonl',
+            payload: JSON.stringify({ ...fields, timestamp: event.timestamp }) }]);
         });
       }
     }

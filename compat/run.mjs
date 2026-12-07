@@ -54,7 +54,7 @@ for (const caseModule of [cases, casesB, casesW1, casesW2H, casesW2C, casesW3H, 
 for (const id of implementations.keys()) assert(assertions[id]?.implementation, 'Missing implemented manifest entry: ' + id);
 function gapEntry(id, spec, gap, index) {
   const kind = /^\[([\w-]+)\]/.exec(gap)?.[1];
-  assert(Object.hasOwn(matrix.counts.gaps, kind), `${id}: unclassified gap`);
+  assert(kind, `${id}: unclassified gap`);
   const namedRows = [...new Set(gap.match(/(?<![\w-])(?:I1-[A-Z]+|I2)-\d+[a-z]?(?![\w-])/g))];
   const rows = namedRows.length ? namedRows : spec.rows;
   assert(rows.every(row => spec.rows.includes(row)), `${id}: gap #${index + 1} names inventory rows outside its case`);
@@ -65,7 +65,11 @@ function gapEntry(id, spec, gap, index) {
     runtimeCells, windowsOnly, note: gap }];
 }
 const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
-  [id, (spec.gaps ?? []).map((gap, index) => gapEntry(id, spec, gap, index))]));
+  [id, (spec.gaps ?? []).map((gap, index) => {
+    const entry = gapEntry(id, spec, gap, index);
+    assert(Object.hasOwn(matrix.counts.gaps, entry[1].kind), `${id}: unclassified gap`);
+    return entry;
+  })]));
 for (const [id, spec] of Object.entries(assertions)) {
   if (spec.implementation) assert(typeof implementations.get(id) === 'function', 'Missing case implementation: ' + id);
   for (const source of Object.keys(spec.sendCapturesFrom ?? {})) {

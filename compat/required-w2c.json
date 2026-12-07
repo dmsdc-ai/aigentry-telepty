@@ -348,8 +348,7 @@
       "windows/node20",
       "windows/node26.13.0"
     ],
-    "implementation": "tag-wire",
-    "gaps": ["[fixture] [windows] I1-CLI-40 — The real attach CLI's raw upgrade carrier has not been measured on Windows."]
+    "implementation": "tag-wire"
   },
   "CT-W2C-019": {
     "rows": [

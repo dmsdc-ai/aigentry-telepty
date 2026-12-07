@@ -1199,6 +1199,51 @@ export const casesW2C = {
         } finally { await responder.close(); }
       }
     });
+    if (windows) await using(suite, async daemon => {
+      const id = 'attach-carrier';
+      for (const [arm, args] of [['local', ['attach', id]], ['http-peer', ['attach', `${id}@attachpeer`]], ['picker', ['attach']]]) {
+        const label = `w2c/attach/windows-carrier-${arm}`;
+        let viewer;
+        const responder = await useResponder(suite, daemon, { onAttach(socket, request, token) {
+          const url = new URL(request.url, 'http://127.0.0.1');
+          const values = url.searchParams.getAll('token');
+          const carrier = { method: request.method, route: url.pathname, queryKeys: [...url.searchParams.keys()],
+            hasExpectedToken: values.length === 1 && values[0] === token,
+            hostHeaderToken: Object.hasOwn(request.headers, 'x-telepty-token'),
+            ownerHeaderToken: Object.hasOwn(request.headers, 'x-telepty-session-token') };
+          capture(`${label}/upgrade`, { bytes: Buffer.from(JSON.stringify(carrier)), transport: 'json' });
+          assert.deepEqual(carrier, { method: 'GET', route: pathFor(id), queryKeys: ['token'],
+            hasExpectedToken: true, hostHeaderToken: false, ownerHeaderToken: false });
+          assert.equal(viewer, undefined);
+          viewer = socket;
+        } });
+        const opened = output => until(() => viewer && output().includes(`Entered room '${id}'`), `${arm} Windows attach carrier`);
+        try {
+          if (arm === 'picker') {
+            await responder.attachPicker(async terminal => {
+              await until(() => windowsPtyText(terminal.stdout).includes('\nSelect a session number to attach:'), 'Windows carrier picker prompt');
+              assert(windowsPtyText(terminal.stdout).includes(`  [1] ${id} (Local) - fixture\n`));
+              terminal.selectFirst();
+              await opened(() => windowsPtyText(terminal.stdout));
+              viewer.close(1000);
+              const exit = await until(() => terminal.exit, 'Windows carrier picker close');
+              capture(`${label}/cli`, { transport: 'pty', bytes: Buffer.from(terminal.stdout) });
+              assert.equal(exit.exitCode, 0);
+            });
+          } else {
+            const run = responder.cliStart(args);
+            await opened(() => text(run.stdout));
+            viewer.close(1000);
+            let result;
+            let failure;
+            run.done.then(value => { result = value; }, error => { failure = error; });
+            await until(() => { if (failure) throw failure; return result; }, 'Windows carrier viewer close');
+            capture(`${label}/cli`, result);
+            assert.deepEqual([result.rc, result.signal, text(result.stderr)], [0, null, '']);
+          }
+        } finally { await responder.close(); }
+      }
+    });
   },
 
   async 'CT-W2C-019'({ suite, capture }) {

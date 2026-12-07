@@ -163,11 +163,11 @@ No repository scripts, installers, daemon, tests, or compatibility cases were ex
 
 ## Static scan dispositions
 
-Snyk Code on `compat/` reports 20 findings that are kept on purpose. Each is inherent in pinning the tag's surface.
+Snyk Code on `compat/` reports 21 findings that are kept on purpose. Each is inherent in pinning the tag's surface.
 
 | Rule | Count | Why it stays |
 |---|---:|---|
-| `HttpToHttps` | 8 | The tag's daemon speaks plain HTTP on `127.0.0.1`. The clients and the stand-in servers of the suite are loopback-only fixtures. |
+| `HttpToHttps` | 9 | The tag's daemon speaks plain HTTP on `127.0.0.1`. The clients and the stand-in servers of the suite are loopback-only fixtures, including the held HTTP receiver in `cases-w4.mjs`. |
 | `NonPqcEncryption` | 8 | The tag's principal protocol requires Ed25519 keys. Every key is generated inside the throwaway home. |
 | `InsecureHash` | 2 | SHA-1 is how Git names a blob. The cases compare against Git blob IDs. |
 | `PT` | 2 | `strict-fixture.mjs` reads a receipt whose ID was matched against `^[a-f0-9]{64}$` and joined under the fixture state directory. `registry.mjs` reads the lock file the lifecycle runner passes to it inside its container. |

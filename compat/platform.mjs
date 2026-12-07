@@ -118,7 +118,7 @@ function macCommand(file, args) {
   return inspectionOutput(file, result, started);
 }
 
-function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32, timeout = 15000) {
+function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32, timeout = 15000, checkOutput) {
   const started = performance.now();
   const result = spawnSync(file, args, {
     encoding: 'utf8', timeout: caseCommandTimeout(timeout), killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, windowsHide: true, cwd,
@@ -127,6 +127,7 @@ function winCommand(file, args, cwd = admittedRoot ? process.cwd() : system32, t
       ...(admittedRoot ? { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
         TMP: process.env.TMP, TEMP: process.env.TEMP } : {}) },
   });
+  checkOutput?.(result);
   return inspectionOutput(file, result, started).trim();
 }
 
@@ -851,4 +852,43 @@ export function fixtureTool(file) {
 
 export function fixtureSearchPath() {
   return windows ? [systemPath, path.dirname(fixtureTool('/bin/sh'))].join(path.delimiter) : systemPath;
+}
+
+export function assertWindowsTerminalWitnessDirectory(directory) {
+  const stat = fs.lstatSync(directory);
+  assert(windows && admittedRoot && directory.startsWith(admittedRoot + path.sep) &&
+    path.basename(directory) === 'stand-in-bin' && stat.isDirectory() && fs.realpathSync(directory) === directory,
+  'Expected a canonical Windows terminal witness directory below scratch');
+  const result = powershell(`$dir = [IO.DirectoryInfo]::new(${psLiteral(directory)}); ` +
+    '$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User; $acl = $dir.GetAccessControl(); ' +
+    '$rules = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])); ' +
+    'if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value ' +
+    '-or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value ' +
+    '-or $rules[0].FileSystemRights -ne "FullControl" -or $rules[0].AccessControlType -ne "Allow") ' +
+    '{ throw "Unexpected witness directory ACL" }; "private"');
+  assert.equal(result, 'private', 'Expected an owner-only Windows terminal witness directory');
+}
+
+export function compileWindowsTerminalWitness(source, executable) {
+  assert(windows && admittedRoot && source.startsWith(admittedRoot + path.sep) &&
+    path.dirname(source) === path.dirname(executable) && path.basename(source) === 'cmux.cs' &&
+    path.basename(executable) === 'cmux.exe' && !fs.existsSync(executable), 'Unexpected Windows terminal witness paths');
+  assertWindowsTerminalWitnessDirectory(path.dirname(source));
+  assertPrivateFixtureFile(source);
+  assert.equal(fs.lstatSync(source).nlink, 1);
+  const compiler = path.join(windowsRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  assert.equal(fs.realpathSync(compiler).toLowerCase(), compiler.toLowerCase(), 'Windows terminal witness compiler was redirected');
+  assert(fs.lstatSync(compiler).isFile(), 'Expected an installed Windows terminal witness compiler');
+  const compilerArgs = ['/nologo', '/noconfig', '/target:exe', '/out:' + executable, source];
+  assert.equal(winCommand(compiler, compilerArgs, undefined, undefined, ({ stdout, stderr }) => {
+    const lines = [stdout, stderr].flatMap(stream => stream ? stream.replace(/(?:\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/) : []);
+    const codes = [...new Set(lines.flatMap(line => line.match(/\bCS\d{4}\b/g) ?? []))].sort();
+    assert(lines.length === 0, `Unexpected Windows terminal witness compiler output (${lines.length} lines, codes: ${codes.join(', ') || 'none'})`);
+  }), '', 'Expected empty Windows terminal witness compiler stdout');
+  assertPrivateFixtureFile(executable);
+  const bytes = fs.readFileSync(executable);
+  assert(bytes.length >= 64 && bytes.toString('ascii', 0, 2) === 'MZ', 'Windows terminal witness did not compile to an executable');
+  const header = bytes.readUInt32LE(60);
+  assert(header <= bytes.length - 4 && bytes.readUInt32LE(header) === 0x4550, 'Invalid Windows terminal witness PE header');
+  return bytes;
 }
