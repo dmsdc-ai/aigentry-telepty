@@ -177,7 +177,7 @@
       "I1-FILE-23",
       "I1-FILE-38"
     ],
-    "asserts": "Exact 1 opt-in and its allow-check refusal. Measure initial child credential publication, TMPDIR layout, binding, and owned exit cleanup on Linux. The hosted cells marked not built in the inventory are refusal controls: exact CLI exit and streams, the allow-check code, and no credential directory or session. A later implementation needs its own approved change record.",
+    "asserts": "Exact 1 opt-in and its allow-check refusal. Measure initial child credential publication, TMPDIR layout, binding, and owned exit cleanup on Linux. On macOS and Windows pin the exact allow exit and streams, the allow-check code, and absence of the credential directory and session. Both native Node cells on each OS passed in runs 47733151070 and 47744197795. A later implementation needs its own approved change record.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -188,8 +188,7 @@
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[class-d] I1-FILE-23 — Re-registration after a daemon loss without its prior session state requires a daemon replacement to exercise running-child credential rotation.",
-      "[other-os] I1-ENV-90, I1-ENV-91, I1-ENV-92, I1-FILE-23 — The native publication refusal still needs measurement on Windows with Node 20 and 26.13.0 and on macOS with Node 20. macOS with Node 26.13.0 passed in run 47677436213."
+      "[class-d] I1-FILE-23 — Re-registration after a daemon loss without its prior session state requires a daemon replacement to exercise running-child credential rotation."
     ]
   },
   "CT-W5A-011": {

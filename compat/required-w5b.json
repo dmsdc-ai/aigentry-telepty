@@ -40,17 +40,17 @@
   },
   "CT-W5B-007": {
     "rows": ["I1-BROKER-1", "I1-BROKER-2", "I1-BROKER-6", "I1-BROKER-7"],
-    "asserts": "The broker serves a public no-store challenge and a signed SSE stream with a connected comment and duplicate refusal. Discovery is unavailable before a valid stream-bound advertisement, publishes the exact node-reported snapshot, refuses the inconsistent count, and removes the snapshot after stream close. Windows refuses the configuration before listening.",
+    "asserts": "The broker serves a public no-store challenge and a signed SSE stream with a connected comment and duplicate refusal. Discovery is unavailable before a valid stream-bound advertisement, publishes the exact node-reported snapshot, refuses the inconsistent count, and removes the snapshot after stream close. On macOS these discovery assertions pass and orderly shutdown exits 0 without a signal or logs/broker.jsonl (runs 47744197795 and 47754572636, both Node versions). The Linux-only backend discards the batch on macOS (src/broker/audit-storage.js:5–10,44–46; src/audit/inject-log.js:197–221). Counters are exposed to in-process callers only (src/broker/audit.js:15–20,37; src/broker/hub.js:153–165; src/broker/main.js:33–66). Windows refuses the configuration before listening.",
     "implementation": "tag-wire",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] The tag's broker audit storage is Linux-only. macOS audit-storage refusal during broker discovery remains unmeasured."]
+    "gaps": []
   },
   "CT-W5B-008": {
     "rows": ["I1-BROKER-3", "I1-BROKER-4", "I1-BROKER-5", "I1-BROKER-8", "I1-BROKER-9", "I1-BROKER-10", "I1-BROKER-11"],
-    "asserts": "Signed inject, result, broadcast and reply exercise broker SSE envelopes and exact durable receipt projections. Check missing receipt, missing proof, ungranted fan-out, conflicting replays, same-input replays, responder context and outcome_unknown on loss of the reply destination stream. Windows refuses the configuration before listening.",
+    "asserts": "Signed inject, result, broadcast and reply exercise broker SSE envelopes and exact durable receipt projections. Check missing receipt, missing proof, ungranted fan-out, conflicting replays, same-input replays, responder context and outcome_unknown on loss of the reply destination stream. On macOS these routing assertions pass and orderly shutdown exits 0 without a signal or logs/broker.jsonl (runs 47744197795 and 47754572636, both Node versions). The Linux-only backend discards the batch on macOS (src/broker/audit-storage.js:5–10,44–46; src/audit/inject-log.js:197–221). Counters are exposed to in-process callers only (src/broker/audit.js:15–20,37; src/broker/hub.js:153–165; src/broker/main.js:33–66). Windows refuses the configuration before listening.",
     "implementation": "tag-wire",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[other-os] The tag's broker audit storage is Linux-only. macOS audit-storage refusal during broker routing remains unmeasured."]
+    "gaps": []
   },
   "CT-W5B-009": {
     "rows": ["I1-HTTP-56", "I1-HTTP-57", "I1-WS-3"],

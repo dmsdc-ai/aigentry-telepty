@@ -174,9 +174,9 @@
   },
   "CT-W2H-029": {
     "rows": ["I1-HTTP-7", "I1-HTTP-69", "I1-HTTP-2", "I1-HTTP-3"],
-    "asserts": "Complete diagnostics report of a registered session, Linux process state without a PID and of a live PID the case owns, the MACHINE_MISMATCH, SESSION_NOT_FOUND, EPOCH_MISMATCH, INVALID_INJECT_ID and INJECT_NOT_OBSERVED refusals, and with a pre-seeded ledger lock: status lock_present, OBSERVATION_LEDGER_UNAVAILABLE, LEDGER_UNAVAILABLE export and TRACKING_CAPACITY inject",
+    "asserts": "Complete diagnostics report of a registered session, the MACHINE_MISMATCH, SESSION_NOT_FOUND, EPOCH_MISMATCH, INVALID_INJECT_ID and INJECT_NOT_OBSERVED refusals, and with a pre-seeded ledger lock: status lock_present, OBSERVATION_LEDGER_UNAVAILABLE, LEDGER_UNAVAILABLE export and TRACKING_CAPACITY inject. The no-PID and live-PID HTTP probes assert Linux scheduler samples or the structured unknown / scheduler_state_unavailable_on_platform / unsupported_platform result on macOS and Windows. Both native Node cells on each OS passed in runs 47733151070 and 47744197795.",
     "implementation": "tag-wire",
-    "gaps": ["[other-os] The off-Linux process-state answer (unsupported_platform) exists only on macOS and Windows runtimes"],
+    "gaps": [],
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"]
   },
   "CT-W2H-030": {

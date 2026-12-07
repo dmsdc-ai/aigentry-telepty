@@ -170,7 +170,7 @@
       "I1-CLI-145",
       "I1-CLI-146"
     ],
-    "asserts": "Assert diagnostic validation, confirmed exact identity, successful and missing inject correlation, TCP, Linux no-PID and live scheduler samples.",
+    "asserts": "Assert diagnostic validation, confirmed exact identity, successful and missing inject correlation, and TCP. The no-PID and live-PID CLI probes assert Linux scheduler samples or the structured unknown / scheduler_state_unavailable_on_platform / unsupported_platform result on macOS and Windows. Both native Node cells on each OS passed in runs 47733151070 and 47744197795.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -180,9 +180,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": [
-      "[other-os] I1-CLI-146 — The structured unsupported-platform branch needs macOS or Windows; the Linux cases exercise both missing-PID and live scheduler observations."
-    ]
+    "gaps": []
   },
   "CT-W2C-010": {
     "rows": [

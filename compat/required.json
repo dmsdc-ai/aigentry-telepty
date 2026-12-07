@@ -11,9 +11,9 @@
       "class-d": 7,
       "fixture": 7,
       "non-public": 5,
-      "other-os": 11,
+      "other-os": 5,
       "person": 4,
-      "policy": 13,
+      "policy": 15,
       "second-machine": 10
     },
     "pending": 6,
@@ -1066,9 +1066,10 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Pins the selected session in the attach title and banner, exercises the constructed inject and status fallback shapes, and verifies header-authenticated bus delivery.",
+      "asserts": "Pins the selected session in the tag attach title and banner, replays the embedded Python inject fallback on captured tag output, checks direct tag status for existing and missing sessions, and verifies header-authenticated bus delivery.",
       "gaps": [
-        "[other-os] The embedded Python inject fallback is replayed. Status fallback is inline in the shell command dispatcher, and the native Swift attach selector requires macOS."
+        "[policy] I2-41, I1-CLI-53 — The status fallback is inline in the pinned shell dispatcher and has no declaration to bind under the consumer replay rule.",
+        "[policy] proposed partial hold: I2-41, I1-CLI-40 — Observing native attach selection requires the compiled macOS aterm application and a GUI session. The consumer replay rule has no standalone declaration to bind without compiling the application. The selector launches the tag's attach path at cli.js:4072–4082, and CT-I2-41 measures the tag's own attach title and banner bytes on Linux, macOS and Windows."
       ],
       "consumer": true
     },
