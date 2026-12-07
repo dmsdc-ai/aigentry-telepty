@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { beginCaseRequest, checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   closeWindowsCliPtyHandles, native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram,
@@ -961,39 +961,44 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       observation ? 'Fixture child does not own the listener | ' + JSON.stringify(observation)
         : 'Fixture child does not own the listener');
   }
-  function diagnoseRequest(error, phase) {
-    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0));
+  function diagnoseRequest(error, phase, tracked) {
+    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0), tracked);
   }
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}, phase = 'http') {
     checkCaseActive();
-    try { checkListener(); }
-    catch (error) { diagnoseRequest(error, 'listener-check'); throw error; }
-    assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
-    const target = new URL('http://' + loopback + ':' + port + route);
-    if (decodeURIComponent(target.pathname).toLowerCase().replace(/\/$/, '') === gracefulStopRoute) {
-      assert(phase === gracefulStopRequest && route === gracefulStopRoute && method === 'POST' && auth,
-        'Graceful stop requires the fixture-bound admission');
-    }
-    registerFields(headers);
-    registerFields(body);
-    for (const [name, value] of target.searchParams) registerFields({ [name]: value });
-    let response, raw;
+    const done = beginCaseRequest();
     try {
-      response = await fetch(target, {
-        method, redirect: 'error', signal: requestSignal(12000),
-        headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
-          ...(windows && phase === 'http-identity' ? { connection: 'close' } : {}),
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      raw = Buffer.from(await response.arrayBuffer());
-    } catch (error) {
-      diagnoseRequest(error, phase === gracefulStopRequest ? 'owned-graceful-stop' : phase);
-      throw error;
+      try { checkListener(); }
+      catch (error) { diagnoseRequest(error, 'listener-check', done); throw error; }
+      assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
+      const target = new URL('http://' + loopback + ':' + port + route);
+      if (decodeURIComponent(target.pathname).toLowerCase().replace(/\/$/, '') === gracefulStopRoute) {
+        assert(phase === gracefulStopRequest && route === gracefulStopRoute && method === 'POST' && auth,
+          'Graceful stop requires the fixture-bound admission');
+      }
+      registerFields(headers);
+      registerFields(body);
+      for (const [name, value] of target.searchParams) registerFields({ [name]: value });
+      let response, raw;
+      try {
+        response = await fetch(target, {
+          method, redirect: 'error', signal: requestSignal(12000),
+          headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
+            ...(windows && phase === 'http-identity' ? { connection: 'close' } : {}),
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        raw = Buffer.from(await response.arrayBuffer());
+      } catch (error) {
+        diagnoseRequest(error, phase === gracefulStopRequest ? 'owned-graceful-stop' : phase, done);
+        throw error;
+      }
+      registerFields(Object.fromEntries(response.headers));
+      registerJson(raw);
+      return { status: response.status, headers: response.headers, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
+    } finally {
+      done?.();
     }
-    registerFields(Object.fromEntries(response.headers));
-    registerJson(raw);
-    return { status: response.status, headers: response.headers, bytes: raw, json: () => JSON.parse(raw.toString('utf8')) };
   }
   async function verify() {
     let options;
@@ -1532,11 +1537,14 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       frames.push(frame);
     });
     socket.on('error', () => {}); // Upgrade failures reject the pending open below.
+    const done = beginCaseRequest();
     try {
       await once(socket, 'open', { signal: requestSignal(6000) });
     } catch (error) {
-      diagnoseRequest(error, 'websocket-upgrade');
+      diagnoseRequest(error, 'websocket-upgrade', done);
       throw error;
+    } finally {
+      done?.();
     }
     return { socket, frames, wire, messages };
   }

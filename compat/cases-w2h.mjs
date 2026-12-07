@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { assertStampInWindow, caseCommandTimeout, checkCaseActive, errorCodes, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
+import { assertStampInWindow, beginCaseRequest, caseCommandTimeout, checkCaseActive, errorCodes, ownCaseResource,
+  trackCaseSocket } from './case-scope.mjs';
 import { fixture, sha256, until, usingStrict, version } from './isolation.mjs';
 import { assertTagFileMode, fixtureTool, windows as windowsHost } from './platform.mjs';
 
@@ -160,8 +161,10 @@ function resources(suite) {
         socket.once('unexpected-response', (_req, res) => reject(new Error(`Upgrade refused with HTTP ${res.statusCode}`)));
       });
       socket.on('error', () => {});
+      const done = beginCaseRequest();
       try { await within(opened, 8000, `WebSocket open ${route.split('?')[0]}`); }
-      catch (error) { daemon.diagnoseRequest(error, 'websocket-upgrade'); throw error; }
+      catch (error) { daemon.diagnoseRequest(error, 'websocket-upgrade', done); throw error; }
+      finally { done?.(); }
       return { socket, frames, send: (frame) => socket.send(JSON.stringify(frame)),
         closed: (ms = 8000) => within(closed, ms, `WebSocket close ${route.split('?')[0]}`),
         frame: (predicate, what) => until(() => frames.find(predicate), what) };
@@ -1268,13 +1271,12 @@ export const casesW2H = {
       const second = response(await challenge('approval-protected')).approval;
       assert(second.daemon_challenge === approval.daemon_challenge, 'The daemon challenge is fixed per daemon process');
       assert(second.nonce !== approval.nonce, 'Each challenge has a fresh nonce');
-      // Fill the 256-entry cache well inside the 60 s challenge lifetime: concurrent batches of 32, timed.
-      const started = Date.now();
-      for (let count = 2; count < 256; count += 32) {
-        const batch = await Promise.all(Array.from({ length: Math.min(32, 256 - count) }, () => challenge('approval-protected')));
-        assert(batch.every(result => result.status === 200), 'Every challenge below capacity is issued');
+      // The first two challenges already occupy the cache. Fill the remaining entries one at a time.
+      const started = performance.now();
+      for (let count = 2; count < 256; count++) {
+        assert.equal((await challenge('approval-protected')).status, 200, 'Every challenge below capacity is issued');
       }
-      assert(Date.now() - started < 30000, 'The capacity batch stayed within half of the challenge lifetime');
+      assert(performance.now() - started < 30000, 'precondition: cache fill must finish within half of the 60 s challenge lifetime');
       const full = await challenge('approval-protected');
       record('W2H/approval-capacity', full);
       assert.deepEqual(response(full, 429), { ok: false, code: 'APPROVAL_CAPACITY' });

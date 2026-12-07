@@ -81,12 +81,26 @@ export function errorCodes(error) {
   return visit(error);
 }
 
-export function noteRequestFailure(suite, error, phase, child, stderr) {
+export function beginCaseRequest() {
+  const scope = currentCase.getStore();
+  if (!scope || scope.finished) return;
+  scope.requestsInFlight++;
+  return () => {
+    scope.requestsInFlight--;
+    scope.requestsCompleted++;
+  };
+}
+
+export function noteRequestFailure(suite, error, phase, child, stderr, tracked) {
   const scope = currentCase.getStore();
   if (!scope || scope.finished) return;
   const { exitCode = null, signalCode = null } = child ?? {};
+  const otherRequestsInFlight = scope.requestsInFlight - Number(Boolean(tracked));
   scope.requests.push({
     phase, error: errorCodes(error),
+    hadOtherRequestsInFlight: otherRequestsInFlight > 0,
+    otherRequestsInFlight,
+    completedRequestsBefore: scope.requestsCompleted,
     daemon: { exited: child?.exited ?? (exitCode !== null || signalCode !== null), exitCode, signal: signalCode },
     stderrTail: stderr === null ? null : suite.scrubText(String(stderr)).slice(-4096),
   });
@@ -149,6 +163,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
   const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [],
+    requestsInFlight: 0, requestsCompleted: 0,
     clockMisses: [], bracketedAssertions: 0, finished: false };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {
