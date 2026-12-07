@@ -136,7 +136,15 @@ The controls below are derived from the first Windows run and the tag source. Th
 
 The first Windows run stopped CT-W5B-007/008 at the fixture's POSIX mode check. Their existing Windows expectation remains a source-derived broker configuration refusal (I1-BROKER-1 through I1-BROKER-11, all NB). The harness now checks the actual owner and DACL of the confined regular key file before allowing the command.
 
-No Windows cell was removed. The failing cases' inventory rows contain no Windows NC cell. The two Windows runs show zero tracked children remaining after teardown. No handle snapshot survived, so the resource that prevented shutdown remains unidentified. The new ten-second deadline reports handle, request and resource kinds and counts, independent of the fixture child counts.
+No Windows cell was removed. The failing cases' inventory rows contain no Windows NC cell.
+
+### Second Windows run
+
+- CT-W3H-007 first reported `getaddrinfo ENOTFOUND 127.1` on stderr. In the second run the reserved port remained vacant during inspection, and the process exited, but the harness refused the listening banner before preserving the child's streams. Express 5.3.0 `lib/application.js:598–605` calls the listener callback on an error. The tag's callback at `daemon.js:2171–2176` ignores the error and prints the requested host and fallback port. The error handler at `daemon.js:2588–2606` clears the state claim and rethrows a resolver error. The negative case now captures the banner and stderr and continues to require port vacancy and an absent state claim after exit.
+- The watchdog reported five pipe handles and one message port on every run, with zero remaining scoped children. The Windows node-pty backend owns input and output sockets and a Conout worker. The natural-exit path can close output while leaving input and the worker allocated. Teardown now destroys the two sockets and awaits worker exit on each owned harness PTY, including a naturally exited handoff CLI. The first handle report had no per-object ownership, so the complete attribution remains for a rerun. The watchdog keeps its ten-second limit.
+- The macOS listener check reports parsed status for both tools, TCP listener counts by protocol and address class, and the matching process's descriptor count. Its two tools take separate snapshots. A socket can disappear or be replaced between them, or one tool can omit a row. The daemon reported alive in the flaky run, which does not prove what happened to the listener. Each check still requires both positive proofs, with no retry.
+- CT-W2C-025 and CT-W2C-026 observed Windows exit code 1 with no signal in all four first signal arms. The tag uses `taskkill /T /F` for both signal labels (`src/lifecycle.js:103–115`, `src/win-kill-process.js:25–43)). The test pins that exit tuple and keeps asserting the tag's reported operation and record removal.
+- CT-W3H-022 retains the legacy forwarded receipt and checks the strict daemon boot refusal before the strict receipt and broker arms. The strict authority file is valid and confined, and the failure matches `src/principal/authority-file.js:13–26`.
 
 ## Hunks in files owned by others
 

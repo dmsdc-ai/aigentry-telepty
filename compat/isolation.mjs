@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
-  native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
+  closeWindowsCliPtyHandles, native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
   strictOperator } from './strict-cli.mjs';
 
@@ -247,14 +247,20 @@ async function withCleanup(action, cleanup) {
   }
 }
 
-export async function usingStrict(suite, grants, action, { deliveryTimeoutMs } = {}) {
+export async function usingStrict(suite, grants, action, { deliveryTimeoutMs, windowsRefusal } = {}) {
   let operator, challenge;
-  await using(suite, { strictCli: true, strictDeliveryTimeoutMs: deliveryTimeoutMs, preparePrincipal({ state }) {
+  function preparePrincipal({ state }) {
     operator = strictOperator(state, suite.registerSecret, grants);
     return { trustFile: operator.trustFile,
       observeChallenge: result => { challenge = suite.registerSecret(result.json().challenge); },
       signMeta: value => operator.assertion(value, '/api/meta', 'daemon.inspect') };
-  } }, async daemon => {
+  }
+  if (windows && windowsRefusal) {
+    await assertWindowsBootRefusal(suite, windowsRefusal.capture, windowsRefusal.label,
+      'windows-strict-authority', { preparePrincipal });
+    return;
+  }
+  await using(suite, { strictCli: true, strictDeliveryTimeoutMs: deliveryTimeoutMs, preparePrincipal }, async daemon => {
     const origin = 'http://' + loopback + ':' + daemon.port;
     const client = operator.writeClient(origin);
     const request = (route, action, { body, epoch, bearer } = {}) => daemon.request(route, {
@@ -330,10 +336,12 @@ export async function usingCliPty(suite, daemon, args, use) {
   const data = pty.onData(chunk => { stdout += chunk.slice(0, 65536 - stdout.length); });
   const ended = pty.onExit(event => { exit = event; });
   const stopPty = ownCaseResource(async () => {
-    if (!exit) {
-      await withCleanup(() => killCliPty(pty),
-        () => until(() => exit, 'case-owned CLI PTY to exit', 5000));
-    }
+    await withCleanup(async () => {
+      if (!exit) {
+        await withCleanup(() => killCliPty(pty),
+          () => until(() => exit, 'case-owned CLI PTY to exit', 5000));
+      }
+    }, () => windows ? closeWindowsCliPtyHandles(pty) : undefined);
     owner.ptys.delete(stopPty);
     await withCleanup(() => data.dispose(), () => ended.dispose());
   }, () => !exit);
@@ -627,7 +635,13 @@ export async function assertWindowsBootRefusal(suite, capture, label, scenario, 
   capture(label, result);
   assert.equal(result.rc, 1);
   assert.equal(result.signal, null);
-  assert.equal(String(result.stdout), '');
+  if (scenario === 'windows-legacy-host') {
+    // Express app.listen calls its callback on error. daemon.js:2171–2176 prints the banner anyway.
+    assert.equal(String(result.stdout).split(/\r?\n/).filter(line => line.includes('daemon listening on')).join('\n'),
+      '🚀 aigentry-telepty daemon listening on http://127.1:' + result.requestedPort);
+  } else {
+    assert.equal(String(result.stdout), '');
+  }
   const lines = String(result.stderr).split(/\r?\n/).map(line => line.trim());
   // Derived from the first Windows run and the tag source.
   const expected = scenario === 'windows-client-profiles'
@@ -774,7 +788,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     assert.equal(run.signalErrors.length, 0, 'Fixture daemon signal delivery failed');
     const pid = windows ? liveWindowsChildPid(run) : run.child.pid;
     if (!windows) assert.equal(startTick(pid), tick, 'Daemon PID start time changed');
-    assert(ownsListener(pid, port, { singleIPv4: launcher === 'legacy-host' }), 'Fixture child does not own the listener');
+    let observation;
+    assert(ownsListener(pid, port, { singleIPv4: launcher === 'legacy-host', onMacObservation: value => { observation = value; } }),
+      observation ? 'Fixture child does not own the listener | ' + JSON.stringify(observation)
+        : 'Fixture child does not own the listener');
   }
   function diagnoseRequest(error, phase) {
     noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0));
@@ -793,6 +810,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       response = await fetch(target, {
         method, redirect: 'error', signal: requestSignal(12000),
         headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
+          ...(windows && phase === 'http-identity' ? { connection: 'close' } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -1456,10 +1474,12 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         assert(!result.error, 'Negative boot child failed to spawn');
         assert(!run.overflow, 'Negative boot daemon output exceeded 8 MiB');
         assert.equal(run.signalErrors.length, 0, 'Negative boot daemon signal delivery failed');
-        assert(!run.stdout.includes('daemon listening on'), 'Negative boot daemon announced a listener');
+        if (negativeBoot !== 'windows-legacy-host') {
+          assert(!run.stdout.includes('daemon listening on'), 'Negative boot daemon announced a listener');
+        }
         assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Negative boot daemon published a state claim');
         await close();
-        return { ...result, stdout: suite.scrubBytes(run.stdout), stderr: suite.scrubBytes(run.stderr) };
+        return { ...result, requestedPort, stdout: suite.scrubBytes(run.stdout), stderr: suite.scrubBytes(run.stderr) };
       }
       port = await until(() => {
         assert(!run.overflow, 'Fixture daemon output exceeded 8 MiB');

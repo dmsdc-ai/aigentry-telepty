@@ -159,7 +159,7 @@ async function usingSignalChild(suite, run, { ignoreTerm = false, stopBeforeDaem
       const exited = async (signal, observe) => {
         await until(() => child.exitCode !== null || child.signalCode !== null, 'owned signal child exit');
         if (windows) observe?.({ exitCode: child.exitCode, signal: child.signalCode, expectedSignal: signal });
-        assert.deepEqual([child.exitCode, child.signalCode], [null, signal], 'Owned child exit status');
+        assert.deepEqual([child.exitCode, child.signalCode], windows ? [1, null] : [null, signal], 'Owned child exit status');
       };
       try {
         await run(daemon, { pid, alive, exited });
@@ -535,6 +535,9 @@ export const casesW2C = {
     await using(suite, async peer => {
       const sid = 'screen-child';
       const colored = '\x1b[31malpha\x1b[0m';
+      const rawColored = windows
+        ? '\x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[31m\x1b[Halpha' +
+          `\x1b]0;${process.execPath}\x07\x1b[?25h` : colored;
       const marker = path.join(peer.home, 'screen-advance');
       const rollover = path.join(peer.home, 'screen-rollover');
       const script = 'const fs = require("node:fs"); const [marker, rollover] = process.argv.slice(1); let advanced = false; '
@@ -549,7 +552,7 @@ export const casesW2C = {
       try {
         await until(async () => {
           lastScreen = await peer.request(pathFor(sid, '/screen?raw=1'));
-          return body(lastScreen).screen === colored;
+          return body(lastScreen).screen === rawColored;
         }, 'screen fixture to finish writing ANSI bytes');
       } catch (error) {
         if (windows && lastScreen) capture('w2c/screen/windows-last-raw', {
@@ -562,7 +565,7 @@ export const casesW2C = {
         const cli = (label, args, rc, err) => command(local, capture, `w2c/screen/${label}`,
           ['read-screen', `${sid}@screenpeer`, ...args], rc, err);
         assert.equal(await cli('plain', []), 'alpha\n');
-        assert.equal(await cli('raw', ['--raw']), `${colored}\n`);
+        assert.equal(await cli('raw', ['--raw']), `${rawColored}\n`);
         const first = parseJson(await cli('snapshot', ['--json', '--max-bytes', '3']));
         assert.match(first.session_instance, uuid);
         const snapshot = { session_id: sid, session_instance: first.session_instance, cursor: `${first.session_instance}:1`,
@@ -1069,8 +1072,13 @@ export const casesW2C = {
         }
       }, { sharedToken: owner.token });
       await usingCliPty(suite, owner, ['attach'], async terminal => {
-        await until(() => terminal.stdout.includes('Select a session number to attach: '), 'attach picker prompt');
-        if (windows) capture('w2c/attach/windows-picker-prompt', { stdout: terminal.stdout, stderr: '', rc: null, running: true });
+        try {
+          await until(() => terminal.stdout.includes('Select a session number to attach: '), 'attach picker prompt');
+        } finally {
+          if (windows) capture('w2c/attach/windows-picker-prompt', {
+            stdout: terminal.stdout, stderr: '', rc: terminal.exit?.exitCode ?? null, running: !terminal.exit,
+          });
+        }
         assert(terminal.stdout.includes(`  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - ${fixtureTool('/bin/cat')}`), 'Picker row');
         terminal.pty.write('1\r');
         const title = `\x1b]0;⚡ telepty :: ${sid}\x07\x1b[32mEntered room '${sid}'.\x1b[0m\r\n\r\n`;
@@ -1374,8 +1382,9 @@ export const casesW2C = {
           assert.equal(body(await daemon.request(pathFor(sid))).ownerPid, target.pid);
         }
         target.alive();
+        const escalated = !windows && label === 'escalated';
         assert.equal(await command(daemon, capture, `w2c/kill/${label}`, ['kill', sid, ...args]),
-          `✅ Session '\x1b[36m${sid}\x1b[0m' killed${label === 'escalated' ? ' (escalated)' : ''}.\n`);
+          `✅ Session '\x1b[36m${sid}\x1b[0m' killed${escalated ? ' (escalated)' : ''}.\n`);
         await target.exited(signal, result => capture(`w2c/kill/${label}-windows-exit`, {
           bytes: Buffer.from(JSON.stringify(result)),
         }));
@@ -1383,7 +1392,7 @@ export const casesW2C = {
         const event = await until(() => bus.frames.find(frame => frame.type === 'session_closed' && frame.session_id === sid),
           `${label} kill lifecycle event`);
         assert.deepEqual([event.reason, event.force, event.pid, event.signal, event.escalated, event.source],
-          ['manual', label === 'force', target.pid, label === 'force' ? 'SIGKILL' : 'SIGTERM', label === 'escalated', 'cli']);
+          ['manual', label === 'force', target.pid, label === 'force' ? 'SIGKILL' : 'SIGTERM', escalated, 'cli']);
       }, { ignoreTerm: label === 'escalated' });
     }
     await usingSignalChild(suite, async (daemon, target) => {

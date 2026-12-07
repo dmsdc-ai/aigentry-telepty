@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import { isIP } from 'node:net';
+import { isIP, Socket } from 'node:net';
+import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
 import { caseCommandTimeout } from './case-scope.mjs';
@@ -207,19 +208,50 @@ export function startTick(pid) {
   return start;
 }
 
-export function ownsListener(pid, port, { singleIPv4 = false } = {}) {
+export function ownsListener(pid, port, { singleIPv4 = false, onMacObservation } = {}) {
   if (!native) return linuxOwnsListener(pid, port, singleIPv4);
   if (windows) {
     const rows = winListeners(port);
     return rows.length === 1 && rows[0].address === '127.0.0.1' && rows[0].owner === pid;
   }
-  const [endpoint, ...others] = macListeners(port);
-  if (others.length || endpoint?.protocol !== 'tcp4' || endpoint.address !== '127.0.0.1') return false;
   assert(Number.isSafeInteger(pid) && pid > 0, 'Invalid listener owner PID');
-  const records = macCommand('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid),
-    '-iTCP:' + port, '-sTCP:LISTEN', '-Fpn']).trim().split('\n');
-  return records.length === 3 && records[0] === 'p' + pid && /^f\d+$/.test(records[1]) &&
-    records[2] === 'n127.0.0.1:' + port;
+  const observation = { netstat: { parsed: false, rows: {} }, lsof: { parsed: false, descriptors: 0 } };
+  let endpoints, records;
+  try {
+    endpoints = macListeners(port);
+    observation.netstat.parsed = true;
+    for (const { protocol, address } of endpoints) {
+      const addressClass = address === '127.0.0.1' ? 'ipv4-loopback' : address === '::1' ? 'ipv6-loopback'
+        : ['*', '0.0.0.0', '::'].includes(address) ? 'wildcard' : 'other';
+      const kind = protocol + '/' + addressClass;
+      observation.netstat.rows[kind] = (observation.netstat.rows[kind] ?? 0) + 1;
+    }
+  } catch {
+    // An unparsed or failed table cannot prove ownership.
+  }
+  try {
+    const output = macCommand('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid),
+      '-iTCP:' + port, '-sTCP:LISTEN', '-Fpn']).trim();
+    records = output ? output.split('\n') : [];
+    if (records[0] === 'p' + pid) {
+      observation.lsof.descriptors = records.filter(record => /^f\d+$/.test(record)).length;
+    }
+    observation.lsof.parsed = records.length === 0 || (records[0] === 'p' + pid &&
+      records.length === 1 + 2 * observation.lsof.descriptors &&
+      records.slice(1).every((record, i) => i % 2 ? /^n\S+$/.test(record) : /^f\d+$/.test(record)));
+  } catch {
+    // A failed lsof invocation cannot prove ownership, including a no-match exit.
+  }
+  onMacObservation?.(observation);
+  const endpoint = endpoints?.[0];
+  const owned = observation.netstat.parsed && observation.lsof.parsed && endpoints.length === 1 &&
+    endpoint.protocol === 'tcp4' && endpoint.address === '127.0.0.1' &&
+    records.length === 3 && records[2] === 'n127.0.0.1:' + port;
+  const expectedEndpoint = endpoints?.length === 1 && endpoint.protocol === 'tcp4' && endpoint.address === '127.0.0.1';
+  if (!owned && !onMacObservation && (!observation.netstat.parsed || (expectedEndpoint && !observation.lsof.parsed))) {
+    throw new Error('Could not prove macOS listener ownership | ' + JSON.stringify(observation));
+  }
+  return owned;
 }
 
 export function bridgeCommand(pid) {
@@ -267,6 +299,20 @@ export function assertBridgeCommand(bytes, args) {
 export function killCliPty(pty) {
   if (windows) pty.kill();
   else pty.kill('SIGKILL');
+}
+
+// The locked Windows node-pty backend owns these pipes and a Conout worker.
+// Its natural-exit path closes output, while the console kill path disposes the worker.
+export async function closeWindowsCliPtyHandles(pty) {
+  const agent = pty._agent;
+  const worker = agent?._conoutSocketWorker?._worker;
+  assert(agent?.inSocket instanceof Socket && agent.outSocket instanceof Socket &&
+    worker instanceof Worker, 'Unrecognized Windows CLI PTY resources');
+  agent.inSocket.destroy();
+  agent.outSocket.destroy();
+  await worker.terminate();
+  assert(agent.inSocket.destroyed && agent.outSocket.destroyed && worker.threadId === -1,
+    'Windows CLI PTY resources survived disposal');
 }
 
 export function removeFixtureTree(root) {

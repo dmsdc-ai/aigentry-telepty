@@ -451,10 +451,11 @@ export const casesB = {
           const snapshot = 'PID PPID COMMAND\n' + pid + ' ' + process.pid + ' ' + words.join(' ') + '\n';
           capture('I2-24/' + verb + '-ps-input', { bytes: Buffer.from(snapshot), transport: 'process-table' }, 'constructed');
           assert.equal(w0.platformPid(snapshot, id), String(pid));
-          assert(w0.bridgeProcess(words, id));
+          // The bound auditor only recognizes the interpreter basenames node and nodejs.
+          assert.equal(w0.bridgeProcess(words, id), !windows);
           const versioned = verb === 'allow-create-v1';
           assert.deepEqual(w0.cleanupProcess(snapshot, id), {
-            view: versioned ? 'known-versioned' : 'known-no-versioned',
+            view: versioned && !windows ? 'known-versioned' : 'known-no-versioned',
             signals: versioned ? [] : [['-TERM', String(pid)]],
           });
           assert.equal(w0.platformPid(snapshot, id + '-suffix'), '');

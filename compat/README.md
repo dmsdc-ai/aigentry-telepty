@@ -68,6 +68,8 @@ The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and 
 
 Baseline, cross and lifecycle compare case IDs, runtime cells and results across their two runs. All class-H jobs use the shared fetch script to verify 34 public consumer files by full commit SHA and file hash. The class-D containers run offline with their lock-pinned local npm registry.
 
+The temporary soak job runs six fresh class-H repetitions on Linux and macOS for each Node version. It uploads the six result files, reports every case and runtime cell with a missing, duplicate or differing result, and fails on any difference or unsuccessful repetition. Linux allows 45 minutes (6 × 5 plus 15 for setup and variance). macOS allows 51 minutes (6 × 6 plus 15).
+
 The CI artifact includes the subject tarball, tag commit and digest, and JSONL with case IDs, inventory rows, runtime, and dispositions. The wire directory keeps CLI streams and exit status in separate files, HTTP bodies with status, WebSocket frames, and labelled constructed inputs. Before writing evidence or printing failure details, the runner replaces registered credentials with `<redacted>` and scratch root prefixes with `<scratch>`. Other bytes, including ANSI and OSC, are preserved. Assertions and consumer replays use the original in-memory values.
 
 The former scrubber rebuilt a regex from every registered literal as the registry grew. On macOS with Node 20 this stalled the harness between requests long enough for later requests to hit closed connections. The CI self-check compares the byte trie's output with the former matcher and checks for leaked fixture literals.

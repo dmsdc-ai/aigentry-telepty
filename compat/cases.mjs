@@ -228,15 +228,32 @@ export const cases = {
           env.TELEPTY_TRACKED_INJECTIONS_PATH = path.join(blocker, 'ledger');
         }
       } }, async daemon => {
-        await wrap(daemon, 'tracking-refusal');
-        const result = await daemon.cli(['inject', '--from', 'orchestrator', 'tracking-refusal', 'compat-must-not-arrive']);
-        capture('WX-5/' + code, result);
-        assert.equal(check(result, 1), '');
-        assert.equal(text(result.stderr), '❌ [' + code + '] ' + message + '\n');
-        const screen = await daemon.cli(['read-screen', 'tracking-refusal', '--lines', '30']);
-        capture('consumer/no-receiver-output-' + label, screen);
-        assert(!check(screen).includes('compat-must-not-arrive'), 'Tracking refusal still delivered text');
-        observeSend('tracking-' + label, result, 'refused_definite');
+        // Let the Windows PTY child release its cwd before the fixture stops its wrapper.
+        const marker = path.join(daemon.cwd, 'release-tracking-witness');
+        const witness = ['--', process.execPath, '-e',
+          'const fs = require("node:fs"); process.stdin.on("data", bytes => process.stdout.write(bytes)); ' +
+          'process.stdout.write("compat-tracking-ready\\n"); ' +
+          'const timer = setInterval(() => { if (fs.existsSync(process.argv[1])) process.exit(0); }, 50); ' +
+          'setTimeout(() => { clearInterval(timer); process.exit(1); }, 60000).unref();',
+          marker];
+        const wrapped = windows ? await wrap(daemon, 'tracking-refusal', 'allow', witness) : await wrap(daemon, 'tracking-refusal');
+        try {
+          if (windows) await screenContains(daemon, 'tracking-refusal', 'compat-tracking-ready');
+          const result = await daemon.cli(['inject', '--from', 'orchestrator', 'tracking-refusal', 'compat-must-not-arrive']);
+          capture('WX-5/' + code, result);
+          assert.equal(check(result, 1), '');
+          assert.equal(text(result.stderr), '❌ [' + code + '] ' + message + '\n');
+          const screen = await daemon.cli(['read-screen', 'tracking-refusal', '--lines', '30']);
+          capture('consumer/no-receiver-output-' + label, screen);
+          assert(!check(screen).includes('compat-must-not-arrive'), 'Tracking refusal still delivered text');
+          observeSend('tracking-' + label, result, 'refused_definite');
+        } finally {
+          if (windows) {
+            fs.writeFileSync(marker, '', { flag: 'wx' });
+            await until(() => wrapped.closed, 'Windows tracking witness and wrapper to close');
+            assert.deepEqual(await wrapped.done, { rc: 0, signal: null });
+          }
+        }
       });
     }
     await using(suite, { prepare({ env }) { env.TELEPTY_SUBMIT_QUEUE_TIMEOUT_MS = '1'; } }, async daemon => {

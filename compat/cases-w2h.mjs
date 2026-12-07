@@ -694,12 +694,22 @@ export const casesW2H = {
       // the liveness check. No other process is created between the kill and the observed end; the daemon that
       // holds the kill timer is stopped before the case returns; cleanup never uses the kill route.
       await settle(async () => {
-        response(await post(daemon, `${api}/spawn`, { session_id: 'kill-pty', command: fixtureTool('/bin/sh'), args: selfExiting(), cwd: daemon.cwd }), 201);
+        const args = selfExiting(windowsHost ? "printf 'compat-kill-ready\\n'; " : '');
+        response(await post(daemon, `${api}/spawn`, { session_id: 'kill-pty', command: fixtureTool('/bin/sh'), args, cwd: daemon.cwd }), 201);
         const ptyPid = response(await daemon.request(session('kill-pty'))).ptyPid;
         assert(Number.isSafeInteger(ptyPid) && ptyPid > 0, 'Spawned session publishes its PTY pid');
+        if (windowsHost) {
+          await until(async () => (await screenLines(daemon, 'kill-pty')).includes('compat-kill-ready'),
+            'Windows kill fixture to enter its marker wait');
+          assert.equal(response(await daemon.request(session('kill-pty'))).ptyPid, ptyPid);
+        }
         const ptyKill = await kill('kill-pty', { timeout: 2 });
         record('W2H/kill-pty', ptyKill, 'projected', ['success', 'session_id', 'status', 'reason', 'force', 'timeout_ms']);
         const ptyBody = response(ptyKill);
+        if (windowsHost) {
+          record('W2H/windows-kill-outcome', { status: ptyKill.status, value: ptyBody.kill }, 'projected',
+            ['signaled', 'signal', 'escalated', 'reason']);
+        }
         assert(ptyBody.kill.pid === ptyPid, 'The kill signalled the published PTY pid');
         assert.deepEqual({ ...ptyBody, kill: omit(ptyBody.kill, ['pid']) }, { success: true, session_id: 'kill-pty', status: 'closed',
           reason: 'manual', force: false, timeout_ms: 2000, kill: { signaled: true, signal: 'SIGTERM', escalated: false, reason: null } });
@@ -2107,8 +2117,10 @@ export const casesW2H = {
       // The first Windows run on both Node versions includes 40 ConPTY startup rows.
       assert.deepEqual(plain, { session_id: 'screen-out', screen: 'compat-l1\ncompat-l2',
         lines: windowsHost ? 10 : 3, total_lines: windowsHost ? 42 : 3, raw: false });
+      const raw = windowsHost ? `\x1b[H\x1b]0;${fixtureTool('/bin/sh')}\x07\x1b[?25hcompat-l1\r\ncompat-l2`
+        : 'compat-l1\r\ncompat-l2';
       assert.deepEqual(response(await screen('screen-out', '?lines=10&raw=true')),
-        { session_id: 'screen-out', screen: 'compat-l1\r\ncompat-l2', lines: 3, total_lines: 3, raw: true });
+        { session_id: 'screen-out', screen: raw, lines: windowsHost ? 10 : 3, total_lines: windowsHost ? 42 : 3, raw: true });
       const first = response(await screen('screen-out', '?json=1&lines=10'));
       format(first.session_instance, uuidRe, 'session_instance');
       assert.deepEqual(first, { session_id: 'screen-out', session_instance: first.session_instance, cursor: `${first.session_instance}:1`,

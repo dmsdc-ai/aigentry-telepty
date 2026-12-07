@@ -149,6 +149,91 @@ jobs:
           name: compat-0.11.4-${{ matrix.os }}-node-${{ matrix.node }}
           path: ${{ runner.temp }}/telepty-evidence
 
+  soak:
+    name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min. Allow 15 min for setup and variance.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 51 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: ['20', '26.13.0']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Prepare pristine tag and dependencies on Linux
+        if: runner.os == 'Linux'
+        run: |
+          test "$(git rev-parse 'v0.11.4^{commit}')" = 60c5a8be669127977acd74bd1dea618d37882fce
+          git diff --exit-code v0.11.4 -- . ':!compat' ':!.github/workflows/compat.yml'
+          mkdir -p "$RUNNER_TEMP/telepty-input" "$RUNNER_TEMP/telepty-evidence"
+          git archive v0.11.4 > "$RUNNER_TEMP/telepty-input/tag.tar"
+          docker build --build-arg NODE_VERSION=${{ matrix.node }} -f compat/Dockerfile -t telepty-compat .
+      - name: Prepare pristine tag and dependencies on macOS
+        if: runner.os == 'macOS'
+        run: sh compat/prepare-native.sh
+      - name: Fetch pinned public consumer files
+        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
+      - name: Run and compare six independent class-H repetitions
+        shell: bash
+        env:
+          COMPAT_NATIVE_RUNNER: hosted-disposable
+        run: |
+          evidence="$RUNNER_TEMP/telepty-evidence"
+          input="$RUNNER_TEMP/telepty-input"
+          results="$RUNNER_TEMP/telepty-soak-results"
+          mkdir "$results"
+          status=0
+          for n in 1 2 3 4 5 6; do
+            output="$evidence/$n"
+            mkdir "$output"
+            if [ "$RUNNER_OS" = Linux ]; then
+              docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+                --read-only --tmpfs /tmp:rw,exec,mode=1777 \
+                --env TELEPTY_COMPAT_REQUIRE_CONSUMER=1 \
+                --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/worktree,readonly" \
+                --mount "type=bind,src=$input,dst=/input,readonly" \
+                --mount "type=bind,src=$RUNNER_TEMP/telepty-consumer,dst=/consumer,readonly" \
+                --mount "type=bind,src=$output,dst=/evidence" \
+                telepty-compat /bin/sh /worktree/compat/container.sh || status=1
+            else
+              node compat/run.mjs "$evidence/subject.tgz" "$(cat "$input/subject.sha256")" \
+                "$input/dependencies/node_modules" "$output/run" "$RUNNER_TEMP/telepty-consumer" || status=1
+            fi
+            raw="$output/run/results.jsonl"
+            if [ -s "$raw" ]; then
+              cp "$raw" "$results/$n-results.jsonl"
+              jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
+                "$raw" > "$results/$n-sorted.json"
+            else
+              printf 'Soak repetition %s produced no results\n' "$n" >&2
+              printf '[]\n' > "$results/$n-sorted.json"
+              status=1
+            fi
+          done
+          jq -s '
+            to_entries | map(.key as $run | .value[] | . + {run: ($run + 1)}) |
+            group_by([.test, .runtime_cell]) |
+            map(select(length != 6 or (map(.run) | unique | length) != 6 or
+              (map({rows, result}) | unique | length) != 1) |
+              {test: .[0].test, runtime_cell: .[0].runtime_cell, observations: map({run,rows,result})})
+          ' "$results/"*-sorted.json > "$results/differences.json"
+          jq -c '.[]' "$results/differences.json"
+          jq -e 'length == 0' "$results/differences.json" >/dev/null || status=1
+          exit "$status"
+      - name: Keep six soak results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-0.11.4-soak-${{ matrix.os }}-node-${{ matrix.node }}
+          path: ${{ runner.temp }}/telepty-soak-results
+
   lifecycle:
     runs-on: ubuntu-latest
     timeout-minutes: 110

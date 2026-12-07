@@ -132,7 +132,7 @@ export async function measureStrictEffects(suite, capture, prefix, observations 
       capture(prefix + '/observer', { stdout: Buffer.from(line({ ...frame, expires_at: '<deadline>' })),
         stderr: observer.stderr, rc: null, running: true });
     }
-  });
+  }, { windowsRefusal: { capture, label: prefix + '/windows-strict-boot' } });
 }
 
 export async function measureHandoff(suite, capture, prefix, settle = false) {
@@ -566,5 +566,5 @@ export async function measureBroker(suite, capture, prefix, arm) {
       capture(prefix + '/broadcast/receipt', result);
     }
     assert.deepEqual(await mailboxPayloads(operator), messages);
-  });
+  }, { windowsRefusal: { capture, label: prefix + '/windows-strict-boot' } });
 }

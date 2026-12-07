@@ -50,6 +50,9 @@ const brokerSuffixes = {
 export const strictCliCommands = ['client-profile', 'approval-challenge', 'broker-v1', 'relay-node-v1',
   ...Object.keys(principalSuffixes), ...Object.keys(brokerSuffixes)];
 const bare = value => typeof value === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/.test(value);
+// v0.11.4 src/session-store/session-credentials.js:60 encodes 16 bytes as base64url.
+const issuedEpoch = value => typeof value === 'string' && /^[A-Za-z0-9_-]{22}$/.test(value);
+const idempotencyKey = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(value);
 const exact = (args, shape) => args.length === shape.length &&
   shape.every((word, i) => word === null ? typeof args[i] === 'string' && args[i].length > 0 : args[i] === word);
 const strictTarget = 'w5a-target';
@@ -224,7 +227,7 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
     const shape = ['--config', null, '--session', null, '--epoch', null, ...principalSuffixes[command]];
     const complete = exact(args, shape);
     assert(complete || exact(args, shape.slice(0, -1)));
-    assert(bare(args[3]) && (!args[5] || bare(args[5])));
+    assert(bare(args[3]) && (args[5] === undefined || issuedEpoch(args[5]) || (!strict && args[5] === 'fixture-epoch')));
     if (strict) {
       assert(complete, 'Strict fixture requires a complete command');
       assert.equal(args[3], strictTarget);
@@ -239,7 +242,7 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
         if (command === 'principal-bus-v1') assert.equal(request.effect, 'routed_turn');
       }
     }
-    if (complete && args.includes('--key')) assert(bare(args.at(-1)));
+    if (complete && args.includes('--key')) assert(idempotencyKey(args.at(-1)));
   }
 
   if (command === 'broker-v1' || command === 'relay-node-v1') {
@@ -282,22 +285,27 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
           assert.deepEqual(Object.keys(request).sort(), ['idempotency_key', 'no_enter', 'prompt', 'targets']);
           assert.equal(request.targets.length, 1);
           const [target] = request.targets;
-          assert(bare(target.expected_epoch));
+          assert(issuedEpoch(target.expected_epoch));
           assert.deepEqual(target, { node: 'fixture-node', session: strictTarget, expected_epoch: target.expected_epoch });
         } else assert.deepEqual(request, {});
       } else if (Object.keys(request).length !== 0) {
         assert.equal(request.target_node, 'fixture-node');
         assert.equal(request.return_session, 'w5a-target');
-        if (strict) assert(bare(request.expected_epoch));
+        if (strict) assert(issuedEpoch(request.expected_epoch));
         assert.deepEqual(Object.keys(request).sort(),
           ['expected_epoch', 'idempotency_key', 'no_enter', 'prompt', 'return_session', 'target_node']);
       }
     }
-    if (command !== 'broker-broadcast-v1') assert(bare(tail[0]));
+    if (command === 'broker-receipt-v1' || command === 'broker-broadcast-receipt-v1') {
+      assert(idempotencyKey(tail[0]) || (!strict && tail[0] === 'fixture-key'));
+    } else if (command !== 'broker-broadcast-v1') {
+      assert(bare(tail[0]));
+    }
     if (command === 'broker-discover-v1' || command === 'broker-inject-v1') assert.equal(tail[0], 'fixture-node');
     if (command === 'broker-inject-v1') {
       assert.equal(tail[1], 'w5a-target');
-      assert(bare(tail[2]) && bare(tail[3]));
+      assert(issuedEpoch(tail[2]) || (!strict && tail[2] === 'fixture-epoch'));
+      assert(idempotencyKey(tail[3]));
     }
     // The checked empty configuration refuses at the missing private_key_path.
     if (Object.keys(config).length === 0) return;
