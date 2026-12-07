@@ -185,7 +185,8 @@ async function strict(suite, capture, id, grants, action, prepare) {
       assert.equal(issued.credential_generation, 1);
       assert.deepEqual(issued.owningPrincipal, { id: signer.id, source: 'ed25519', audience });
       assert.match(issued.session_epoch, /^[A-Za-z0-9_-]{22}$/);
-      assert.match(issued.session_token, new RegExp('^' + issued.session_epoch + '\\.[A-Za-z0-9_-]{43}$'));
+      assert.equal(issued.session_token.slice(0, issued.session_epoch.length + 1), issued.session_epoch + '.');
+      assert.match(issued.session_token.slice(issued.session_epoch.length + 1), /^[A-Za-z0-9_-]{43}$/);
       return issued;
     };
     await action({ daemon, signed, socketProof, httpProof, create });
@@ -341,7 +342,8 @@ const cases = {
       const issued = received(suite, responseJson(registration, 201, 'profile/inbox-created'),
         'session_token', 'session_nonce', 'session_epoch');
       assert.match(issued.session_epoch, /^[A-Za-z0-9_-]{22}$/);
-      assert.match(issued.session_token, new RegExp('^' + issued.session_epoch + '\\.[A-Za-z0-9_-]{43}$'));
+      assert.equal(issued.session_token.slice(0, issued.session_epoch.length + 1), issued.session_epoch + '.');
+      assert.match(issued.session_token.slice(issued.session_epoch.length + 1), /^[A-Za-z0-9_-]{43}$/);
       assert.match(issued.session_nonce, /^[A-Za-z0-9_-]{24}$/);
       check(capture, 'profile/inbox-created', registration, 201, {
         session_id: inbox, type: 'wrapped', command: 'wrapped', cwd: daemon.cwd, session_token: issued.session_token,

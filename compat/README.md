@@ -154,3 +154,16 @@ W0 names 113 Inventory 1 rows. The matrix records those rows and all 47 consumer
 - **Remaining W0.** The matrix marks the outstanding consumer replays and partial controls. These include native cmux events and viewport reads, alternative responder failures, additional pinned consumers, and the class-D install matrix. The ordinary-allow process scan is tracked separately under `CT-I2-24`. The macOS and Windows cells still require native runners. Candidate-only upgrade and one-way assertions are listed separately and do not contribute a tag-cell verdict.
 
 No repository scripts, installers, daemon, tests, or compatibility cases were executed while writing this package. Actual output, daemon startup and cleanup, native dependencies, the container recipe, CI jobs, baseline capture parity, and G2 stay unverified until execution in an isolated environment.
+
+## Static scan dispositions
+
+Snyk Code on `compat/` reports 19 findings that are kept on purpose. Each is inherent in pinning the tag's surface.
+
+| Rule | Count | Why it stays |
+|---|---:|---|
+| `HttpToHttps` | 7 | The tag's daemon speaks plain HTTP on `127.0.0.1`. The clients and the stand-in servers of the suite are loopback-only fixtures. |
+| `NonPqcEncryption` | 8 | The tag's principal protocol requires Ed25519 keys. Every key is generated inside the throwaway home. |
+| `InsecureHash` | 2 | SHA-1 is how Git names a blob. The cases compare against Git blob IDs. |
+| `PT` | 2 | `strict-fixture.mjs` reads a receipt whose ID was matched against `^[a-f0-9]{64}$` and joined under the fixture state directory. `registry.mjs` reads the lock file the lifecycle runner passes to it inside its container. |
+
+Regular expressions are never built from values a fixture returns: compare the fixed part as a string and test the rest with a constant pattern.

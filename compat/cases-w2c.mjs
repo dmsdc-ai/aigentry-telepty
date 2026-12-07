@@ -655,13 +655,13 @@ export const casesW2C = {
       assert.equal(report.schema_version, 1);
       assert.equal(report.read_only, true);
       const { elapsed_ms, observed_at, ...probe } = report.network_probe;
-      assert.match(observed_at, iso);
+      assert(typeof observed_at === 'string' && iso.test(observed_at), 'TCP probe observation time');
       assert(Number.isSafeInteger(elapsed_ms) && elapsed_ms >= 0, 'TCP probe elapsed time');
       assert.deepEqual(probe, { status: 'connected', phase: 'tcp_connect', reason: null, source: 'client_dns_and_tcp_connect',
         timeout_ms: 1000, freshness: 'fresh_probe', attempts: 1, dns_family: 4,
         agent_responsiveness: 'unknown', endpoint: { host, port: daemon.port } });
       const { observed_at: schedulerSample, ...scheduler } = report.layers.wrapped_process.scheduler_state;
-      assert.match(schedulerSample, iso);
+      assert(typeof schedulerSample === 'string' && iso.test(schedulerSample), 'scheduler observation time');
       assert.deepEqual(scheduler, process.platform === 'linux'
         ? { status: 'unknown', reason: 'pid_unavailable', source: 'linux_proc_stat' } : unsupported);
       assert.equal(report.messaging.completion_fact, null);
@@ -800,7 +800,7 @@ export const casesW2C = {
       const sid = 'txn-mailbox';
       await register(daemon, sid, { delivery_type: 'mailbox' });
       const delivery = await enqueue(daemon, sid, 'commit transaction control', { from: 'orchestrator' });
-      assert.match(delivery.inject_id, uuid);
+      assert(typeof delivery.inject_id === 'string' && uuid.test(delivery.inject_id), 'delivery inject id shape');
       const directory = path.join(daemon.home, '.config', 'aigentry-telepty', 'tracked-injections.json', 'segments');
       const matches = [];
       for (const name of fs.readdirSync(directory)) {

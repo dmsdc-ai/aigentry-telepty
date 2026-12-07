@@ -227,7 +227,8 @@ async function credentialChannel(suite, capture, label, value, tempVariable) {
       assert.equal(row.status, 200, 'wrapped credential session');
       const epoch = daemon.registerSecret(row.json().session_epoch);
       assert.match(epoch, /^[A-Za-z0-9_-]{22}$/, 'credential epoch shape');
-      assert.match(record.session_token, new RegExp('^' + epoch + '\\.[A-Za-z0-9_-]{43}$'), 'issued credential binding');
+      assert.equal(record.session_token.slice(0, epoch.length + 1), epoch + '.', 'issued credential binding');
+      assert.match(record.session_token.slice(epoch.length + 1), /^[A-Za-z0-9_-]{43}$/, 'issued credential binding');
       assert.match(record.wrapper_birth.boot_id, /^[a-f0-9-]{36}$/, 'credential boot identity');
       assert.match(record.wrapper_birth.start_ticks, /^\d+$/, 'credential start identity');
       assert.match(record.wrapper_instance, /^[a-f0-9]{32}$/, 'wrapper instance shape');
