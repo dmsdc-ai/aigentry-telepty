@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
+import { assertStampInWindow, checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { fixture, observeReadyBridge, sha256, until, usingCliPty } from './isolation.mjs';
 import { fixtureTool, windows } from './platform.mjs';
 
@@ -1439,6 +1439,7 @@ export const casesW2C = {
 
   async 'CT-W2C-026'({ suite, capture }) {
     const old = new Date(Date.now() - 90 * 60000).toISOString();
+    const oldMs = Date.parse(old);
     const dry = '✅ Dry run: no ghost sessions found.\n';
     await using(suite, async daemon => {
       const cli = (label, args, rc, err) => command(daemon, capture, `w2c/clean/${label}`, ['clean', ...args], rc, err);
@@ -1449,12 +1450,15 @@ export const casesW2C = {
       for (const [label, flags, sid, field] of [
         ['created', [], 'clean-created', 'createdAt'], ['idle', ['--idle'], 'clean-idle', 'lastActivityAt'],
       ]) {
-        const before = Math.floor((Date.now() - Date.parse(old)) / 60000);
+        const before = Date.now();
         const out = await cli(label, ['--dry-run', '--older-than', '1h', ...flags]);
-        const after = Math.floor((Date.now() - Date.parse(old)) / 60000);
+        const after = Date.now();
         const render = age => `  Would remove: \x1b[36m${sid}\x1b[0m (${field}, ${age}m old)\n`
           + '✅ Dry run: 1 session(s) would be removed.\n';
-        assert([render(before), render(after)].includes(out), `${label} dry run exact target and age`);
+        const age = Number(out.match(/, (\d+)m old\)/)?.[1]);
+        assert(out === render(age), `${label} dry run exact target and age format`);
+        assertStampInWindow('clean-' + label, age * 60000, before - oldMs, after - oldMs, 0,
+          `${label} dry run exact age`, { resolutionMs: 60000, endpointsOnly: true });
         assert.deepEqual(body(await daemon.request('/api/sessions')).map(row => row.id).sort(), ['clean-created', 'clean-idle']);
       }
       await register(daemon, 'clean-ghost');

@@ -153,8 +153,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/compat/1324-g2-public-surface'
     name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min, Windows 6 × 12 min. Plus 15 min.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 87 || matrix.os == 'macos-latest' && 51 || 45 }}
+    # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min, Windows 6 × 14.5 min. Plus 15 min.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 102 || matrix.os == 'macos-latest' && 51 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -225,6 +225,12 @@ jobs:
               cp "$raw" "$results/$n-results.jsonl"
               jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
                 "$raw" > "$results/$n-sorted.json"
+              if [ "$RUNNER_OS" = Windows ]; then
+                (
+                  cd "$output/run/wire/case-diagnostics" &&
+                  jq -c 'select(.clockAllowance) | {test: (input_filename | split("/") | .[-2]), clockAllowance}' CT-*/body
+                ) > "$results/$n-clock-allowances.jsonl" || status=1
+              fi
               failed=$(jq -r 'select(.result == "fail") | .test |
                 if test("^CT-[A-Z0-9-]+$") then . else error("Invalid failed case ID") end' "$raw")
               if [ -n "$failed" ]; then

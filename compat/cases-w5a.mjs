@@ -529,7 +529,7 @@ export const casesW5A = {
         secret(JSON.stringify(body));
         assert.match(nonce, /^[A-Za-z0-9_-]{32}$/, 'approval nonce');
         assert.match(daemonChallenge, /^[A-Za-z0-9_-]{43}$/, 'approval daemon challenge');
-        assertStampInWindow(capture, 'CT-W5A-007', 'approval-' + label, body.expires_at,
+        assertStampInWindow('approval-' + label, body.expires_at,
           before, after, 60000, 'approval expiration');
         const expected = { version: 1, sid: target, epoch: registration.session_epoch, owner_generation: null,
           operation: 'inject', no_enter: noEnter, payload_sha256: sha256(payload.join(' ')),

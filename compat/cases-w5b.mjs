@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { ownCaseResource, requestSignal, trackCaseSocket } from './case-scope.mjs';
+import { assertStampInWindow, ownCaseResource, requestSignal, trackCaseSocket } from './case-scope.mjs';
 import { assertBrokerListener, assertWindowsBootRefusal, sha256, until, using, register } from './isolation.mjs';
 import { windows } from './platform.mjs';
 
@@ -767,8 +767,8 @@ const cases = {
           const intent = await frame(healthy, 'handoff/stop-intent', frames, 1);
           const after = Date.now();
           // src/principal/cooperative-handoff.js:51,130 uses the default 4 s stop window.
-          assert(Number.isSafeInteger(intent.deadline) && intent.deadline > after &&
-            intent.deadline >= before + 4000 && intent.deadline <= after + 4000);
+          assertStampInWindow('handoff-stop', intent.deadline, before, after, 4000, 'Handoff stop deadline is 4 s');
+          assert(intent.deadline > after);
           assert.deepEqual(intent, { type: 'handoff_stop', intent_id: body.intent_id, session_epoch: epoch,
             credential_generation: 1, owner_generation: generation, deadline: intent.deadline,
             connection_id: owner.connection_id, sequence: 2, expires_at: owner.expires_at });

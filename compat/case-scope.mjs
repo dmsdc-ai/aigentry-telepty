@@ -89,10 +89,38 @@ export function noteRequestFailure(suite, error, phase, child, stderr) {
   });
 }
 
-export function assertStampInWindow(capture, caseId, label, value, before, after, ttl, message) {
-  const stamped = value - ttl;
-  const valid = Number.isSafeInteger(value) && stamped >= before && stamped <= after;
-  if (!valid) {
+// One nominal Windows system timer period (15.625 ms at 64 Hz, rounded up).
+// Microsoft documents 10–16 ms system timer resolution in GetTickCount64; see WAVE-CROSS.md.
+const clockSkewMs = process.platform === 'win32' ? 16 : 0;
+
+export function assertStampInWindow(label, value, before, after, ttl, message,
+  { resolutionMs = 1, endpointsOnly = false } = {}) {
+  const stamped = Number.isSafeInteger(value) ? value - ttl : NaN;
+  const floor = time => Math.floor(time / resolutionMs) * resolutionMs;
+  const hasStamp = stamped % resolutionMs === 0;
+  const within = (start, end, skew) => stamped >= floor(start - skew) && stamped <= floor(end + skew);
+  const matches = skew => hasStamp && (endpointsOnly
+    ? within(before, before, skew) || within(after, after, skew)
+    : within(before, after, skew));
+  if (matches(0)) return;
+
+  const scope = currentCase.getStore();
+  // A rounded stamp represents a bucket. Measure each side from its nearest possible millisecond.
+  const distances = hasStamp ? { fromBeforeMs: stamped + resolutionMs - 1 - before, toAfterMs: after - stamped }
+    : { fromBeforeMs: null, toAfterMs: null };
+  if (clockSkewMs && after >= before && matches(clockSkewMs)) {
+    if (scope && !scope.finished) {
+      const { fromBeforeMs, toAfterMs } = distances;
+      const outsideMs = Math.max(0, -fromBeforeMs, -toAfterMs);
+      const allowance = scope.clockAllowance ??= { count: 0, maxOutsideMs: 0, observations: [] };
+      allowance.count++;
+      allowance.maxOutsideMs = Math.max(allowance.maxOutsideMs, outsideMs);
+      allowance.observations.push({ label, ...distances });
+    }
+    return;
+  }
+
+  if (scope && !scope.finished) {
     const deadline = performance.now() + 25;
     let previous = Date.now();
     let smallestStep = Infinity;
@@ -104,12 +132,11 @@ export function assertStampInWindow(capture, caseId, label, value, before, after
       previous = current;
       steps++;
     }
-    capture('case-diagnostics/' + caseId + '/' + label + '-clock-miss', { bytes: Buffer.from(JSON.stringify({
-      fromBeforeMs: stamped - before, toAfterMs: after - stamped, widthMs: after - before,
+    scope.clockMisses.push({ label, ...distances, widthMs: after - before,
       smallestClockStepMs: Number.isFinite(smallestStep) ? smallestStep : null,
-    })) });
+    });
   }
-  assert(valid, message);
+  assert.fail(message);
 }
 
 export async function runFixtureCase(action, { seconds, report, countAdditionalChildren }) {
@@ -117,7 +144,8 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const deadline = seconds ? performance.now() + seconds * 1000 : Infinity;
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
-  const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [], finished: false };
+  const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [],
+    clockMisses: [], finished: false };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -149,11 +177,18 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const before = scope.resources.filter(resource => resource.before).length + additionalBefore;
   const after = scope.resources.filter(resource => resource.isAlive?.()).length + (countAdditionalChildren?.() ?? 0);
   scope.finished = true;
-  report({ childrenBeforeTeardown: before, childrenAfterTeardown: after,
-    childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
-    requestFailures: scope.requests,
-    ...(errors.length ? { teardownErrors: errors.map(errorCodes) } : {}) });
   if (after) errors.push(new Error('Fixture children survived case teardown'));
+  try {
+    report({ childrenBeforeTeardown: before, childrenAfterTeardown: after,
+      childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
+      requestFailures: scope.requests,
+      ...(scope.clockMisses.length ? { clockMisses: scope.clockMisses } : {}),
+      ...(scope.clockAllowance ? { clockAllowance: scope.clockAllowance } : {}),
+      ...(errors.length ? { teardownErrors: errors.map(errorCodes) } : {}) });
+  } catch (error) {
+    if (!failure && !errors.length) throw error;
+    console.error('Case diagnostics could not be written', JSON.stringify(errorCodes(error)));
+  }
   if (errors.length) throw new AggregateError(failure ? [failure, ...errors] : errors,
     failure ? failure.message + ' | case teardown failed' : 'case teardown failed', { cause: failure });
   if (failure) throw failure;

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { assertStampInWindow, caseCommandTimeout, checkCaseActive, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
+import { assertStampInWindow, caseCommandTimeout, checkCaseActive, errorCodes, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
 import { fixture, sha256, until, version } from './isolation.mjs';
 import { assertTagFileMode, fixtureTool, windows as windowsHost } from './platform.mjs';
 
@@ -91,7 +91,7 @@ function firstDifference(actual, expected, at = '$') {
 }
 
 // Case boundary: a failure leaves with the case ID, the failing site in this file and a value-free reason.
-// Raw actual/expected values, causes and stacks stay behind; the case still fails.
+// Raw actual/expected values, causes and stacks stay behind; publish only allowlisted error fields.
 function sanitized(id, error) {
   const site = /cases-w2h\.mjs:(\d+)/.exec(String(error?.stack ?? ''))?.[1];
   let reason;
@@ -104,7 +104,8 @@ function sanitized(id, error) {
     }
   } else if (/^Timed out/.test(String(error?.message))) reason = error.message;
   else reason = `${error?.name ?? 'Error'} thrown`;
-  const failure = new Error(`${id}: ${reason}${site ? ` (cases-w2h.mjs:${site})` : ''}${error?.teardown ? ` | teardown: ${error.teardown}` : ''}`);
+  const failure = new Error(`${id}: ${reason}${site ? ` (cases-w2h.mjs:${site})` : ''}${error?.teardown ? ` | teardown: ${error.teardown}` : ''}`,
+    windowsHost && error instanceof TypeError ? { cause: errorCodes(error) } : undefined);
   failure.stack = failure.message;
   return failure;
 }
@@ -466,7 +467,7 @@ export const casesW2H = {
         'session_epoch', 'credential_generation', 'session_nonce', 'provenance_capable']);
       assert.deepEqual(pick(mailbox, ['session_id', 'type', 'command', 'cwd', 'credential_generation', 'provenance_capable']), {
         session_id: 'reg-poll', type: 'mailbox', command: 'fixture', cwd: daemon.cwd, credential_generation: 1, provenance_capable: false });
-      assertStampInWindow(capture, 'CT-W2H-001', 'registration-lease', mailbox.lease_expires_at, before, after, 300000,
+      assertStampInWindow('registration-lease', mailbox.lease_expires_at, before, after, 300000,
         'lease_expires_at is epoch ms now + 300 s');
 
       // Re-registration without the credential: 200, same epoch, delivery changes ignored.
@@ -1243,7 +1244,7 @@ export const casesW2H = {
       const { approval } = answer;
       format(approval.nonce, b64url(32), 'approval nonce');
       format(approval.daemon_challenge, b64url(43), 'daemon challenge');
-      assertStampInWindow(capture, 'CT-W2H-013', 'approval', approval.expires_at, before, after, 60000,
+      assertStampInWindow('approval', approval.expires_at, before, after, 60000,
         'Challenge expires 60 s after issue');
       assert.deepEqual(omit(approval, ['nonce', 'daemon_challenge', 'expires_at']), { version: 1, sid: 'approval-protected',
         epoch: protectedSession.session_epoch, owner_generation: null, operation: 'inject', no_enter: false, payload_sha256: body.payload_sha256 });
@@ -1660,9 +1661,9 @@ export const casesW2H = {
       assert.deepEqual(response(await read('mbx')), { session_id: 'mbx', pending: [], dead_letter: [] });
       assert.deepEqual(response(await read('mbx-plain')), { session_id: 'mbx-plain', pending: [], dead_letter: [] });
       assert.deepEqual(response(await read('mbx-absent'), 404), { error: 'Session not found' });
-      const before = Math.floor(Date.now() / 1000);
+      const before = Date.now();
       for (const prompt of ['m-one', 'm-two']) response(await post(daemon, session('mbx', '/inject'), { prompt, from: 'orchestrator' }));
-      const after = Math.floor(Date.now() / 1000);
+      const after = Date.now();
       const full = await read('mbx');
       record('W2H/mailbox-pending', full);
       const body = response(full);
@@ -1674,9 +1675,8 @@ export const casesW2H = {
         ({ from: 'orchestrator', attempt: 0, state: 'pending', payload, to: 'mbx' })));
       for (const [index, row] of body.pending.entries()) {
         format(row.msg_id, /^orchestrator:\d+:[0-9a-f]{8}$/, 'msg_id');
-        assertStampInWindow(capture, 'CT-W2H-021', 'mailbox-' + index,
-          Number.isInteger(row.created_at) ? row.created_at * 1000 : NaN, before * 1000, after * 1000, 0,
-          'created_at is unix seconds of the send');
+        assertStampInWindow('mailbox-' + index, Number.isInteger(row.created_at) ? row.created_at * 1000 : NaN,
+          before, after, 0, 'created_at is unix seconds of the send', { resolutionMs: 1000 });
       }
       const [first, second] = body.pending;
       assert.deepEqual(response(await read('mbx', `?since=${encodeURIComponent(first.msg_id)}`)), { ...body, pending: [second] });
@@ -1767,7 +1767,7 @@ export const casesW2H = {
         record(`W2H/lease-${seconds}`, result);
         const answer = response(result);
         assert.deepEqual(omit(answer, ['lease_expires_at']), { success: true, session_id: 'leased', type: 'mailbox' });
-        assertStampInWindow(capture, 'CT-W2H-023', 'renewal-' + seconds, answer.lease_expires_at, before, after, seconds * 1000,
+        assertStampInWindow('renewal-' + seconds, answer.lease_expires_at, before, after, seconds * 1000,
           `lease_expires_at is now + ${seconds} s`);
         current = answer.lease_expires_at;
       }

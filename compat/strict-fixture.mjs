@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
-import { checkCaseActive, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { assertStampInWindow, checkCaseActive, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { canonical } from './strict-cli.mjs';
 import { assertBrokerListener, until, usingStrict } from './isolation.mjs';
 
@@ -36,7 +36,8 @@ async function registerMailbox(daemon, operator, capture, prefix) {
   const { session_epoch: epoch, lease_expires_at: expiry } = response.json();
   daemon.registerSecret(epoch);
   assert.match(epoch, /^[A-Za-z0-9_-]{22}$/);
-  assert(Number.isSafeInteger(expiry) && expiry >= before + 300000 && expiry <= after + 300000 && expiry > after);
+  assertStampInWindow(prefix + '/registration-lease', expiry, before, after, 300000, 'Registration lease expires after 300 s');
+  assert(expiry > after);
   capture(prefix + '/registration', { ...response, bytes: Buffer.from(line({ ...response.json(), lease_expires_at: '<expiry>' })) });
   return epoch;
 }
@@ -121,18 +122,18 @@ export async function measureStrictEffects(suite, capture, prefix, observations 
         authentication_observation: 'signed_request_http_2xx', authenticated_registration: 'unverified' });
       capture(prefix + '/readiness', readiness);
 
-      const before = Math.floor(Date.now() / 1000) * 1000;
+      const before = Date.now();
       const observer = await daemon.cliStart(['principal-observe-v1', ...flags]);
       const bytes = await until(() => {
         assert.equal(observer.child.exitCode, null, String(observer.stderr));
         return observer.stdout.includes(10) && observer.stdout;
       }, 'signed read-only observer identity');
       const receivedAt = Date.now();
-      const after = Math.floor(receivedAt / 1000) * 1000;
       const { expires_at: expiresAt, ...frame } = JSON.parse(String(bytes));
       // The proof issuer floors the clock to seconds and its 60 s expiry caps the observer greeting.
-      assert(Number.isSafeInteger(expiresAt) && expiresAt > receivedAt &&
-        expiresAt >= before + 60000 && expiresAt <= after + 60000 && expiresAt % 1000 === 0);
+      assertStampInWindow('observer-expiry', expiresAt, before, receivedAt, 60000, 'Observer proof expires after 60 s',
+        { resolutionMs: 1000 });
+      assert(expiresAt > receivedAt);
       assert.deepEqual(frame, { type: 'observer', schema: 'telepty.read-only-observer/v1', session_id: session,
         session_epoch: epoch, read_only: true });
       assert.equal(String(observer.stderr), '');
