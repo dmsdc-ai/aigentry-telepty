@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS } from './platform.mjs';
+import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnvironment, runtimeOS,
+  windowsRemovalSummary } from './platform.mjs';
 import { checkCaseActive, errorCodes, runFixtureCase } from './case-scope.mjs';
 
 const hostedCaseSeconds = 300;
@@ -268,7 +269,7 @@ try {
     }
   }
   if (runtimeOS === 'windows') {
-    const summary = JSON.stringify(clockSummary);
+    const summary = JSON.stringify({ ...clockSummary, fixtureRemoval: windowsRemovalSummary() });
     writeText(path.join(destination, 'clock-summary.json'), summary + '\n');
     console.log('Windows clock brackets ' + summary);
   }

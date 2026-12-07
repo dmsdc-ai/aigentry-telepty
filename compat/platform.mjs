@@ -6,6 +6,7 @@ import { isIP, Socket } from 'node:net';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { caseCommandTimeout } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 
@@ -84,6 +85,12 @@ function inspectionOutput(file, result, started) {
     + `: ${reasons.join(', ') || 'missing command result'}${excerpt ? ' | ' + excerpt : ''}`), {
     inspectionShape: JSON.stringify({ timedOut: result.error?.code === 'ETIMEDOUT', error: Boolean(result.error),
       status: typeof result.status, signal: typeof result.signal, stderr: result.stderr ? 'nonempty' : 'empty' }),
+    ...(windows ? { inspectionStatus: {
+      kind: result.error?.code === 'ETIMEDOUT' ? 'timeout' : result.error ? 'spawn-error'
+        : result.status ? 'nonzero-exit' : result.signal ? 'signal' : result.stderr ? 'stderr' : 'missing-result',
+      exitStatus: result.status,
+      ...(/^[A-Z][A-Z0-9_]{1,63}$/.test(result.error?.code ?? '') ? { code: result.error.code } : {}),
+    } } : {}),
   });
 }
 
@@ -323,28 +330,85 @@ export async function closeWindowsCliPtyHandles(pty) {
 }
 
 export function removeFixtureTree(root) {
-  const retry = windows ? { maxRetries: 8, retryDelay: 100 } : {};
-  fs.rmSync(root, { recursive: true, force: true, ...retry });
+  if (windows) return removeWindowsFixtureTree(root);
+  fs.rmSync(root, { recursive: true, force: true });
 }
 
-export function windowsDescendantNames(fixtureChildPids) {
-  assert(windows && admittedRoot, 'Process diagnostics require admitted Windows scratch');
-  const rows = winRows('$rows = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } ' +
-    '| Select-Object ProcessId,ParentProcessId,Name', 5000);
-  // A child can still refer to a fixture parent that has already exited.
-  const parents = new Set([process.pid, ...fixtureChildPids.filter(pid => Number.isSafeInteger(pid) && pid > 0)]);
-  const names = new Set();
-  for (;;) {
-    const before = parents.size;
-    for (const { ProcessId: pid, ParentProcessId: parent, Name: name } of rows) {
-      if (parents.has(pid) || !parents.has(parent)) continue;
-      parents.add(pid);
-      if (typeof name === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\.exe$/i.test(name)) {
-        names.add(name.toLowerCase());
-      }
+const removalCounts = { retriedRemovals: 0, maxAttempt: 0 };
+
+export function windowsRemovalSummary() {
+  return { ...removalCounts };
+}
+
+async function removeWindowsFixtureTree(root) {
+  // Node v20.20.2 lib/internal/fs/rimraf.js, _rmdirSync: the first rmdirSync
+  // rethrows EBUSY before the notEmptyErrorCodes branch and its retry loop.
+  // Own all eight waits on both runtimes: 100 + 200 + ... + 800 ms.
+  for (let attempt = 1; ; attempt++) {
+    removalCounts.maxAttempt = Math.max(removalCounts.maxAttempt, attempt);
+    try {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 0 });
+      return;
+    } catch (error) {
+      if (attempt === 9 || !['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code)) throw error;
+      if (attempt === 1) removalCounts.retriedRemovals++;
+      await sleep(attempt * 100);
     }
-    if (parents.size === before) return [...names].sort().slice(0, 32);
   }
+}
+
+export function windowsRemovalCandidates(root, startedAt) {
+  if (!(windows && admittedRoot && path.resolve(root) === root && root.startsWith(admittedRoot + path.sep))) {
+    return { failure: { step: 'admission', kind: 'unconfined-root' } };
+  }
+  // Win32_Process exposes command line, executable path and start time, but no current directory.
+  // Keep paths and process IDs inside PowerShell. The two groups are leads, not proof of a handle.
+  const script = String.raw`
+    try {
+      $processes = Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 50 -Property ProcessId,Name,CommandLine,ExecutablePath,CreationDate
+    } catch { exit 31 }
+    try {
+      $root = ${psLiteral(root)}
+      $reference = [regex]::Escape($root) + '(?=[\\\s"\x27]|$)'
+      $started = [DateTimeOffset]::FromUnixTimeMilliseconds(${startedAt}).UtcDateTime
+      $rows = foreach ($process in $processes) {
+        if ($process.ProcessId -eq $PID -or $process.ProcessId -eq ${process.pid}) { continue }
+        $command = ([string]$process.CommandLine).Replace('/', '\')
+        $image = ([string]$process.ExecutablePath).Replace('/', '\')
+        if ($command -match $reference -or $image -match $reference) {
+          [pscustomobject]@{ name = $process.Name; kind = 'fixtureReference' }
+        } elseif ($process.CreationDate -is [DateTime] -and $process.CreationDate.ToUniversalTime() -ge $started) {
+          [pscustomobject]@{ name = $process.Name; kind = 'startedDuringFixture' }
+        }
+      }
+      ConvertTo-Json -InputObject @($rows) -Compress
+    } catch { exit 32 }
+  `;
+  let output;
+  try {
+    output = powershell(script, 60000);
+  } catch (error) {
+    const status = error.inspectionStatus ?? { kind: 'unexpected-error' };
+    const step = status.exitStatus === 31 ? 'cim-query' : status.exitStatus === 32 ? 'candidate-projection' : 'powershell';
+    return { failure: { step, ...status } };
+  }
+  const groups = { fixtureReference: new Map(), startedDuringFixture: new Map() };
+  try {
+    const rows = JSON.parse(output);
+    if (!Array.isArray(rows)) return { failure: { step: 'decode', kind: 'unexpected-shape' } };
+    for (const row of rows) {
+      if (!row || !Object.hasOwn(groups, row.kind) || typeof row.name !== 'string') {
+        return { failure: { step: 'decode', kind: 'unexpected-shape' } };
+      }
+      const name = /^[\w-][\w.-]{0,63}\.exe$/i.test(row.name) ? row.name.toLowerCase() : '<other>';
+      const names = groups[row.kind];
+      names.set(name, (names.get(name) ?? 0) + 1);
+    }
+  } catch {
+    return { failure: { step: 'decode', kind: 'invalid-json' } };
+  }
+  return { candidates: Object.fromEntries(Object.entries(groups).map(([kind, names]) =>
+    [kind, [...names].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => ({ name, count }))])) };
 }
 
 export function assertPrivateFixtureFile(file) {

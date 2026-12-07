@@ -9,11 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkCaseActive, errorCodes, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
   closeWindowsCliPtyHandles, native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram,
-  windows, windowsDescendantNames } from './platform.mjs';
+  windows, windowsRemovalCandidates } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
   strictOperator } from './strict-cli.mjs';
 
@@ -740,6 +740,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   assert(strictDeliveryTimeoutMs === undefined || (strictCli && Number.isSafeInteger(strictDeliveryTimeoutMs) &&
     strictDeliveryTimeoutMs > 4000 && strictDeliveryTimeoutMs < 12000), 'Invalid strict fixture delivery timeout');
   assert([undefined, 'TMP', 'TEMP'].includes(tempVariable), 'Invalid fixture temp variable');
+  const fixtureStartedAt = windows ? Date.now() : 0;
   const root = fs.mkdtempSync(path.join(suite.root, 'fixture-'));
   const home = path.join(root, 'home');
   const state = path.join(home, '.telepty');
@@ -865,18 +866,21 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (!ptys.size && children.every(child => child.closed)) {
       const removalStarted = performance.now();
       try {
-        removeFixtureTree(root);
+        if (windows) await removeFixtureTree(root);
+        else removeFixtureTree(root);
         suite.fixtures.delete(root);
       } catch (error) {
         if (windows && typeof error.path === 'string') {
           const leaf = path.relative(root, error.path).split(path.sep)[0];
           error.compatResource = { work: 'fixture-work', home: 'fixture-home', tmp: 'fixture-temp' }[leaf] ?? 'fixture-root';
-          if (error.code === 'EBUSY') {
+          if (['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code)) {
             error.compatRemovalMs = Math.round(performance.now() - removalStarted);
             try {
-              error.compatDescendantNames = windowsDescendantNames(children.map(child => child.child.pid));
-            } catch (inspectionError) {
-              error.compatDescendantInspection = errorCodes(inspectionError);
+              const { candidates, failure } = windowsRemovalCandidates(root, fixtureStartedAt);
+              if (candidates) error.compatHolderCandidates = candidates;
+              if (failure) error.compatHolderInspection = failure;
+            } catch {
+              error.compatHolderInspection = { step: 'candidate-recording', kind: 'unexpected-error' };
             }
           }
         }

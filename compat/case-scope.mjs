@@ -70,8 +70,8 @@ export function errorCodes(error) {
     if (['fixture-work', 'fixture-home', 'fixture-temp', 'fixture-root'].includes(value.compatResource)) {
       fields.resource = value.compatResource;
       if (Number.isSafeInteger(value.compatRemovalMs)) fields.removalMs = value.compatRemovalMs;
-      if (Array.isArray(value.compatDescendantNames)) fields.descendantNames = value.compatDescendantNames;
-      if (value.compatDescendantInspection) fields.descendantInspection = value.compatDescendantInspection;
+      if (value.compatHolderCandidates) fields.holderCandidates = value.compatHolderCandidates;
+      if (value.compatHolderInspection) fields.holderInspection = value.compatHolderInspection;
     }
     const nested = visit(cause);
     if (nested) fields.cause = nested;
