@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertStampInWindow } from './case-scope.mjs';
 import { assertWindowsBootRefusal, observeReadyBridge, register, sha256, until, useResponder, using, version, wrap } from './isolation.mjs';
-import { assertBridgeCommand, fixtureTool, native, windows } from './platform.mjs';
+import { assertBridgeCommand, fixtureTool, native, windows, windowsPtyText, windowsPtyTitles } from './platform.mjs';
 import { classifySubmit } from './consumer.mjs';
 
 const api = '/api/sessions';
@@ -23,13 +23,19 @@ export async function assertWrappedTitles(wrapped, id, layout, observe) {
     if (windows) {
       const childTitle = `⚡ ${id} | ${fixtureTool('/bin/cat')}`;
       titles.push(childTitle);
-      await until(() => text(wrapped.stdout).includes(`\x1b]0;${childTitle}\x07`), 'Windows wrapped child title');
+      await until(() => windowsPtyTitles(text(wrapped.stdout)).includes(childTitle), 'Windows wrapped child title');
     }
   } finally {
     observe?.();
   }
-  const frames = text(wrapped.stdout).match(/\x1b\]0;[^\x07]*\x07/g);
-  assert.deepEqual(frames, titles.map(value => `\x1b]0;${value}\x07`));
+  if (windows) {
+    const [first, ...childTitles] = windowsPtyTitles(text(wrapped.stdout));
+    assert.equal(first, title);
+    assert(childTitles.length > 0 && childTitles.every(value => value === titles[1]), 'Prefixed child titles');
+  } else {
+    const frames = text(wrapped.stdout).match(/\x1b\]0;[^\x07]*\x07/g);
+    assert.deepEqual(frames, titles.map(value => `\x1b]0;${value}\x07`));
+  }
   if (layout) {
     const expected = id === 'foo-codex' ? {} : { 'foo-claude': 1 };
     for (const value of titles) assert.deepEqual(layout('title', value), expected);
@@ -1158,10 +1164,12 @@ Object.assign(cases, {
           (extra.length ? ' ' + extra[0] : '');
         const screen = await until(async () => {
           const observed = await daemon.request(session('ref', '/screen?raw=true&lines=30'));
-          return response(observed).screen.includes(expected) && observed;
+          const raw = response(observed).screen;
+          return (windows ? windowsPtyText(raw) : raw).includes(expected) && observed;
         }, 'tag-produced reference prompt ' + label);
         capture('consumer/reference-screen-' + label, screen);
-        const actual = response(screen).screen.match(/\[context-ref\] Read ~\/\.telepty\/shared\/[^\r\n]+/g)
+        const raw = response(screen).screen;
+        const actual = (windows ? windowsPtyText(raw) : raw).match(/\[context-ref\] Read ~\/\.telepty\/shared\/[^\r\n]+/g)
           ?.find(line => line === expected);
         assert.equal(actual, expected);
         if (matchRef) assert.equal(matchRef(actual, shared), null);

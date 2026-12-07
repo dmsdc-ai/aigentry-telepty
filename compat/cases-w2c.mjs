@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertStampInWindow, checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { fixture, observeReadyBridge, sha256, until, useResponder, usingCliPty } from './isolation.mjs';
-import { fixtureTool, windows } from './platform.mjs';
+import { fixtureTool, windows, windowsPtyText, windowsPtyTitles } from './platform.mjs';
 
 const pathFor = (sid, suffix = '') => `/api/sessions/${sid}${suffix}`;
 // Derived from the first Windows run and cli.js:4015–4018.
@@ -535,9 +535,12 @@ export const casesW2C = {
     await using(suite, async peer => {
       const sid = 'screen-child';
       const colored = '\x1b[31malpha\x1b[0m';
-      const rawColored = windows
-        ? '\x1b[?9001h\x1b[?1004h\x1b[?25l\x1b[2J\x1b[m\x1b[31m\x1b[Halpha' +
-          `\x1b]0;${process.execPath}\x07\x1b[?25h` : colored;
+      const hasColoredAlpha = raw => {
+        if (windowsPtyText(raw).trim() !== 'alpha') return false;
+        const withSgr = windowsPtyText(raw, { keepSgr: true });
+        const red = withSgr.search(/\x1b\[(?:[0-9:]*;)*31(?:;[0-9:]*)*m/);
+        return red >= 0 && red < withSgr.indexOf('alpha');
+      };
       const marker = path.join(peer.home, 'screen-advance');
       const rollover = path.join(peer.home, 'screen-rollover');
       const script = 'const fs = require("node:fs"); const [marker, rollover] = process.argv.slice(1); let advanced = false; '
@@ -550,10 +553,16 @@ export const casesW2C = {
       "✅ Session 'screen-child' spawned in background.\n");
       let lastScreen;
       try {
-        await until(async () => {
+        const raw = await until(async () => {
           lastScreen = await peer.request(pathFor(sid, '/screen?raw=1'));
-          return body(lastScreen).screen === rawColored;
+          const row = body(lastScreen);
+          return (windows ? hasColoredAlpha(row.screen) : row.screen === colored) && row;
         }, 'screen fixture to finish writing ANSI bytes');
+        if (windows) {
+          const total = raw.total_lines;
+          assert(Number.isSafeInteger(total) && total >= raw.screen.split('\n').length, 'Raw screen total lines');
+          assert.deepEqual(raw, { session_id: sid, screen: raw.screen, lines: Math.min(50, total), total_lines: total, raw: true });
+        }
       } catch (error) {
         if (windows && lastScreen) capture('w2c/screen/windows-last-raw', {
           status: lastScreen.status, bytes: lastScreen.bytes.subarray(0, 4096),
@@ -565,7 +574,9 @@ export const casesW2C = {
         const cli = (label, args, rc, err) => command(local, capture, `w2c/screen/${label}`,
           ['read-screen', `${sid}@screenpeer`, ...args], rc, err);
         assert.equal(await cli('plain', []), 'alpha\n');
-        assert.equal(await cli('raw', ['--raw']), `${rawColored}\n`);
+        const raw = await cli('raw', ['--raw']);
+        if (windows) assert(raw.endsWith('\n') && hasColoredAlpha(raw.slice(0, -1)), 'Raw CLI shows red SGR before alpha');
+        else assert.equal(raw, `${colored}\n`);
         const first = parseJson(await cli('snapshot', ['--json', '--max-bytes', '3']));
         assert.match(first.session_instance, uuid);
         const snapshot = { session_id: sid, session_instance: first.session_instance, cursor: `${first.session_instance}:1`,
@@ -897,14 +908,13 @@ export const casesW2C = {
       assert.deepEqual([piped.synthesis, piped.source_session_id, piped.claimed_by, piped.status, piped.auto_execute],
         [pipe, 'handoff-env-agent', 'handoff-env-agent', 'claimed', false]);
       await usingCliPty(suite, daemon, ['handoff', 'drop'], async terminal => {
-        await until(() => terminal.exit && terminal.stdout.endsWith('| telepty handoff drop\r\n'), 'complete interactive handoff usage');
+        await until(() => terminal.exit && (windows
+          ? windowsPtyText(terminal.stdout).endsWith('| telepty handoff drop\n')
+          : terminal.stdout.endsWith('| telepty handoff drop\r\n')), 'complete interactive handoff usage');
         assert.equal(terminal.exit.exitCode, 1);
         assert(!terminal.exit.signal, 'Interactive handoff exited normally');
         const wire = terminal.stdout.replaceAll('\r\n', '\n');
-        // First Windows run and cli.js handoff usage: ConPTY adds setup sequences and its Node process title.
-        const stdout = windows ? wire
-          .replace(/^\x1b\[\?9001h\x1b\[\?1004h\x1b\[\?25l\x1b\[2J\x1b\[m\x1b\[H/, '')
-          .replace(`\x1b]0;${process.execPath}\x07\x1b[?25h`, '') : wire;
+        const stdout = windows ? windowsPtyText(wire) : wire;
         capture('w2c/handoff/tty', { stdout: terminal.stdout, stderr: '', rc: 1, signal: null });
         assert.equal(stdout, 'Usage: telepty handoff drop --summary="..." --tasks=\'[...]\'\n'
           + '  Or pipe JSON: echo \'{"summary":"...","tasks":[...]}\' | telepty handoff drop\n');
@@ -1051,9 +1061,6 @@ export const casesW2C = {
     await using(suite, async owner => {
       const sid = 'attach-control';
       await wrapped(owner, capture, 'w2c/attach/owner', 'allow', sid);
-      // Named attach immediately sends the 80x30 fallback geometry (cli.js:4089–4095).
-      // The Windows owner can emit a redraw for that resize while stdout is being sampled.
-      const redraw = '\x1b[?25l' + '\x1b[K\r\n'.repeat(29) + '\x1b[K\x1b[H\x1b[?25h';
       await using(suite, async viewer => {
         viewer.usePeer('attachpeer', owner);
         for (const [label, daemon, ref, suffix] of [
@@ -1066,7 +1073,7 @@ export const casesW2C = {
             try {
               const frame = await until(() => probe.frames.find(frame => frame?.type === 'output'), 'viewer replay frame');
               replay = frame.data;
-              assert(replay.includes(`\x1b]0;${fixtureTool('/bin/cat')}\x07`), 'Replayed Windows child title');
+              assert(windowsPtyTitles(replay).includes(fixtureTool('/bin/cat')), 'Replayed Windows child title');
               capture(`w2c/attach/${label}-viewer-replay`, { frame: Buffer.from(JSON.stringify(frame)) });
             } finally {
               probe.socket.terminate();
@@ -1076,40 +1083,43 @@ export const casesW2C = {
           const banner = `\x1b]0;⚡ telepty :: ${sid}${suffix}\x07\x1b[32mEntered room '${sid}'`
             + `${suffix ? ` (127.0.0.1:${owner.port})` : ''}.\x1b[0m\n\n`;
           const expected = banner + replay;
-          const accepted = windows ? [expected, expected + redraw]
-            .concat(suffix ? [expected + redraw + redraw] : []) : [expected];
+          // The opening banner is written by the tag. Its replay and resize output come from the owner PTY.
+          const hasReplay = output => {
+            if (!output.startsWith(banner)) return false;
+            const tail = output.slice(banner.length);
+            return windowsPtyTitles(tail).includes(fixtureTool('/bin/cat')) &&
+              windowsPtyText(tail).trim() === windowsPtyText(replay).trim();
+          };
           await until(() => {
             assert.equal(run.child.exitCode, null, `${label} attach exited`);
             const output = text(run.stdout);
-            if (output.length < expected.length) return false;
-            // Wait out a partial redraw, but surface other differing bytes in the assertion.
-            return accepted.includes(output) || !accepted.some(value => value.startsWith(output));
+            return windows ? hasReplay(output) : output.length >= expected.length;
           }, `${label} attach handoff`);
           captureRunning(capture, `w2c/attach/${label}`, run);
-          if (windows) assert(accepted.includes(text(run.stdout)), `${label} room banner, replay and complete redraw`);
+          if (windows) assert(hasReplay(text(run.stdout)), `${label} room banner, replay text and child title`);
           else assert.equal(text(run.stdout), expected);
           assert.equal(text(run.stderr), '');
         }
       }, { sharedToken: owner.token });
       await usingCliPty(suite, owner, ['attach'], async terminal => {
-        const prompt = windows ? '\r\nSelect a session number to attach:\x1b[K' : 'Select a session number to attach: ';
+        const prompt = windows ? '\nSelect a session number to attach:' : 'Select a session number to attach: ';
         try {
-          await until(() => terminal.stdout.includes(prompt), 'attach picker prompt');
+          await until(() => (windows ? windowsPtyText(terminal.stdout) : terminal.stdout).includes(prompt), 'attach picker prompt');
         } finally {
           if (windows) capture('case-diagnostics/CT-W2C-018/windows-picker-prompt', {
             stdout: terminal.stdout, stderr: '', rc: terminal.exit?.exitCode ?? null, running: !terminal.exit,
           });
         }
-        // cli.js:4041–4046 supplies the same row and question; ConPTY renders the reset and blank cells differently.
         const row = windows
-          ? `  [1] \x1b[36m${sid} \x1b[m(\x1b[33mLocal\x1b[m) - ${fixtureTool('/bin/cat')}\r\n`
+          ? `  [1] ${sid} (Local) - ${fixtureTool('/bin/cat')}\n`
           : `  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - ${fixtureTool('/bin/cat')}`;
-        assert(terminal.stdout.includes(row), 'Picker row');
+        assert((windows ? windowsPtyText(terminal.stdout) : terminal.stdout).includes(row), 'Picker row');
         terminal.pty.write('1\r');
         const title = `\x1b]0;⚡ telepty :: ${sid}\x07\x1b[32mEntered room '${sid}'.\x1b[0m\r\n\r\n`;
         try {
           await until(() => windows
-            ? terminal.stdout.includes(`\x1b]0;⚡ telepty :: ${sid}\x07`) && terminal.stdout.includes(`Entered room '${sid}'.`)
+            ? windowsPtyTitles(terminal.stdout).includes(`⚡ telepty :: ${sid}`) &&
+              windowsPtyText(terminal.stdout).includes(`Entered room '${sid}'.`)
             : terminal.stdout.includes(title), 'picker selected viewer');
         } finally {
           if (windows) capture('case-diagnostics/CT-W2C-018/windows-selection', {

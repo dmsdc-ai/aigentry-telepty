@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { assertStampInWindow, beginCaseRequest, caseCommandTimeout, checkCaseActive, errorCodes, ownCaseResource,
   trackCaseSocket } from './case-scope.mjs';
 import { fixture, sha256, until, usingStrict, version } from './isolation.mjs';
-import { assertTagFileMode, fixtureTool, windows as windowsHost } from './platform.mjs';
+import { assertTagFileMode, fixtureTool, windows as windowsHost, windowsPtyText } from './platform.mjs';
 
 const api = '/api/sessions';
 const session = (id, suffix = '') => `${api}/${id}${suffix}`;
@@ -2239,13 +2239,21 @@ export const casesW2H = {
           capture('W2H/windows-screen-' + label, { status: reply.status, bytes: reply.bytes.subarray(0, 8192) });
         }
       }
-      // The first Windows run on both Node versions includes 40 ConPTY startup rows.
-      assert.deepEqual(plain, { session_id: 'screen-out', screen: 'compat-l1\ncompat-l2',
-        lines: windowsHost ? 10 : 3, total_lines: windowsHost ? 42 : 3, raw: false });
-      const raw = windowsHost ? `\x1b[H\x1b]0;${fixtureTool('/bin/sh')}\x07\x1b[?25hcompat-l1\r\ncompat-l2`
-        : 'compat-l1\r\ncompat-l2';
-      assert.deepEqual(response(await screen('screen-out', '?lines=10&raw=true')),
-        { session_id: 'screen-out', screen: raw, lines: windowsHost ? 10 : 3, total_lines: windowsHost ? 42 : 3, raw: true });
+      if (windowsHost) {
+        const raw = response(await screen('screen-out', '?lines=10&raw=true'));
+        for (const [row, rawMode] of [[plain, false], [raw, true]]) {
+          const total = row.total_lines;
+          assert(Number.isSafeInteger(total) && total >= row.screen.split('\n').length, 'Screen total lines');
+          const visible = rawMode ? windowsPtyText(row.screen).trim() : row.screen;
+          assert(visible === 'compat-l1\ncompat-l2', 'Screen shows the two fixture lines');
+          assert.deepEqual(row, { session_id: 'screen-out', screen: row.screen,
+            lines: Math.min(10, total), total_lines: total, raw: rawMode });
+        }
+      } else {
+        assert.deepEqual(plain, { session_id: 'screen-out', screen: 'compat-l1\ncompat-l2', lines: 3, total_lines: 3, raw: false });
+        assert.deepEqual(response(await screen('screen-out', '?lines=10&raw=true')),
+          { session_id: 'screen-out', screen: 'compat-l1\r\ncompat-l2', lines: 3, total_lines: 3, raw: true });
+      }
       const first = response(await screen('screen-out', '?json=1&lines=10'));
       format(first.session_instance, uuidRe, 'session_instance');
       assert.deepEqual(first, { session_id: 'screen-out', session_instance: first.session_instance, cursor: `${first.session_instance}:1`,

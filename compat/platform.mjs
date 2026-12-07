@@ -25,6 +25,21 @@ export const fixtureSystemEnvironment = windows ? Object.freeze({
 }) : Object.freeze({});
 export const systemPath = windows ? system32 : '/usr/bin:/bin';
 
+// Only the ConPTY controls used by these fixtures: private modes, cursor position and
+// movement, display and line erase, SGR attributes, and OSC 0/2 titles (BEL or ST).
+const windowsPtyTitle = /\x1b\][02];([^\x1b\x07\r\n]*)(?:\x07|\x1b\\)/g;
+const windowsPtyControl = /\x1b\[\?[0-9;]+[hl]|\x1b\[[0-9;]*[A-HfJK]|\x1b\[[0-9;:]*m/g;
+
+export function windowsPtyText(output, { keepSgr = false } = {}) {
+  return output.replace(windowsPtyTitle, '')
+    .replace(windowsPtyControl, control => keepSgr && control.endsWith('m') ? control : '')
+    .replaceAll('\r', '');
+}
+
+export function windowsPtyTitles(output) {
+  return [...output.matchAll(windowsPtyTitle)].map(match => match[1]);
+}
+
 function requireContainer() {
   assert(process.platform === 'linux' && process.pid === 1 && fs.existsSync('/.dockerenv'),
     'Run as PID 1 in a disposable Linux Docker container');
