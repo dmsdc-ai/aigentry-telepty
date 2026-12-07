@@ -251,15 +251,19 @@ except module['ScreenUnavailable'] as error:
       }
       assert.equal(cmd, 'bash');
       assert.deepEqual(Array.from(args).slice(0, 4), ['-c', '. "$1"; telepty_listing_trusted "$2"', '_', script]);
+      const listing = args[4];
+      // Native Windows argv quoting can change embedded quotes in the JSON document.
+      // Transport the same input as data, as listTrust does for its Bash replay.
       const run = spawnSync(consumerInterpreter('bash'), ['--noprofile', '--norc', '-c', String.raw`
         . "$1"
         replay_curl() { printf '%s' "$COMPAT_HTTP_STATUS"; }
         CURL=replay_curl
-        telepty_listing_trusted "$2"
-      `, '_', script, args[4]], {
+        telepty_listing_trusted "${process.platform === 'win32' ? '$COMPAT_LISTING' : '$2'}"
+      `, '_', script, ...(process.platform === 'win32' ? [] : [listing])], {
         cwd: suite.root, timeout: caseCommandTimeout(6000), killSignal: 'SIGKILL', encoding: 'utf8',
         env: consumerEnvironment({
           PATH: '/usr/bin:/bin', HOME: suite.root, TELEPTY_PORT: '1', COMPAT_HTTP_STATUS: String(httpStatus),
+          ...(process.platform === 'win32' ? { COMPAT_LISTING: listing } : {}),
         }, suite.root),
       });
       if (run.error) throw run.error;

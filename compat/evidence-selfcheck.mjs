@@ -61,6 +61,18 @@ function checkEvidence() {
   check(Buffer.from(JSON.stringify({ token: discovered })), 'learned JSON field', '{"token":"<redacted>"}');
   check(Buffer.from(profile), 'learned profile token', '<redacted>');
 
+  const windowsRoot = 'Q:\\Fixture Scratch\\cross-oracle';
+  const windowsActual = createEvidence([windowsRoot]);
+  const windowsOracle = createEvidence([windowsRoot], { makeMatcher: regexOracle });
+  let windowsSpelling = windowsRoot;
+  for (let depth = 0; depth <= 3; depth++) {
+    const payload = Buffer.concat([Buffer.from([0, 0x1b, 0xff]), Buffer.from(windowsSpelling)]);
+    const expected = Buffer.concat([Buffer.from([0, 0x1b, 0xff]), Buffer.from('<scratch>')]);
+    assert(windowsActual.scrubBytes(payload).equals(expected), 'Windows scratch spelling at depth ' + depth);
+    assert(windowsOracle.scrubBytes(payload).equals(expected), 'Windows oracle spelling at depth ' + depth);
+    windowsSpelling = JSON.stringify(windowsSpelling).slice(1, -1);
+  }
+
   let seed = 0x51ab19d3;
   function next() {
     seed ^= seed << 13;

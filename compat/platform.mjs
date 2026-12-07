@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { isIP } from 'node:net';
 import os from 'node:os';
@@ -226,7 +227,7 @@ export function bridgeCommand(pid) {
   assert(Number.isSafeInteger(pid) && pid > 0, 'Invalid bridge PID');
   if (windows) {
     const rows = winRows(`$rows = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=${pid}" ` +
-      '| Select-Object ProcessId,CommandLine');
+      '| Select-Object ProcessId,CommandLine', 30000);
     assert(rows.length === 1 && rows[0].ProcessId === pid && typeof rows[0].CommandLine === 'string' &&
       rows[0].CommandLine.length > 0 && !/[\r\n\0]/.test(rows[0].CommandLine), 'Unrecognized Windows bridge command line');
     return Buffer.from(rows[0].CommandLine);
@@ -266,6 +267,59 @@ export function assertBridgeCommand(bytes, args) {
 export function killCliPty(pty) {
   if (windows) pty.kill();
   else pty.kill('SIGKILL');
+}
+
+export function removeFixtureTree(root) {
+  const retry = windows ? { maxRetries: 8, retryDelay: 100 } : {};
+  fs.rmSync(root, { recursive: true, force: true, ...retry });
+}
+
+export function assertPrivateFixtureFile(file) {
+  const stat = fs.statSync(file);
+  if (!windows) {
+    assert.equal(stat.mode & 0o777, 0o600);
+    return;
+  }
+  assert(admittedRoot && file.startsWith(admittedRoot + path.sep) && fs.realpathSync(file) === file &&
+    stat.isFile(), 'Expected a canonical file below Windows scratch');
+  assert.equal(stat.mode & 0o777, 0o666, 'Expected the Windows writable-file mode projection');
+  const result = powershell(`$file = [IO.FileInfo]::new(${psLiteral(file)}); ` +
+    '$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User; $acl = $file.GetAccessControl(); ' +
+    '$rules = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])); ' +
+    'if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value ' +
+    '-or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value ' +
+    '-or $rules[0].FileSystemRights -ne "FullControl" -or $rules[0].AccessControlType -ne "Allow") ' +
+    '{ throw "Unexpected fixture file ACL" }; "private"');
+  assert.equal(result, 'private', 'Expected an owner-only fixture file');
+}
+
+export function fixtureSocketAddress(state, leaf) {
+  if (!windows) return path.join(state, leaf);
+  const prefix = path.basename(path.dirname(path.dirname(state)));
+  assert.match(prefix, /^fixture-[A-Za-z0-9]+$/);
+  assert.match(leaf, /^[\w.-]+$/);
+  return '\\\\.\\pipe\\telepty-compat-' + prefix + '-' + randomUUID() + '-' + leaf;
+}
+
+export function buildDiscoveryFixture(file) {
+  assert(windows && admittedRoot && file.startsWith(admittedRoot + path.sep) &&
+    fs.realpathSync(path.dirname(file)) === path.dirname(file) &&
+    path.basename(file) === 'tailscale.exe' && !fs.lstatSync(file, { throwIfNoEntry: false }),
+    'Invalid Windows discovery fixture path');
+  const source = `
+using System;
+using System.IO;
+static class Fixture {
+  static int Main(string[] args) {
+    if (args.Length != 2 || args[0] != "status" || args[1] != "--json") return 2;
+    string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "sample.json");
+    if (!File.Exists(file)) return 2;
+    Console.Write(File.ReadAllText(file));
+    return 0;
+  }
+}`;
+  assert.equal(powershell(`Add-Type -TypeDefinition ${psLiteral(source)} -OutputAssembly ${psLiteral(file)} ` +
+    '-OutputType ConsoleApplication', 30000), '');
 }
 
 export function scratchSpellings(root) {
@@ -444,33 +498,6 @@ function requireHostedRunner() {
   assert.equal(process.env.CI, 'true', 'Native compatibility requires CI');
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Native compatibility requires a GitHub-hosted runner');
   assert.equal(process.env.COMPAT_NATIVE_RUNNER, 'hosted-disposable', 'Native compatibility requires the cross job marker');
-}
-
-export function diagnoseWindowsGuard() {
-  assert(windows && process.versions.node.startsWith('20.') && process.env.GITHUB_JOB === 'diagnose-windows-guard',
-    'Windows guard diagnostics require the Windows Node 20 diagnose-windows-guard job');
-  requireHostedRunner();
-  let failed = false;
-  const inspections = [
-    ...windowsInspections,
-    ['Scratch ACL', () => {
-      const root = createNativeScratchRoot();
-      try { protectScratch(root); }
-      finally { fs.rmSync(root, { recursive: true, force: true }); }
-    }],
-    ['Bash interpreter', () => findWindowsInterpreter('bash', system32)],
-    ['Python interpreter', () => findWindowsInterpreter('python', system32)],
-  ];
-  for (const [name, inspect] of inspections) {
-    try {
-      inspect();
-      console.log(name + ' | pass');
-    } catch (error) {
-      failed = true;
-      console.log(name + ' | fail | ' + (error.inspectionShape ?? scrubInspectionMessage(error.message ?? String(error))));
-    }
-  }
-  return failed ? 1 : 0;
 }
 
 export function requireEnvironment() {

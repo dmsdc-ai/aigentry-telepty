@@ -10,8 +10,8 @@ import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
-import { bridgeCommand, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
-  native, ownsListener, portIsVacant, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
+import { bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
+  native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
   strictOperator } from './strict-cli.mjs';
 
@@ -601,9 +601,41 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
 
 const negativeBootScenario = Symbol('negative boot scenario');
 
-export function observeNegativeBoot(suite, scenario) {
-  assert(['invalid-mode', 'missing-trust'].includes(scenario), 'Unknown negative boot scenario');
-  return fixture(suite, { [negativeBootScenario]: scenario });
+const windowsBootVariables = Object.freeze({
+  'windows-strict-authority': 'TELEPTY_PRINCIPAL_TRUST_FILE',
+  'windows-supervision-authority': 'TELEPTY_SUPERVISION_TRUST_FILE',
+  'windows-client-profiles': 'TELEPTY_CLIENT_PROFILES_FILE',
+});
+
+export function observeNegativeBoot(suite, scenario, options = {}) {
+  if (['invalid-mode', 'missing-trust'].includes(scenario)) {
+    assert.deepEqual(options, {}, 'Unexpected negative boot fixture options');
+  } else {
+    assert(windows && (Object.hasOwn(windowsBootVariables, scenario) || scenario === 'windows-legacy-host'),
+      'Unknown negative boot scenario');
+    const allowed = scenario === 'windows-strict-authority'
+      ? (Object.hasOwn(options, 'prepare') ? ['prepare', 'preparePrincipal'] : ['preparePrincipal'])
+      : scenario === 'windows-legacy-host' ? ['launcher'] : ['prepare'];
+    assert.deepEqual(Object.keys(options).sort(), allowed, 'Unexpected Windows negative boot fixture options');
+    if (scenario === 'windows-legacy-host') assert.equal(options.launcher, 'legacy-host');
+  }
+  return fixture(suite, { ...options, [negativeBootScenario]: scenario });
+}
+
+export async function assertWindowsBootRefusal(suite, capture, label, scenario, options) {
+  const result = await observeNegativeBoot(suite, scenario, options);
+  capture(label, result);
+  assert.equal(result.rc, 1);
+  assert.equal(result.signal, null);
+  assert.equal(String(result.stdout), '');
+  const lines = String(result.stderr).split(/\r?\n/).map(line => line.trim());
+  // Derived from the first Windows run and the tag source.
+  const expected = scenario === 'windows-client-profiles'
+    ? ['Error: the configured client profiles file is unavailable, unsafe or invalid (CLIENT_PROFILES_UNAVAILABLE: platform_unsupported)',
+      "code: 'CLIENT_PROFILES_UNAVAILABLE',", "reason: 'platform_unsupported'"]
+    : scenario === 'windows-legacy-host' ? ['Error: getaddrinfo ENOTFOUND 127.1', "code: 'ENOTFOUND',"]
+    : ['Error: Principal trust is unavailable or unsafe', "code: 'PRINCIPAL_TRUST_UNAVAILABLE'"];
+  for (const line of expected) assert(lines.includes(line), 'Missing negative boot stderr line: ' + line);
 }
 
 export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
@@ -632,7 +664,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const cwd = path.join(root, 'work');
   const tmp = path.join(root, 'tmp');
   const discoveryBin = path.join(home, 'discovery-bin');
-  const discoveryProvider = path.join(discoveryBin, 'tailscale');
+  const discoveryProvider = path.join(discoveryBin, windows ? 'tailscale.exe' : 'tailscale');
+  const discoverySample = path.join(discoveryBin, 'sample.json');
   for (const directory of [home, state, cwd, tmp]) fs.mkdirSync(directory, { mode: 0o700 });
   const { registerSecret, registerFields, registerJson } = suite;
   const systemPath = fixtureSearchPath();
@@ -646,6 +679,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   let peerConfiguration;
   let directory;
   let discoveryScript;
+  let discoveryBytes;
+  let discoverySampleBytes;
   let cmuxStandIn;
   const sockets = [];
   const ptys = new Set();
@@ -666,7 +701,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     if (!ptys.size && children.every(child => child.closed)) {
       try {
-        fs.rmSync(root, { recursive: true, force: true });
+        removeFixtureTree(root);
         suite.fixtures.delete(root);
       } catch (error) { errors.push(error); }
     }
@@ -855,10 +890,23 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.deepEqual(args, args[0] === '--refresh' ? ['--refresh', '--json'] : args.length ? ['--json'] : []);
       assert.equal(childEnv.PATH, discoveryBin);
       assert.equal(fs.realpathSync(discoveryBin), discoveryBin);
-      assert.deepEqual(fs.readdirSync(discoveryBin), ['tailscale']);
+      assert.deepEqual(fs.readdirSync(discoveryBin).sort(), windows
+        ? discoverySampleBytes === undefined ? ['tailscale.exe'] : ['sample.json', 'tailscale.exe']
+        : ['tailscale']);
       assert(fs.lstatSync(discoveryProvider).isFile() && fs.realpathSync(discoveryProvider) === discoveryProvider,
         'Expected fixture Tailscale provider');
-      assert.equal(fs.readFileSync(discoveryProvider, 'utf8'), discoveryScript, 'Fixture Tailscale provider changed');
+      if (windows) {
+        for (const name of ['tailscale', 'tailscale.exe']) {
+          assert(!fs.lstatSync(path.join(cwd, name), { throwIfNoEntry: false }), 'Unexpected fixture cwd executable');
+        }
+        assert(fs.readFileSync(discoveryProvider).equals(discoveryBytes), 'Fixture Tailscale executable changed');
+        if (discoverySampleBytes !== undefined) {
+          assert(fs.lstatSync(discoverySample).isFile() && fs.realpathSync(discoverySample) === discoverySample);
+          assert.equal(fs.readFileSync(discoverySample, 'utf8'), discoverySampleBytes);
+        }
+      } else {
+        assert.equal(fs.readFileSync(discoveryProvider, 'utf8'), discoveryScript, 'Fixture Tailscale provider changed');
+      }
       fs.accessSync(discoveryProvider, fs.constants.X_OK);
     } else if (command === 'disconnect' || command === 'peers') {
       const name = isSavedSshRecord(config) ? 'sshfixture' : 'fixturepeer';
@@ -933,7 +981,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   function configureDiscoveryProvider(sample) {
     checkPort();
     assert(['first', 'refreshed', 'failure'].includes(sample), 'Unexpected discovery sample');
-    if (!discoveryScript) fs.mkdirSync(discoveryBin, { mode: 0o700 });
+    if (!discoveryScript && !discoveryBytes) fs.mkdirSync(discoveryBin, { mode: 0o700 });
     assert.equal(fs.realpathSync(discoveryBin), discoveryBin);
     if (discoveryScript) {
       assert(fs.lstatSync(discoveryProvider).isFile());
@@ -947,6 +995,21 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         outside: { ID: 'outside', Online: true, TailscaleIPs: ['192.0.2.1'] },
       },
     };
+    if (windows) {
+      if (!discoveryBytes) {
+        buildDiscoveryFixture(discoveryProvider);
+        discoveryBytes = fs.readFileSync(discoveryProvider);
+      }
+      if (discoverySampleBytes !== undefined) {
+        assert.equal(fs.realpathSync(discoverySample), discoverySample);
+        fs.unlinkSync(discoverySample);
+      }
+      discoverySampleBytes = sample === 'failure' ? undefined : JSON.stringify(input) + '\n';
+      if (discoverySampleBytes !== undefined) {
+        fs.writeFileSync(discoverySample, discoverySampleBytes, { flag: 'wx', mode: 0o600 });
+      }
+      return input;
+    }
     const script = sample === 'failure' ? '#!/bin/sh\nexit 2\n'
       : '#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = status ] && [ "$2" = --json ] || exit 2\n' +
         "printf '%s\\n' '" + JSON.stringify(input) + "'\n";
@@ -1314,7 +1377,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (prepare) prepare({ env, home, state, registerSecret });
     if (tempVariable) delete env.TMPDIR;
     if (tempVariable === 'TEMP') delete env.TMP;
-    if (negativeBoot) {
+    if (negativeBoot === 'invalid-mode' || negativeBoot === 'missing-trust') {
       env.TELEPTY_PRINCIPAL_MODE = negativeBoot === 'invalid-mode' ? 'compat-invalid-mode' : 'strict';
       if (negativeBoot === 'missing-trust') {
         const missing = path.join(state, 'missing-principal-trust.json');
@@ -1344,6 +1407,13 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     }
     registerFields(env);
     checkHome();
+    if (negativeBoot && Object.hasOwn(windowsBootVariables, negativeBoot)) {
+      const authority = env[windowsBootVariables[negativeBoot]];
+      assert(typeof authority === 'string' && authority.startsWith(state + path.sep),
+        'Negative boot requires a fixture authority file');
+      assert.equal(fs.realpathSync(authority), authority);
+      assert(fs.lstatSync(authority).isFile(), 'Expected a regular fixture authority file');
+    }
     assert.equal(env.TELEPTY_PORT, '0');
     if (offline) {
       port = await reservePort();

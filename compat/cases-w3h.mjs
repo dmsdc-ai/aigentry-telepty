@@ -4,15 +4,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
-import { fixtureTool, windows } from './platform.mjs';
+import { assertWindowsBootRefusal, register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
+import { assertPrivateFixtureFile, fixtureTool, windows } from './platform.mjs';
 
 const sessions = '/api/sessions';
 const unauthorized = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
 const originDenied = { error: 'Forbidden: browser origin not allowed.', code: 'ORIGIN_NOT_ALLOWED' };
 const jsonLine = value => JSON.stringify(value) + '\n';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-const mode = file => fs.statSync(file).mode & 0o777;
 const dataRoot = home => path.join(home, '.config', 'aigentry-telepty');
 const post = (daemon, route, body) => daemon.request(route, { method: 'POST', body });
 const poll = (daemon, id) => register(daemon, id, { delivery_type: 'mailbox', lease_seconds: 300 });
@@ -70,7 +69,7 @@ export const casesW3H = {
     await using(suite, { cliFileToken: true }, async daemon => {
       const file = path.join(daemon.state, 'config.json');
       assert.deepEqual(readJson(file), { authToken: daemon.token });
-      assert.equal(mode(file), 0o600);
+      assertPrivateFixtureFile(file);
       assert.equal(await cli(daemon, capture, 'auth/file-token', ['list', '--json']), '[]\n');
       const other = daemon.registerSecret(randomBytes(32).toString('hex'));
       const seed = { authToken: other, fixtureSetting: 'preserve' };
@@ -97,7 +96,7 @@ export const casesW3H = {
           assert.deepEqual(Object.keys(minted), ['authToken', 'createdAt']);
           assert.match(minted.authToken, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
           assert.match(minted.createdAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-          assert.equal(mode(file), 0o600);
+          assertPrivateFixtureFile(file);
         }
         capture('w3h/auth/' + label, result);
         assert.deepEqual([result.rc, result.signal, String(result.stdout), String(result.stderr)], [
@@ -265,6 +264,10 @@ export const casesW3H = {
       ]],
       ['legacy-port', '127.0.0.1', []],
     ]) {
+      if (windows && launcher === 'legacy-host') {
+        await assertWindowsBootRefusal(suite, capture, 'w3h/daemon/windows-legacy-host', 'windows-legacy-host', { launcher });
+        continue;
+      }
       await using(suite, { launcher }, async daemon => {
         const meta = await daemon.verify();
         const claim = readJson(path.join(daemon.state, 'daemon-state.json'));
@@ -397,11 +400,11 @@ export const casesW3H = {
           const row = readJson(file);
           assert.deepEqual([row.v, row.inject_id, row.kind, row.to, row.payload_sha256, row.payload_bytes, row.payload_preview, row.delivery_result],
             [1, sent.inject_id, 'inject', 'w3-audit', sha256(prompt), Buffer.byteLength(prompt), preview ? prompt.slice(0, 4) : null, 'queued']);
-          assert.equal(mode(file), 0o600);
+          assertPrivateFixtureFile(file);
           rows.push(row);
         }
         assert.deepEqual(readJson(file + '.1'), rows[0]);
-        assert.equal(mode(file + '.1'), 0o600);
+        assertPrivateFixtureFile(file + '.1');
         const page = reply(capture, 'audit/' + label, await daemon.request('/api/injects?to=w3-audit'));
         assert.deepEqual(page, { injects: [rows[1]], next_cursor: null });
       });
@@ -487,7 +490,7 @@ export const casesW3H = {
         assert.equal(out, '✅ Context broadcasted successfully to 1 active session(s). (ref: ' + ref + ')\n');
         assert.equal(fs.readFileSync(source, 'utf8'), bytes);
         assert.equal(fs.readFileSync(path.join(dir, hashName), 'utf8'), bytes);
-        assert.equal(mode(path.join(dir, hashName)), 0o600);
+        assertPrivateFixtureFile(path.join(dir, hashName));
         assert.deepEqual(fs.readdirSync(dir).sort(), [hashName, 'keep.txt', ...survivors].sort());
         const received = reply(capture, 'ref/' + label + '-receiver', await daemon.request(sessions + '/w3-ref/mailbox'));
         assert.deepEqual(received.pending.map(row => row.payload),
@@ -573,7 +576,7 @@ export const casesW3H = {
       daemon.registerSecret(lock.token);
       assert.equal(lock.pid, daemon.identity.pid);
       assert.match(lock.token, /^[a-f0-9]{32}$/);
-      assert.equal(mode(lockPath), 0o600);
+      assertPrivateFixtureFile(lockPath);
       assert.equal(fs.existsSync(path.join(dataRoot(daemon.home), 'tracked-injections.lock')), false);
       assert.equal(fs.existsSync(path.join(dataRoot(daemon.home), 'tracked-injections.json')), false);
       const manifest = readJson(path.join(file, 'MANIFEST.json'));
@@ -602,7 +605,7 @@ export const casesW3H = {
         assert.equal(fs.readFileSync(path.join(file, leaf), 'utf8'), '');
       }
       assert.deepEqual(fs.readdirSync(path.join(file, 'segments')), ['1-1.jsonl']);
-      assert.equal(mode(path.join(file, 'segments', '1-1.jsonl')), 0o600);
+      assertPrivateFixtureFile(path.join(file, 'segments', '1-1.jsonl'));
       const exports = path.join(dataRoot(daemon.home), 'exports');
       const out = path.join(exports, 'copy.json');
       const route = '/api/ledger/export';
@@ -618,7 +621,7 @@ export const casesW3H = {
       assert.deepEqual(exported, { ...seed, generation: 24, injections: {
         [id]: { ...injection, observation_seq: 1, observations: [observation], last_observation: observation },
       } });
-      assert.equal(mode(out), 0o600);
+      assertPrivateFixtureFile(out);
       assert.deepEqual(fs.readdirSync(exports), ['copy.json']);
       await daemon.stopDaemon();
       const closed = readJson(path.join(file, 'MANIFEST.json'));
@@ -707,7 +710,7 @@ export const casesW3H = {
       assert.deepEqual(Object.fromEntries(Object.keys(seed).map(key => [key, after[sid][key]])), seed);
       assert.deepEqual([after['w3-fresh'].sessionEpoch, after['w3-fresh'].idleTtlMs], [fresh.session_epoch, 180000]);
       assert(!fs.readFileSync(file, 'utf8').includes(fresh.session_token));
-      assert.equal(mode(file), 0o600);
+      assertPrivateFixtureFile(file);
       assert.deepEqual(fs.readdirSync(path.dirname(file)).filter(name => name.startsWith('.sessions.')), []);
     });
   },
@@ -978,7 +981,7 @@ export const casesW3H = {
         assert.deepEqual(fs.readdirSync(dir), [receiptId + '.json']);
         const file = path.join(dir, receiptId + '.json');
         assert.deepEqual(readJson(file), stored);
-        assert.equal(mode(file), 0o600);
+        assertPrivateFixtureFile(file);
         assert.deepEqual(reply(capture, 'receipts/read-back', await daemon.request(lookup)), received);
       });
     });
@@ -996,7 +999,14 @@ export const casesW3H = {
       assert.match(String(result.stdout), /Session 'w3-death' exited \(code 7, \d+s\)\./);
       const file = path.join(daemon.state, 'logs', 'session-deaths.log');
       const line = fs.readFileSync(file, 'utf8');
-      assert.match(line, /^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\] session=w3-death command=\/bin\/sh exit=7 signal=none duration=\d+s crashes=0\n$/);
+      const expected = /^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\] session=w3-death command=\/bin\/sh exit=7 signal=none duration=\d+s crashes=0\n$/;
+      if (windows) {
+        const command = fixtureTool('/bin/sh');
+        assert(line.includes(' command=' + command + ' exit=7 '));
+        assert.match(line.replace(' command=' + command + ' ', ' command=/bin/sh '), expected);
+      } else {
+        assert.match(line, expected);
+      }
       record(capture, 'death/log', line.replace(/^\[[^\]]+\]/, '[<date>]').replace(/duration=\d+s/, 'duration=<seconds>'));
       assert.deepEqual(reply(capture, 'death/removed', await daemon.request(sessions + '/w3-death'), 404),
         { error: 'Session not found' });
@@ -1049,8 +1059,10 @@ export const casesW3H = {
           assert.equal(terminal.exit, undefined, 'Interactive menu exited instead of recovering');
           return terminal.stdout.includes('What would you like to do?');
         }, 'interactive menu after simulated EIO', 5000);
+        const result = { stdout: terminal.stdout, stderr: '', rc: null, running: true };
+        if (windows) capture('w3h/prompt-eio-windows', result);
         assert.deepEqual(terminal.stdout.split(warning).map(part => part.split(banner).length - 1), [1, 1]);
-        capture('w3h/prompt-eio', { stdout: terminal.stdout, stderr: '', rc: null, running: true });
+        if (!windows) capture('w3h/prompt-eio', result);
       });
       await daemon.verify();
     });

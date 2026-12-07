@@ -73,7 +73,17 @@ export function createEvidence(roots, { makeMatcher = literalTrie } = {}) {
       matcher.remember(binary(spelling), replacement);
     }
   }
-  for (const root of roots) remember(root, scratch);
+  for (const root of roots) {
+    remember(root, scratch);
+    if (root.includes('\\')) {
+      // A path can be embedded in JSON, quoted by an assertion diff, then captured as JSON.
+      let escaped = root;
+      for (let depth = 1; depth <= 3; depth++) {
+        escaped = JSON.stringify(escaped).slice(1, -1);
+        matcher.remember(binary(escaped), scratch);
+      }
+    }
+  }
 
   function registerSecret(value) {
     assert(typeof value === 'string' || Buffer.isBuffer(value), 'Expected a string or Buffer credential');

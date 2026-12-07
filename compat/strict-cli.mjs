@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertPrivateFixtureFile, windows } from './platform.mjs';
 
 export const wrongHubSchema = 'compat.fixture-unknown-hub-schema';
 export const interactionWitness = "process.stdout.write('update available'); process.stdin.resume();";
@@ -245,8 +246,10 @@ export function admitStrictCli([command, ...args], { state, localOrigin, env, ch
     if (exact(args, ['--config'])) return;
     assert(exact(args, ['--config', null]));
     const config = read(args[1]);
-    const key = fs.statSync(file(config.private_key_path));
-    assert((key.mode & 0o077) === 0 && key.size <= 16384, 'Expected a private fixture broker key');
+    const keyFile = file(config.private_key_path);
+    const key = fs.statSync(keyFile);
+    if (windows) assertPrivateFixtureFile(keyFile);
+    assert((windows || (key.mode & 0o077) === 0) && key.size <= 16384, 'Expected a private fixture broker key');
     assert(!Object.hasOwn(config.listen ?? {}, 'tls'), 'Fixture broker forbids listener TLS');
     if (command === 'broker-v1') {
       assert.deepEqual(config.listen, { host: '127.0.0.1', port: 0 });

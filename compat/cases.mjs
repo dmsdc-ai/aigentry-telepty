@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { register, sha256, until, using, version, wrap } from './isolation.mjs';
-import { assertBridgeCommand, fixtureTool, native } from './platform.mjs';
+import { assertWindowsBootRefusal, register, sha256, until, using, version, wrap } from './isolation.mjs';
+import { assertBridgeCommand, fixtureTool, native, windows } from './platform.mjs';
 import { classifySubmit } from './consumer.mjs';
 
 const api = '/api/sessions';
@@ -13,6 +13,23 @@ const text = (bytes) => bytes.toString('utf8');
 const clean = (bytes) => text(bytes).replace(/\x1b\[[0-9;]*m/g, '');
 const echo = ['--', fixtureTool('/bin/cat')];
 const deniedCredential = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
+
+export async function assertWrappedTitles(wrapped, id, layout) {
+  const title = `⚡ telepty :: ${id}`;
+  const titles = [title];
+  // First Windows run and cli.js:3821–3826: ConPTY emits a child title that the wrapper prefixes.
+  if (windows) {
+    const childTitle = `⚡ ${id} | ${fixtureTool('/bin/cat')}`;
+    titles.push(childTitle);
+    await until(() => text(wrapped.stdout).includes(`\x1b]0;${childTitle}\x07`), 'Windows wrapped child title');
+  }
+  const frames = text(wrapped.stdout).match(/\x1b\]0;[^\x07]*\x07/g);
+  assert.deepEqual(frames, titles.map(value => `\x1b]0;${value}\x07`));
+  if (layout) {
+    const expected = id === 'foo-codex' ? {} : { 'foo-claude': 1 };
+    for (const value of titles) assert.deepEqual(layout('title', value), expected);
+  }
+}
 
 function check(result, status = 0) {
   assert.equal(result.rc, status, text(result.stderr));
@@ -103,7 +120,8 @@ function listRows(rows, ids, cli, daemon) {
     fields(row, rowSchema);
     fields(row.locator, { machine_id: 'string', session_id: 'string', project_id: 'string' });
     assert.equal(row.locator.session_id, row.id);
-    assert.equal(row.locator.project_id, path.basename(row.cwd));
+    // Derived from the first Windows run and src/routes/session-inspection.js:18.
+    assert.equal(row.locator.project_id, windows ? row.cwd.split('/').pop() : path.basename(row.cwd));
     assert.equal(Object.hasOwn(row, 'lease_expires_at'), row.type === 'mailbox');
     if (row.type === 'mailbox') assert.equal(typeof row.lease_expires_at, 'number');
     if (cli) {
@@ -264,7 +282,8 @@ export const cases = {
       assert.equal(text(cli.stderr), `❌ [QUEUE_TIMEOUT] ${error}\n`);
       const refusal = response(refused, 503);
       assert.match(refusal.inject_id, new RegExp(`^${uuid}$`));
-      assert(Number.isSafeInteger(refusal.queue_wait_ms) && refusal.queue_wait_ms >= 1);
+      // session-delivery.js:631–640 subtracts two millisecond timestamps.
+      assert(Number.isSafeInteger(refusal.queue_wait_ms) && refusal.queue_wait_ms >= 0);
       assert.deepEqual(refusal, { success: false, code: 'QUEUE_TIMEOUT', error, inject_id: refusal.inject_id,
         tracking_state: 'unavailable', queue_wait_ms: refusal.queue_wait_ms, text_written: false, text_bytes_written: null,
         bytes_written: null, retry_safe: false });
@@ -369,7 +388,7 @@ export const cases = {
       for (const id of ['foo-claude', 'foo-claude-extra', 'foo-codex']) {
         const wrapped = await wrap(local, id);
         const title = `⚡ telepty :: ${id}`;
-        assert.deepEqual(text(wrapped.stdout).match(/\x1b\]0;[^\x07]*\x07/g), [`\x1b]0;${title}\x07`]);
+        await assertWrappedTitles(wrapped, id, windows ? layout : undefined);
         capture(`titles/${id}`, { stdout: wrapped.stdout, stderr: wrapped.stderr, rc: null, signal: null, running: true });
         titles.push(title);
       }
@@ -509,6 +528,10 @@ export const cases = {
       }] }), { mode: 0o600 });
       env.TELEPTY_CLIENT_PROFILES_FILE = file;
     };
+    if (windows) {
+      await assertWindowsBootRefusal(suite, capture, 'WX-6/windows-profile-boot', 'windows-client-profiles', { prepare });
+      return;
+    }
     await using(suite, { prepare }, async daemon => {
       const profileRequest = { auth: false, headers: { 'x-telepty-client-token': token } };
       const host = await daemon.request('/api/meta');
@@ -648,7 +671,13 @@ Object.assign(cases, {
       assert.equal(after.session_epoch, before.session_epoch);
       assert.equal(after.ownerPid, before.ownerPid);
     });
-    await using(suite, supervision('supervised'), async daemon => {
+    const supervised = supervision('supervised');
+    if (windows) {
+      await assertWindowsBootRefusal(suite, capture, 'consumer/windows-supervision-boot', 'windows-supervision-authority',
+        { prepare: supervised.prepare });
+      return;
+    }
+    await using(suite, supervised, async daemon => {
       const unsigned = await daemon.request(api + '/register', { method: 'POST',
         body: { session_id: 'unsigned-control', cwd: daemon.cwd, command: 'fixture', input_policy: 'user-supervised' } });
       assert.equal(response(unsigned, 201).input_policy_refused, 'INPUT_POLICY_OPERATOR_REQUIRED');
@@ -1189,7 +1218,9 @@ Object.assign(cases, {
         return response(reply).screen.includes(makePrompt(file)) && reply;
       }, 'inline staged reference on the fixture receiver');
       capture('consumer/staged-ref-screen', screen);
-      const observed = response(screen).screen.split(/[\r\n]+/).find(line => line === makePrompt(file));
+      const rawScreen = response(screen).screen;
+      const screenText = windows ? rawScreen.replace(/\x1b\]0;[^\x07]*\x07|\x1b\[[0-?]*[ -/]*[@-~]/g, '') : rawScreen;
+      const observed = screenText.split(/[\r\n]+/).find(line => line === makePrompt(file));
       assert.equal(observed, makePrompt(file));
       assert.deepEqual(fs.readFileSync(file), bytes);
       const args = { sharedDir: shared, outbox: path.join(daemon.cwd, 'outbox'), sid: 'staged', attempt: '1' };
@@ -1320,7 +1351,14 @@ Object.assign(cases, {
       const replay = (result, status, expected, diagnostic) => {
         for (const reader of ['cleanup', 'reconciler']) {
           const { listing, diagnostics } = registryList(reader, result, status);
-          assert.equal(listing, expected, reader);
+          if (windows && listing !== expected) {
+            capture('consumer/windows-listing-' + reader, {
+              bytes: Buffer.from(JSON.stringify({ status, listing: listing === null ? 'refused' : 'returned',
+                diagnostics: diagnostics.map(String).join('\n').slice(0, 2048) })),
+            });
+          }
+          if (windows) assert(listing === expected, reader + ' replay listing differed');
+          else assert.equal(listing, expected, reader);
           if (diagnostic) assert(diagnostics.some(line => line.includes(diagnostic)), reader);
           else assert.deepEqual(diagnostics, []);
         }
@@ -1361,6 +1399,16 @@ Object.assign(cases, {
       const first = await read('before');
       const second = await read('after');
       const tuple = bindScreen(first, 'binding');
+      if (windows) {
+        // First Windows run and cli.js:3467: no child PID was published in the registration.
+        for (const row of [first, second]) {
+          assert(Number.isSafeInteger(row.ownerPid) && row.ownerPid > 1);
+          assert.equal(row.ptyPid, null);
+          assert.equal(bindScreen(row, 'binding'), null);
+          assert.equal(readViewport(row, 'binding'), 'session process identity unavailable');
+        }
+        return;
+      }
       assert(Array.isArray(tuple), 'Live session-info row did not produce a screen binding');
       assert.deepEqual(bindScreen(second, 'binding'), tuple);
       assert.equal(readViewport(first, 'binding'), 'current-screen adapter unsupported');

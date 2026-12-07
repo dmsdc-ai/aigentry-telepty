@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { fixture, sha256, until, usingCliPty } from './isolation.mjs';
-import { fixtureTool } from './platform.mjs';
+import { fixtureTool, windows } from './platform.mjs';
 
 const pathFor = (sid, suffix = '') => `/api/sessions/${sid}${suffix}`;
+// Derived from the first Windows run and cli.js:4015–4018.
+const windowsReadinessWarning = '[allow] transport readiness not announced: pid=unavailable socket=open binding=ok handoff=none\n';
 const jsonLine = value => `${JSON.stringify(value)}\n`;
 const pretty = value => `${JSON.stringify(value, null, 2)}\n`;
 const text = bytes => bytes.toString('utf8');
@@ -126,7 +128,7 @@ async function missingSession(daemon, capture, label, sid) {
   assert.deepEqual(body(response, 404), { error: 'Session not found' });
 }
 
-async function usingSignalChild(suite, run, { ignoreTerm = false } = {}) {
+async function usingSignalChild(suite, run, { ignoreTerm = false, stopBeforeDaemon = false } = {}) {
   let cleanup;
   try {
     await using(suite, async daemon => {
@@ -154,11 +156,16 @@ async function usingSignalChild(suite, run, { ignoreTerm = false } = {}) {
         assert.deepEqual([child.exitCode, child.signalCode], [null, null], 'Owned signal child is still running');
         assert.equal(child.kill(0), true, 'Owned child handle is live');
       };
-      const exited = async signal => {
+      const exited = async (signal, observe) => {
         await until(() => child.exitCode !== null || child.signalCode !== null, 'owned signal child exit');
+        if (windows) observe?.({ exitCode: child.exitCode, signal: child.signalCode, expectedSignal: signal });
         assert.deepEqual([child.exitCode, child.signalCode], [null, signal], 'Owned child exit status');
       };
-      await run(daemon, { pid, alive, exited });
+      try {
+        await run(daemon, { pid, alive, exited });
+      } finally {
+        if (windows && stopBeforeDaemon) await cleanup();
+      }
     });
   } finally {
     // using() closes and reaps the daemon before fallback cleanup of the signal target.
@@ -538,8 +545,18 @@ export const casesW2C = {
       assert.equal(await command(peer, capture, 'w2c/screen/spawn', ['spawn', '--id', sid, '--background', '--',
         process.execPath, '-e', script, marker, rollover]),
       "✅ Session 'screen-child' spawned in background.\n");
-      await until(async () => body(await peer.request(pathFor(sid, '/screen?raw=1'))).screen === colored,
-        'screen fixture to finish writing ANSI bytes');
+      let lastScreen;
+      try {
+        await until(async () => {
+          lastScreen = await peer.request(pathFor(sid, '/screen?raw=1'));
+          return body(lastScreen).screen === colored;
+        }, 'screen fixture to finish writing ANSI bytes');
+      } catch (error) {
+        if (windows && lastScreen) capture('w2c/screen/windows-last-raw', {
+          status: lastScreen.status, bytes: lastScreen.bytes.subarray(0, 4096),
+        });
+        throw error;
+      }
       await using(suite, async local => {
         local.usePeer('screenpeer', peer);
         const cli = (label, args, rc, err) => command(local, capture, `w2c/screen/${label}`,
@@ -721,7 +738,7 @@ export const casesW2C = {
       assert(['running', 'sleeping', 'uninterruptible_sleep', 'idle'].includes(state), 'Live scheduler state');
       assert.deepEqual(fact, { status: 'observed', source: 'linux_proc_stat', identity: 'pid_only_not_process_start_identity',
         reason: 'scheduler_snapshot_does_not_establish_agent_responsiveness_or_provider_health' });
-    });
+    }, { stopBeforeDaemon: true });
   },
 
   async 'CT-W2C-010'({ suite, capture }) {
@@ -880,7 +897,11 @@ export const casesW2C = {
         await until(() => terminal.exit && terminal.stdout.endsWith('| telepty handoff drop\r\n'), 'complete interactive handoff usage');
         assert.equal(terminal.exit.exitCode, 1);
         assert(!terminal.exit.signal, 'Interactive handoff exited normally');
-        const stdout = terminal.stdout.replaceAll('\r\n', '\n');
+        const wire = terminal.stdout.replaceAll('\r\n', '\n');
+        // First Windows run and cli.js handoff usage: ConPTY adds setup sequences and its Node process title.
+        const stdout = windows ? wire
+          .replace(/^\x1b\[\?9001h\x1b\[\?1004h\x1b\[\?25l\x1b\[2J\x1b\[m\x1b\[H/, '')
+          .replace(`\x1b]0;${process.execPath}\x07\x1b[?25h`, '') : wire;
         capture('w2c/handoff/tty', { stdout: terminal.stdout, stderr: '', rc: 1, signal: null });
         assert.equal(stdout, 'Usage: telepty handoff drop --summary="..." --tasks=\'[...]\'\n'
           + '  Or pipe JSON: echo \'{"summary":"...","tasks":[...]}\' | telepty handoff drop\n');
@@ -912,7 +933,7 @@ export const casesW2C = {
       }, 'create-only child to publish argv');
       capture('w2c/create-options/screen', output);
       capture('w2c/create-options/cli', { stdout: run.stdout, stderr: run.stderr, rc: null, signal: null, running: true });
-      assert.equal(text(run.stderr), '', 'Create-only wrapper stderr');
+      assert.equal(text(run.stderr), windows ? windowsReadinessWarning : '', 'Create-only wrapper stderr');
       assert.equal(body(output).screen, 'argv=--help|two words');
       assert(text(run.stdout).includes(`\x1b]0;⚡ telepty :: ${sid}\x07`), 'Create-only wrapper terminal title');
       const row = body(await daemon.request(pathFor(sid)));
@@ -1008,7 +1029,7 @@ export const casesW2C = {
           return result.status === 200 && body(result).screen.includes('argv=--help|two words') && result;
         }, `${verb} child argv`);
         captureRunning(capture, `w2c/alias/${verb}`, run);
-        assert.equal(text(run.stderr), '', `${verb} wrapper stderr`);
+        assert.equal(text(run.stderr), windows ? windowsReadinessWarning : '', `${verb} wrapper stderr`);
         capture(`w2c/alias/${verb}-screen`, screen);
         assert(text(run.stdout).includes(`\x1b]0;⚡ telepty :: ${sid}\x07`), `${verb} owner title`);
         assert.equal(body(screen).screen, 'argv=--help|two words');
@@ -1036,12 +1057,20 @@ export const casesW2C = {
             return text(run.stdout).length >= banner.length;
           }, `${label} attach handoff`);
           captureRunning(capture, `w2c/attach/${label}`, run);
-          assert.equal(text(run.stdout), banner);
+          if (windows) {
+            // cli.js:4078–4104 prints the banner and then forwards the captured PTY screen.
+            assert.equal(text(run.stdout).slice(0, banner.length), banner);
+            assert((await until(() => text(run.stdout).slice(banner.length).includes(
+              `\x1b]0;${fixtureTool('/bin/cat')}\x07`), 'replayed Windows child title')));
+          } else {
+            assert.equal(text(run.stdout), banner);
+          }
           assert.equal(text(run.stderr), '');
         }
       }, { sharedToken: owner.token });
       await usingCliPty(suite, owner, ['attach'], async terminal => {
         await until(() => terminal.stdout.includes('Select a session number to attach: '), 'attach picker prompt');
+        if (windows) capture('w2c/attach/windows-picker-prompt', { stdout: terminal.stdout, stderr: '', rc: null, running: true });
         assert(terminal.stdout.includes(`  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - ${fixtureTool('/bin/cat')}`), 'Picker row');
         terminal.pty.write('1\r');
         const title = `\x1b]0;⚡ telepty :: ${sid}\x07\x1b[32mEntered room '${sid}'.\x1b[0m\r\n\r\n`;
@@ -1347,7 +1376,9 @@ export const casesW2C = {
         target.alive();
         assert.equal(await command(daemon, capture, `w2c/kill/${label}`, ['kill', sid, ...args]),
           `✅ Session '\x1b[36m${sid}\x1b[0m' killed${label === 'escalated' ? ' (escalated)' : ''}.\n`);
-        await target.exited(signal);
+        await target.exited(signal, result => capture(`w2c/kill/${label}-windows-exit`, {
+          bytes: Buffer.from(JSON.stringify(result)),
+        }));
         await missingSession(daemon, capture, `w2c/kill/${label}-removed`, sid);
         const event = await until(() => bus.frames.find(frame => frame.type === 'session_closed' && frame.session_id === sid),
           `${label} kill lifecycle event`);
@@ -1426,7 +1457,9 @@ export const casesW2C = {
         target.alive();
         assert.equal(await command(daemon, capture, `w2c/clean/mutate-aged-${label}`, ['clean', ...flags, '--older-than', '1h']),
           `  🗑  Removed session: \x1b[36m${sid}\x1b[0m (${field})\n✅ Cleaned 1 session(s).\n`);
-        await target.exited('SIGTERM');
+        await target.exited('SIGTERM', result => capture(`w2c/clean/${label}-windows-exit`, {
+          bytes: Buffer.from(JSON.stringify(result)),
+        }));
         await missingSession(daemon, capture, `w2c/clean/aged-removed-${label}`, sid);
         assert.deepEqual(body(await daemon.request('/api/sessions')).map(row => row.id), ['clean-keep']);
         const event = await until(() => bus.frames.find(frame => frame.type === 'session_closed' && frame.session_id === sid), 'clean kill event');

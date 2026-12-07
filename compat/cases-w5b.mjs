@@ -5,7 +5,8 @@ import { Agent, request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ownCaseResource, requestSignal, trackCaseSocket } from './case-scope.mjs';
-import { assertBrokerListener, sha256, until, using, register } from './isolation.mjs';
+import { assertBrokerListener, assertWindowsBootRefusal, sha256, until, using, register } from './isolation.mjs';
+import { windows } from './platform.mjs';
 
 const audience = 'compat-fixture';
 const sid = 'wire-session';
@@ -155,7 +156,7 @@ async function strict(suite, capture, id, grants, action, prepare) {
   const signer = key(suite, 'wire-operator', { 'daemon.inspect': ['daemon'],
     'session.register': [id], 'session.inspect': [id], ...grants });
   let challenge;
-  await using(suite, { prepare, preparePrincipal({ state }) {
+  const options = { prepare, preparePrincipal({ state }) {
     return {
       trustFile: write(path.join(state, 'wire-trust.json'), trust(suite, [signer])),
       observeChallenge(reply) {
@@ -163,7 +164,12 @@ async function strict(suite, capture, id, grants, action, prepare) {
       },
       signMeta(value) { return proof(suite, signer, value, 'GET', '/api/meta', 'daemon.inspect'); },
     };
-  } }, async daemon => {
+  } };
+  if (windows) {
+    await assertWindowsBootRefusal(suite, capture, 'strict/windows-boot', 'windows-strict-authority', options);
+    return;
+  }
+  await using(suite, options, async daemon => {
     let requestIndex = 0;
     const httpProof = (method, target, name, body, epoch) => proof(suite, signer, challenge, method, target, name, { body, epoch });
     const signed = (method, target, name, { body, epoch, headers = {}, recordInput = true } = {}) => {
@@ -303,9 +309,14 @@ const cases = {
         { auth: false, headers: { origin: 'https://fixture.invalid' } }));
     });
     const supervisor = key(suite, 'wire-supervisor', { 'session.register': [sid] });
-    await using(suite, { prepare({ env, state }) {
+    const options = { prepare({ env, state }) {
       env.TELEPTY_SUPERVISION_TRUST_FILE = write(path.join(state, 'wire-supervision.json'), trust(suite, [supervisor]));
-    } }, async daemon => {
+    } };
+    if (windows) {
+      await assertWindowsBootRefusal(suite, capture, 'supervision/windows-boot', 'windows-supervision-authority', options);
+      return;
+    }
+    await using(suite, options, async daemon => {
       challengeDocument(suite, capture, 'challenge/supervision-foreign-origin', await daemon.request(challengeRoute,
         { auth: false, headers: { origin: 'https://fixture.invalid' } }));
       await challengeParser(capture, daemon);
@@ -323,13 +334,18 @@ const cases = {
 
   async 'CT-W5B-002'({ suite, capture }) {
     const token = suite.registerSecret('tpc1.1.' + randomBytes(32).toString('base64url'));
-    await using(suite, { prepare({ env, state }) {
+    const options = { prepare({ env, state }) {
       env.TELEPTY_CLIENT_PROFILES_FILE = write(path.join(state, 'wire-profiles.json'), {
         schema: 'telepty.client-profiles/v1', profiles: [{ profile: 'wire', inbox_prefix: 'wire',
           targets: ['visible', 'missing'], generation: 1, token_verifier: suite.registerSecret('sha256:' + sha256(token)),
           not_before: '2020-01-01T00:00:00Z' }],
       });
-    } }, async daemon => {
+    } };
+    if (windows) {
+      await assertWindowsBootRefusal(suite, capture, 'profile/windows-boot', 'windows-client-profiles', options);
+      return;
+    }
+    await using(suite, options, async daemon => {
       await register(daemon, 'visible');
       await register(daemon, 'hidden');
       const headers = { 'x-telepty-client-token': token };

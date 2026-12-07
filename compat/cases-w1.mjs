@@ -630,7 +630,8 @@ function readBack({ id, epoch, type, command, cwd, backend, owner = null, policy
       assert.equal(row.command, command, `${id}: read-back command`);
       assert(row.cwd === cwd, `${id}: read-back cwd`);
       assert.equal(row.backend, backend, `${id}: read-back backend`);
-      assert(row.locator?.machine_id === machineId && row.locator?.session_id === id && row.locator?.project_id === path.basename(cwd),
+      const project = process.platform === 'win32' ? cwd.split('/').pop() : path.basename(cwd);
+      assert(row.locator?.machine_id === machineId && row.locator?.session_id === id && row.locator?.project_id === project,
         `${id}: read-back locator`);
       assert.equal(row.alias, null, `${id}: read-back alias`);
       if (owner) assert.deepEqual(row.owningPrincipal, owner, `${id}: read-back owningPrincipal`);

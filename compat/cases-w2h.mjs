@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { caseCommandTimeout, checkCaseActive, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
 import { fixture, sha256, until, version } from './isolation.mjs';
-import { fixtureTool } from './platform.mjs';
+import { assertPrivateFixtureFile, fixtureTool, windows as windowsHost } from './platform.mjs';
 
 const api = '/api/sessions';
 const session = (id, suffix = '') => `${api}/${id}${suffix}`;
@@ -1259,7 +1259,7 @@ export const casesW2H = {
       assert.deepEqual(response(created), answer);
       const file = path.join(daemon.state, 'shared', `${hash}.md`);
       assert.deepEqual(fs.readFileSync(file), content);
-      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assertPrivateFixtureFile(file);
       assert.deepEqual(response(await post(daemon, '/api/shared', body)), { ...answer, created: false });
       const other = sha256('other');
       for (const [request, status, code] of [
@@ -2098,7 +2098,15 @@ export const casesW2H = {
         return body.screen === 'compat-l1\ncompat-l2' && body;
       }, 'two fixture lines');
       record('W2H/screen-plain', { status: 200, value: plain });
-      assert.deepEqual(plain, { session_id: 'screen-out', screen: 'compat-l1\ncompat-l2', lines: 3, total_lines: 3, raw: false });
+      if (windowsHost) {
+        for (const [label, query] of [['raw', '?lines=10&raw=true'], ['snapshot', '?json=1&lines=10']]) {
+          const reply = await screen('screen-out', query);
+          capture('W2H/windows-screen-' + label, { status: reply.status, bytes: reply.bytes.subarray(0, 8192) });
+        }
+      }
+      // The first Windows run on both Node versions includes 40 ConPTY startup rows.
+      assert.deepEqual(plain, { session_id: 'screen-out', screen: 'compat-l1\ncompat-l2',
+        lines: windowsHost ? 10 : 3, total_lines: windowsHost ? 42 : 3, raw: false });
       assert.deepEqual(response(await screen('screen-out', '?lines=10&raw=true')),
         { session_id: 'screen-out', screen: 'compat-l1\r\ncompat-l2', lines: 3, total_lines: 3, raw: true });
       const first = response(await screen('screen-out', '?json=1&lines=10'));

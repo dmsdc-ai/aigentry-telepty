@@ -72,7 +72,7 @@ jobs:
 
   cross:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 110 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -114,7 +114,7 @@ jobs:
           MSYS2_ARG_CONV_EXCL='*' reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' \
             /v TcpTimedWaitDelay 2>/dev/null || printf 'TCP timed-wait override unavailable\n'
       - name: Run hosted controls twice
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 110 }}
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 35 }}
         shell: bash
         env:
           COMPAT_NATIVE_RUNNER: hosted-disposable
@@ -148,24 +148,6 @@ jobs:
         with:
           name: compat-0.11.4-${{ matrix.os }}-node-${{ matrix.node }}
           path: ${{ runner.temp }}/telepty-evidence
-
-  diagnose-windows-guard:
-    name: Temporary Windows guard diagnostics
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '20'
-      - name: Check evidence scrubber bytes
-        run: node compat/evidence-selfcheck.mjs
-      - name: Run independent Windows guard inspections
-        env:
-          COMPAT_NATIVE_RUNNER: hosted-disposable
-        run: node compat/diagnose-windows-guard.mjs
 
   lifecycle:
     runs-on: ubuntu-latest

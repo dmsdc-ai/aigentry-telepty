@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { register, until, using } from './isolation.mjs';
+import { assertPrivateFixtureFile, fixtureSocketAddress, windows } from './platform.mjs';
 
 const peerName = 'fixturepeer';
 const sid = 'w4-worker';
@@ -105,7 +106,7 @@ async function epochOf(daemon) {
 // The fixture owns both the socket path and every accepted connection. Hold
 // the delivery response open so an outbound replay can observe a live reservation.
 async function withHeldDelivery(peer, action) {
-  const address = path.join(peer.state, 'w4.sock');
+  const address = fixtureSocketAddress(peer.state, 'w4.sock');
   const sockets = new Set();
   const inputs = [];
   const server = createServer({ allowHalfOpen: true }, socket => {
@@ -172,9 +173,13 @@ export const casesW4 = {
           assert.deepEqual(saved, { peers: { [name]: { transport: 'http', host: '127.0.0.1',
             port: peer.port, target, machineId: machine, lastConnected,
             ...(explicit ? { token: peer.token } : {}) } } });
-          assert.equal(process.umask(), 0o077, 'compat/container.sh sets fixture umask 077');
-          assert.equal(fs.statSync(peerFile(local)).mode & 0o777, 0o600,
-            'Fresh peers.json is mode 0600 under fixture umask 077');
+          if (windows) {
+            assertPrivateFixtureFile(peerFile(local));
+          } else {
+            assert.equal(process.umask(), 0o077, 'compat/container.sh sets fixture umask 077');
+            assert.equal(fs.statSync(peerFile(local)).mode & 0o777, 0o600,
+              'Fresh peers.json is mode 0600 under fixture umask 077');
+          }
         });
       });
     }

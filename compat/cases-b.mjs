@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { caseCommandTimeout } from './case-scope.mjs';
-import { cases } from './cases.mjs';
+import { assertWrappedTitles, cases } from './cases.mjs';
 import { register, sha256, until, using, wrap } from './isolation.mjs';
 import { assertBridgeCommand, fixtureSystemEnvironment, fixtureTool, windows } from './platform.mjs';
 
@@ -473,12 +473,9 @@ export const casesB = {
     await using(suite, {}, async daemon => {
       for (const id of ['foo-claude', 'foo-claude-extra', 'foo-codex']) {
         const run = await wrap(daemon, id);
+        await assertWrappedTitles(run, id, layout);
         const reply = running(run);
         capture(`I2-25/${id}`, reply);
-        const frames = text(reply.stdout).match(/\x1b\]0;[^\x07]*\x07/g);
-        assert.deepEqual(frames, [title(id)]);
-        if (layout) assert.deepEqual(layout('title', frames[0].slice(4, -1)),
-          id === 'foo-codex' ? {} : { 'foo-claude': 1 });
       }
       if (layout) {
         const first = '⚡ terminal-claude telepty :: preferred-claude';

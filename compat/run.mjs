@@ -5,6 +5,7 @@ import { enterNativeScratch, native, prepareConsumerInterpreters, requireEnviron
 import { checkCaseActive, errorCodes, runFixtureCase } from './case-scope.mjs';
 
 const hostedCaseSeconds = 300;
+const shutdownSeconds = 10;
 
 const resolveArg = value => native && value && value !== '-' ? path.resolve(value) : value;
 const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selection] = process.argv.slice(2);
@@ -259,6 +260,24 @@ try {
   failures++;
   console.error(scrubText(error.stack ?? String(error)));
 } finally {
+  // Result rows have already been synchronously written and closed.
+  const deadline = setTimeout(() => {
+    const counts = values => {
+      const result = Object.create(null);
+      for (const kind of values) result[kind] = (result[kind] ?? 0) + 1;
+      return result;
+    };
+    const kinds = values => counts(values.map(value => value.constructor?.name ?? 'Unknown'));
+    const remaining = {
+      handles: kinds(process._getActiveHandles()),
+      requests: kinds(process._getActiveRequests()),
+      resources: counts(process.getActiveResourcesInfo()),
+    };
+    fs.writeSync(2, `Compatibility runner did not exit within ${shutdownSeconds} seconds after recording results. ` +
+      JSON.stringify(remaining) + '\n');
+    process.exit(1);
+  }, shutdownSeconds * 1000);
+  deadline.unref();
   try { await suite.close(); } catch (error) {
     failures++;
     console.error(scrubText(error.stack ?? String(error)));

@@ -32,7 +32,7 @@ The same four independent environment-marker assertions apply after the platform
 | Ephemeral TCP ranges | Read the start port and count for both `netsh interface ipv4 show dynamicport tcp` and its IPv6 counterpart. Require recognizable English output and valid intervals. A range containing 3848 fails. |
 | Scratch | Resolve absolute `RUNNER_TEMP`, create a fresh canonical directory, and assign a protected DACL with one non-inherited full-control entry for the current SID, inheritable by files and directories. Verify the owner and DACL after applying them. Runner and fixture home, temp and cwd are descendants. An administrative privilege outside the normal ACL model can override that ACL. |
 
-The Windows probes use absolute System32 tools. PowerShell runs without profiles, limits module resolution to the system module directory, and treats cmdlet failures as terminating. Missing tools, abnormal exits, stderr, timeouts, and malformed output abort. The harness records its direct child's `ChildProcess` and PID at spawn and requires that same object and PID to remain live before each listener check. Windows retains the PID while Node holds the process handle through exit. This applies only to the harness's own direct children. Each request checks both native TCP address families and requires exactly one listening socket at the selected port, on IPv4 127.0.0.1 and with that child's PID. The temporary guard job runs the same inspections independently and never opens a suite.
+The Windows probes use absolute System32 tools. PowerShell runs without profiles, limits module resolution to the system module directory, and treats cmdlet failures as terminating. Missing tools, abnormal exits, stderr, timeouts, and malformed output abort. The harness records its direct child's `ChildProcess` and PID at spawn and requires that same object and PID to remain live before each listener check. Windows retains the PID while Node holds the process handle through exit. This applies only to the harness's own direct children. Each request checks both native TCP address families and requires exactly one listening socket at the selected port, on IPv4 127.0.0.1 and with that child's PID.
 
 macOS pins broker identity at spawn, as it does for direct broker children on Linux. Before requests the current macOS check starts `ps`, `netstat` and `lsof`, including the parent check. The first hosted timing will determine whether to reduce that cost.
 
@@ -115,6 +115,28 @@ Inventory cells below are macOS / Linux / Windows. Each listed platform represen
 I1-BROKER-1 through I1-BROKER-11 already say NB on Windows. CT-W5B-007 and CT-W5B-008 now pin the tag's earlier CLI refusal there. The HTTP and WebSocket routes listed for CT-W1-006, CT-W1-007, CT-W1-010 and the W5B startup cases below have Windows S or NM entries where their profile, strict or supervision startup prerequisite is not available on the tag. These are differences in the requested mode. They do not rule out the same routes in legacy mode.
 
 CT-I2-6 and CT-I2-22 exercise application-level refusal on Windows without starting a daemon. Both expect exit 1, empty stderr and exact stdout `{"schema":"telepty.allow-admission/v1","ok":false,"code":"SUPERVISION_CLIENT_INVALID"}\n`. CT-I2-22 also expects the bound boot consumer to refuse the supplied policy. These expectations are derived by reading, first confirmed by CI. See `cli.js:2367–2373`, `src/cli/allow-admission.js:63–77,85–88`, `src/principal/client.js:8–9` and `src/principal/authority-file.js:13–26`.
+
+## Differences between the inventory and the tag on Windows
+
+The controls below are derived from the first Windows run and the tag source. The startup controls assert exit 1 with empty stdout, no signal, a vacant reserved port during observation, no daemon state claim and the stable stderr lines.
+
+| Cases | Inventory Windows cells | Tag observation |
+| --- | --- | --- |
+| CT-FIX-03, CT-W1-005 | I1-HTTP-26 S, I1-HTTP-15 NM and I1-CLI-248 NM | The locator splits cwd on slash, so a native backslash cwd is the full project ID. `src/routes/session-inspection.js:18,32`. |
+| CT-FIX-04, CT-I2-25 | I1-CLI-249 NM, I2-25 NM | The wrapper's OSC title is followed by the ConPTY child title prefixed with the session ID. The bound lookup accepts either Claude title and does not find Codex. `cli.js:3781,3821–3826`, public layout parser lines 69–78. |
+| CT-FIX-07, CT-W5B-002 | I1-HTTP-61 NB; I1-HTTP-8, I1-HTTP-72 and I1-HTTP-73 S | Profile configuration refuses at startup with `CLIENT_PROFILES_UNAVAILABLE: platform_unsupported`. The legacy meta control still runs. `daemon.js:381–387`, `src/protocol/client-profiles.js:194–203`. |
+| CT-I2-7 | I1-CLI-38 and I1-CLI-123/125/126 NM, I2-7 NM | Supervision trust refuses at startup with `PRINCIPAL_TRUST_UNAVAILABLE`. The preceding create-only controls still run. `daemon.js:369–371`, `src/principal/http.js:6–9,200–207`, `src/principal/authority-file.js:13–26`. |
+| CT-I2-34 | I2-34 NM, I1-CLI-277 S, I1-HTTP-62 S | The live wrapped row has an owner PID and a null child PID. The consumer cannot establish the binding or read the viewport. `cli.js:3467`, public screen consumer lines 61–64 and 147–153. |
+| CT-W2C-012 | I1-CLI-68 and I1-CLI-219/220/221 S | ConPTY decorates the interactive stderr with setup sequences and its own process title. The case still compares the complete usage text. `cli.js:5480–5481`. |
+| CT-W2C-014, CT-W2C-017 | I1-CLI-124/127 NM, I1-CLI-36/37 NM | The wrapper reports unavailable child PID, open socket, valid binding and no handoff in its readiness diagnostic. `cli.js:4015–4018`. |
+| CT-W2C-018 | I1-CLI-40 NM | After the attach banner the viewer replays the Windows PTY screen, including the child executable title. `cli.js:4078–4104`. |
+| CT-W2H-027 | I1-HTTP-14 S | The plain screen has the same two visible lines with a ten-line response window and 42 raw rows on both runtimes. The raw and snapshot responses are captured for follow-up. `cli.js:3795`, `src/routes/session-screen.js:29–43`. |
+| CT-W3H-007 | I1-ENV-15 S, I1-ENV-43 S, I1-FILE-36 NM | The tag passes legacy `HOST=127.1` to the Windows resolver and startup exits with `getaddrinfo ENOTFOUND 127.1`. The precedence control still binds to 127.0.0.1. `daemon.js:624–628,2171`. |
+| CT-W5B-001/003/004/005/006/009 | I1-HTTP-39/55 NB, I1-HTTP-53/56/57 NM, I1-WS-3 through I1-WS-8 NB | Valid strict trust files refuse at startup with `PRINCIPAL_TRUST_UNAVAILABLE`. CT-W5B-001 also checks the supervision refusal. `daemon.js:349,369–371`, `src/principal/http.js:6–9,184–207`, `src/principal/authority-file.js:13–26`. |
+
+The first Windows run stopped CT-W5B-007/008 at the fixture's POSIX mode check. Their existing Windows expectation remains a source-derived broker configuration refusal (I1-BROKER-1 through I1-BROKER-11, all NB). The harness now checks the actual owner and DACL of the confined regular key file before allowing the command.
+
+No Windows cell was removed. The failing cases' inventory rows contain no Windows NC cell. The two Windows runs show zero tracked children remaining after teardown. No handle snapshot survived, so the resource that prevented shutdown remains unidentified. The new ten-second deadline reports handle, request and resource kinds and counts, independent of the fixture child counts.
 
 ## Hunks in files owned by others
 
