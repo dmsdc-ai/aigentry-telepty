@@ -126,15 +126,27 @@ The controls below are derived from the first Windows run and the tag source. Th
 | CT-FIX-04, CT-I2-25 | I1-CLI-249 NM, I2-25 NM | The wrapper's OSC title is followed by the ConPTY child title prefixed with the session ID. The bound lookup accepts either Claude title and does not find Codex. `cli.js:3781,3821–3826`, public layout parser lines 69–78. |
 | CT-FIX-07, CT-W5B-002 | I1-HTTP-61 NB; I1-HTTP-8, I1-HTTP-72 and I1-HTTP-73 S | Profile configuration refuses at startup with `CLIENT_PROFILES_UNAVAILABLE: platform_unsupported`. The legacy meta control still runs. `daemon.js:381–387`, `src/protocol/client-profiles.js:194–203`. |
 | CT-I2-7 | I1-CLI-38 and I1-CLI-123/125/126 NM, I2-7 NM | Supervision trust refuses at startup with `PRINCIPAL_TRUST_UNAVAILABLE`. The preceding create-only controls still run. `daemon.js:369–371`, `src/principal/http.js:6–9,200–207`, `src/principal/authority-file.js:13–26`. |
-| CT-I2-34 | I2-34 NM, I1-CLI-277 S, I1-HTTP-62 S | The live wrapped row has an owner PID and a null child PID. The consumer cannot establish the binding or read the viewport. `cli.js:3467`, public screen consumer lines 61–64 and 147–153. |
+| CT-I2-34 | I2-34 NM, I1-CLI-277 S, I1-HTTP-62 S | The measured wrapped rows lack a registered child PID even after the live readiness frame reports one. A row without a registered child PID gives no consumer binding. If the tag registers the PID, the case checks it against the announcement and exercises the bound consumer. `src/cli/security-actions.js:862–928`, public screen consumer lines 61–64 and 147–153. |
 | CT-W2C-012 | I1-CLI-68 and I1-CLI-219/220/221 S | ConPTY decorates the interactive stderr with setup sequences and its own process title. The case still compares the complete usage text. `cli.js:5480–5481`. |
-| CT-W2C-014, CT-W2C-017 | I1-CLI-124/127 NM, I1-CLI-36/37 NM | The wrapper reports unavailable child PID, open socket, valid binding and no handoff in its readiness diagnostic. `cli.js:4015–4018`. |
+| CT-W2C-014, CT-W2C-017 | I1-CLI-124/127 NM, I1-CLI-36/37 NM | If the child PID is unavailable at the initial announcement, the wrapper emits a readiness diagnostic and defers the announcement to the first output with a real PID. The cases assert the eventual announced milestones after reading live fixture output. `cli.js:4015–4018`, `src/cli/security-actions.js:862–928`. |
 | CT-W2C-018 | I1-CLI-40 NM | After the attach banner the viewer replays the Windows PTY screen, including the child executable title. `cli.js:4078–4104`. |
 | CT-W2H-027 | I1-HTTP-14 S | The plain screen has the same two visible lines with a ten-line response window and 42 raw rows on both runtimes. The raw and snapshot responses are captured for follow-up. `cli.js:3795`, `src/routes/session-screen.js:29–43`. |
-| CT-W3H-007 | I1-ENV-15 S, I1-ENV-43 S, I1-FILE-36 NM | The tag passes legacy `HOST=127.1` to the Windows resolver and startup exits with `getaddrinfo ENOTFOUND 127.1`. The precedence control still binds to 127.0.0.1. `daemon.js:624–628,2171`. |
+| CT-W3H-007 | I1-ENV-15 S, I1-ENV-43 S, I1-FILE-36 NM | The tag passes legacy `HOST=127.1` to the OS resolver. The hosted Windows resolver returned `ENOTFOUND` for this spelling. The precedence control still binds to 127.0.0.1. `daemon.js:624–628,2171`. |
 | CT-W5B-001/003/004/005/006/009 | I1-HTTP-39/55 NB, I1-HTTP-53/56/57 NM, I1-WS-3 through I1-WS-8 NB | Valid strict trust files refuse at startup with `PRINCIPAL_TRUST_UNAVAILABLE`. CT-W5B-001 also checks the supervision refusal. `daemon.js:349,369–371`, `src/principal/http.js:6–9,184–207`, `src/principal/authority-file.js:13–26`. |
 
 The first Windows run stopped CT-W5B-007/008 at the fixture's POSIX mode check. Their existing Windows expectation remains a source-derived broker configuration refusal (I1-BROKER-1 through I1-BROKER-11, all NB). The harness now checks the actual owner and DACL of the confined regular key file before allowing the command.
+
+The tag-written Windows files below are only as private as their parent directories. The tag passes POSIX modes or applies `chmod`; it does not install a file DACL. The Windows controls require a canonical regular file, a writable `0666` mode projection, and an unprotected DACL containing inherited rules only. The fixture-created broker key still has a separate private-file admission check.
+
+| Cases | Inventory Windows cells | Tag file writers |
+| --- | --- | --- |
+| CT-W3H-001 | I1-CONFIG-1 S, I1-FILE-1 S | Minted auth configuration, `auth.js:99–110`. |
+| CT-W3H-009 | I1-FILE-6 S | Active and rotated audit, `src/audit/inject-log.js:203–221`. |
+| CT-W2H-014, CT-W3H-011 | I1-HTTP-41 S, I1-FILE-13 NM, I1-FILE-25 S | Shared references via `src/routes/shared-reference.js` and `shared-context.js`. |
+| CT-W3H-013 | I1-FILE-16/17/18/19 NM | Ledger lock, append segment and export, `src/session-store/ledger-owner.js`. |
+| CT-W3H-014 | I1-FILE-15 S | Session snapshots. The writer explicitly skips POSIX access checks on Windows. `src/session-store/persistence.js:157–169`. |
+| CT-W3H-022 | I1-FILE-12 S | Outbound receipt, `src/peer-forwarding.js:18,85`. |
+| CT-W4-001 | I1-FILE-9 S, I1-CONFIG-15 S, I1-CLI-71/224/225 S | Peer enrollment, `cross-machine.js:95,544`. |
 
 No Windows cell was removed. The failing cases' inventory rows contain no Windows NC cell.
 
@@ -153,6 +165,13 @@ No Windows cell was removed. The failing cases' inventory rows contain no Window
 - CT-W4-009's Windows timeout control receives the peer's HTTP 502 and records `REMOTE_REFUSED` in all four runs. The fixture wrote no delivery receipt. The destination's EOF without a receipt gives `DELIVERY_UNCERTAIN` in `src/mailbox/session-delivery.js:112–122`. The origin maps that 502 at `src/peer-forwarding.js:215–224`. On Unix, the held socket leaves the forwarding fetch pending until its deadline. Windows now checks the observed outbound receipt and replays the destination's existing reservation to check the inbound result.
 - CT-W2H-004 recorded a successful process kill and an `EBUSY` on fixture removal in one repetition. A Git shell in this case can start a fresh `sleep` while the Windows kill enumerates its process tree. The Windows witness now waits in one process. Teardown also records which fixture directory was busy, without publishing the path.
 - CT-W2H-001 and CT-W2H-013 already bracket the request, and the tag uses millisecond timestamps without rounding. The failed captures omit the server stamp and both harness bounds. On a miss the case records only the signed distances from the bounds, the bracket width, and the smallest observed harness clock step. This also covers the existing lease-renewal bounds in CT-W2H-023.
+
+### Post-integration review
+
+- The Windows ledger close and deprecation-warning cases use the tag's authenticated stop route with the fixture's verified instance. The transport-loss controls CT-I2-16 and CT-I2-30 still end the owned process deliberately to exercise lost connections. Their assertions cover the surviving client, rather than the state of the daemon after shutdown.
+- The locked node-pty version is 1.2.0-beta.18. The locally available source was beta.11, which assigns the child PID after the Conout connection. The tag explicitly supports that ordering: it defers readiness to output when the PID was unavailable at spawn. In all four saved Windows CT-I2-34 captures, the readiness record has a positive PID while the registered PTY PID is absent. The cases now wait for the readiness milestone and verify both surfaces.
+- The hosted named pipe repeatedly produced a terminal receipt before a pending replay could be observed. The fixture already uses `allowHalfOpen: true`, and the tag calls `sock.end(payload)`; it exposes no control to keep that sender open. The Windows pending replay remains an explicit fixture gap. The terminal receipt and its replay still run.
+- The captured PTY inputs are fixture commands, a picker digit, and synthetic prompts. Credential witnesses write protected fixture files instead of printing bearers. No observed PTY capture carries a credential split by a ConPTY redraw. The byte matcher requires contiguous bytes for its literal replacements.
 
 ## Hunks in files owned by others
 

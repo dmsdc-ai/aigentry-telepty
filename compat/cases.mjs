@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertWindowsBootRefusal, register, sha256, until, using, version, wrap } from './isolation.mjs';
+import { assertWindowsBootRefusal, observeReadyBridge, register, sha256, until, using, version, wrap } from './isolation.mjs';
 import { assertBridgeCommand, fixtureTool, native, windows } from './platform.mjs';
 import { classifySubmit } from './consumer.mjs';
 
@@ -14,14 +14,18 @@ const clean = (bytes) => text(bytes).replace(/\x1b\[[0-9;]*m/g, '');
 const echo = ['--', fixtureTool('/bin/cat')];
 const deniedCredential = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
 
-export async function assertWrappedTitles(wrapped, id, layout) {
+export async function assertWrappedTitles(wrapped, id, layout, observe) {
   const title = `⚡ telepty :: ${id}`;
   const titles = [title];
   // First Windows run and cli.js:3821–3826: ConPTY emits a child title that the wrapper prefixes.
-  if (windows) {
-    const childTitle = `⚡ ${id} | ${fixtureTool('/bin/cat')}`;
-    titles.push(childTitle);
-    await until(() => text(wrapped.stdout).includes(`\x1b]0;${childTitle}\x07`), 'Windows wrapped child title');
+  try {
+    if (windows) {
+      const childTitle = `⚡ ${id} | ${fixtureTool('/bin/cat')}`;
+      titles.push(childTitle);
+      await until(() => text(wrapped.stdout).includes(`\x1b]0;${childTitle}\x07`), 'Windows wrapped child title');
+    }
+  } finally {
+    observe?.();
   }
   const frames = text(wrapped.stdout).match(/\x1b\]0;[^\x07]*\x07/g);
   assert.deepEqual(frames, titles.map(value => `\x1b]0;${value}\x07`));
@@ -1414,28 +1418,41 @@ Object.assign(cases, {
         return JSON.parse(check(result));
       };
       const first = await read('before');
+      const ready = windows ? await observeReadyBridge(daemon, 'binding') : undefined;
       const second = await read('after');
       const tuple = bindScreen(first, 'binding');
       if (windows) {
-        // First Windows run and cli.js:3467: no child PID was published in the registration.
-        for (const row of [first, second]) {
-          assert(Number.isSafeInteger(row.ownerPid) && row.ownerPid > 1);
-          assert.equal(row.ptyPid, null);
-          assert.equal(bindScreen(row, 'binding'), null);
-          assert.equal(readViewport(row, 'binding'), 'session process identity unavailable');
+        // security-actions.js:862–928: the registration and the output-triggered announcement have different timing.
+        assert(Number.isSafeInteger(second.ownerPid) && second.ownerPid > 1);
+        assert.equal(first.ownerPid, second.ownerPid);
+        assert.equal(first.session_epoch, second.session_epoch);
+        assert.equal(second.transport.readiness.owner_generation, ready.transport.readiness.owner_generation);
+        assert.equal(second.ptyPid, ready.ptyPid);
+        if (second.ptyPid === null) {
+          assert.equal(first.ptyPid, null);
+          assert.equal(tuple, null);
+          assert.equal(bindScreen(second, 'binding'), null);
+          assert.equal(readViewport(second, 'binding'), 'session process identity unavailable');
+          return;
         }
-        return;
+        assert.equal(second.ptyPid, ready.transport.readiness.process_started.pid);
+        if (first.ptyPid === null) {
+          assert.equal(tuple, null);
+          assert.equal(readViewport(first, 'binding'), 'session process identity unavailable');
+        }
       }
-      assert(Array.isArray(tuple), 'Live session-info row did not produce a screen binding');
-      assert.deepEqual(bindScreen(second, 'binding'), tuple);
-      assert.equal(readViewport(first, 'binding'), 'current-screen adapter unsupported');
-      const noBootstrap = { ...first, transport: { ...first.transport, bootstrap: null } };
+      const stable = windows && first.ptyPid === null ? second : first;
+      const binding = bindScreen(stable, 'binding');
+      assert(Array.isArray(binding), 'Live session-info row did not produce a screen binding');
+      assert.deepEqual(bindScreen(second, 'binding'), binding);
+      assert.equal(readViewport(stable, 'binding'), 'current-screen adapter unsupported');
+      const noBootstrap = { ...stable, transport: { ...stable.transport, bootstrap: null } };
       assert(Array.isArray(bindScreen(noBootstrap, 'binding')), 'Null bootstrap must preserve the screen binding');
       for (const row of [
-        { ...first, host: 'peer' }, { ...first, ownerPid: null },
-        { ...first, transport: { ...first.transport, bootstrap: { ready: false } } },
+        { ...stable, host: 'peer' }, { ...stable, ownerPid: null },
+        { ...stable, transport: { ...stable.transport, bootstrap: { ready: false } } },
       ]) assert.equal(bindScreen(row, 'binding'), null);
-      assert.notDeepEqual(bindScreen({ ...first, lastConnectedAt: '2020-01-01T00:00:00.000Z' }, 'binding'), tuple);
+      assert.notDeepEqual(bindScreen({ ...stable, lastConnectedAt: '2020-01-01T00:00:00.000Z' }, 'binding'), binding);
     });
   },
 

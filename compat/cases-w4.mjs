@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
 import { register, until, using } from './isolation.mjs';
-import { assertPrivateFixtureFile, fixtureSocketAddress, windows } from './platform.mjs';
+import { assertTagFileMode, fixtureSocketAddress, windows } from './platform.mjs';
 
 const peerName = 'fixturepeer';
 const sid = 'w4-worker';
@@ -174,7 +174,7 @@ export const casesW4 = {
             port: peer.port, target, machineId: machine, lastConnected,
             ...(explicit ? { token: peer.token } : {}) } } });
           if (windows) {
-            assertPrivateFixtureFile(peerFile(local));
+            assertTagFileMode(peerFile(local));
           } else {
             assert.equal(process.umask(), 0o077, 'compat/container.sh sets fixture umask 077');
             assert.equal(fs.statSync(peerFile(local)).mode & 0o777, 0o600,
@@ -457,18 +457,17 @@ export const casesW4 = {
         if (windows) capture('w4/windows-held-pipe', { bytes: Buffer.from(JSON.stringify({
           destroyed: held.socket.destroyed, readableEnded: held.socket.readableEnded, writableEnded: held.socket.writableEnded,
         })) });
-        const pending = httpJson(await postForward(local, capture, 'forward-pending-replay', body), 202);
-        if (windows) {
-          // The second run observed the terminal receipt by the time the Windows pipe replay arrived.
-          assert.deepEqual(pending, expectedReceipt(pending, peer, body, 'outcome_unknown',
-            { remote_status: 502, code: 'REMOTE_REFUSED' }));
-        } else {
+        let pending;
+        if (!windows) {
+          pending = httpJson(await postForward(local, capture, 'forward-pending-replay', body), 202);
           assert.deepEqual(pending, expectedReceipt(pending, peer, body, 'pending', {}));
           // Close with a negative receipt after the replay has observed the live reservation.
           held.socket.end('{"success":false}\n');
         }
         const unknown = httpJson(await first, 202);
-        assert.deepEqual(unknown, { ...pending, state: 'outcome_unknown', remote_status: 502, code: 'REMOTE_REFUSED' });
+        const terminal = { remote_status: 502, code: 'REMOTE_REFUSED' };
+        assert.deepEqual(unknown, windows ? expectedReceipt(unknown, peer, body, 'outcome_unknown', terminal)
+          : { ...pending, state: 'outcome_unknown', ...terminal });
         assert.deepEqual(httpJson(await postForward(local, capture, 'forward-unknown-replay', body), 202), unknown);
         assert.equal(inputs.length, 1);
       } finally {

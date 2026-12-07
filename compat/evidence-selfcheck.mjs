@@ -15,6 +15,7 @@ function regexOracle() {
       literalPattern = undefined;
     },
     replace(input) {
+      if (replacements.size === 0) return input;
       literalPattern ??= new RegExp([...replacements.keys()].sort((a, b) => b.length - a.length)
         .map(escapePattern).join('|'), 'g');
       return input.replace(literalPattern, value => replacements.get(value));
@@ -95,6 +96,9 @@ function checkEvidence() {
     assert(createEvidence(roots).scrubBytes(payload).equals(createEvidence(roots, { makeMatcher: regexOracle }).scrubBytes(payload)),
       'Scrubber diverged for an empty matcher or literal');
   }
+  const emptyRegistryPayload = Buffer.from([0, 0x80, 0xff]);
+  assert(createEvidence([]).scrubBytes(emptyRegistryPayload).equals(emptyRegistryPayload),
+    'An empty matcher must preserve evidence bytes');
   console.log('Evidence scrubber self-check passed (384 seeded payloads plus fixed controls)');
 }
 

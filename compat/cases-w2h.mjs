@@ -8,9 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { caseCommandTimeout, checkCaseActive, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
+import { assertStampInWindow, caseCommandTimeout, checkCaseActive, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
 import { fixture, sha256, until, version } from './isolation.mjs';
-import { assertPrivateFixtureFile, fixtureTool, windows as windowsHost } from './platform.mjs';
+import { assertTagFileMode, fixtureTool, windows as windowsHost } from './platform.mjs';
 
 const api = '/api/sessions';
 const session = (id, suffix = '') => `${api}/${id}${suffix}`;
@@ -71,29 +71,6 @@ function bindEvidence(suite, capture) {
     }
     capture(label, { status: result.status ?? 0, bytes: Buffer.from(JSON.stringify(body) + '\n') }, kind);
   };
-}
-
-function assertStampInWindow(capture, caseId, label, value, before, after, ttl, message) {
-  const stamped = value - ttl;
-  const valid = Number.isSafeInteger(value) && stamped >= before && stamped <= after;
-  if (!valid) {
-    const deadline = performance.now() + 25;
-    let previous = Date.now();
-    let smallestStep = Infinity;
-    let steps = 0;
-    while (steps < 4 && performance.now() < deadline) {
-      const current = Date.now();
-      if (current === previous) continue;
-      smallestStep = Math.min(smallestStep, Math.abs(current - previous));
-      previous = current;
-      steps++;
-    }
-    capture('case-diagnostics/' + caseId + '/' + label + '-clock-miss', { bytes: Buffer.from(JSON.stringify({
-      fromBeforeMs: stamped - before, toAfterMs: after - stamped, widthMs: after - before,
-      smallestClockStepMs: Number.isFinite(smallestStep) ? smallestStep : null,
-    })) });
-  }
-  assert(valid, message);
 }
 
 function firstDifference(actual, expected, at = '$') {
@@ -1300,7 +1277,7 @@ export const casesW2H = {
       assert.deepEqual(response(created), answer);
       const file = path.join(daemon.state, 'shared', `${hash}.md`);
       assert.deepEqual(fs.readFileSync(file), content);
-      assertPrivateFixtureFile(file);
+      assertTagFileMode(file);
       assert.deepEqual(response(await post(daemon, '/api/shared', body)), { ...answer, created: false });
       const other = sha256('other');
       for (const [request, status, code] of [
@@ -1695,9 +1672,11 @@ export const casesW2H = {
       assert.deepEqual(body.pending.map(row => Object.keys(row).sort()), Array(2).fill(['attempt', 'created_at', 'from', 'msg_id', 'payload', 'state', 'to']));
       assert.deepEqual(body.pending.map(row => omit(row, ['msg_id', 'created_at'])), ['m-one', 'm-two'].map(payload =>
         ({ from: 'orchestrator', attempt: 0, state: 'pending', payload, to: 'mbx' })));
-      for (const row of body.pending) {
+      for (const [index, row] of body.pending.entries()) {
         format(row.msg_id, /^orchestrator:\d+:[0-9a-f]{8}$/, 'msg_id');
-        assert(Number.isInteger(row.created_at) && row.created_at >= before && row.created_at <= after, 'created_at is unix seconds of the send');
+        assertStampInWindow(capture, 'CT-W2H-021', 'mailbox-' + index,
+          Number.isInteger(row.created_at) ? row.created_at * 1000 : NaN, before * 1000, after * 1000, 0,
+          'created_at is unix seconds of the send');
       }
       const [first, second] = body.pending;
       assert.deepEqual(response(await read('mbx', `?since=${encodeURIComponent(first.msg_id)}`)), { ...body, pending: [second] });

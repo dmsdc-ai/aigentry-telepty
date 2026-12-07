@@ -372,7 +372,7 @@ export async function measureHandoff(suite, capture, prefix, settle = false) {
       data(capture, prefix + '/settlement', { ...row, msg_id: '<message>',
         message_digest: '<message digest>', ack_at: '<ack time>' });
     }
-  }, { deliveryTimeoutMs });
+  }, { deliveryTimeoutMs, windowsRefusal: { capture, label: prefix + '/windows-strict-boot' } });
 }
 
 function mode(file) {

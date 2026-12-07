@@ -266,6 +266,12 @@ export function bridgeCommand(pid) {
   }
   const command = macCommand('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command=']).trim();
   assert(command.length > 0 && !command.includes('\n'), 'Unrecognized bridge command line');
+  // The shebang can leave argv[0] as bare "node". Pin the mapped executable independently.
+  const files = macCommand('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-d', 'txt', '-Fpn']).trim().split('\n');
+  const executable = fs.realpathSync(process.execPath);
+  assert.equal(files[0], 'p' + pid);
+  assert(files.includes('n' + executable) || files.includes('n' + process.execPath),
+    'macOS bridge does not map the admitted Node executable');
   return Buffer.from(command);
 }
 
@@ -291,7 +297,8 @@ export function assertBridgeCommand(bytes, args) {
   // Match the complete admitted suffix without splitting that script into words.
   const [, node, suffix] = /^(\S+) +(.+)$/.exec(command) ?? [];
   assert(node, 'Expected a macOS bridge command line');
-  assert.equal(path.basename(node), 'node');
+  assert(node === 'node' || (path.isAbsolute(node) && fs.realpathSync(node) === fs.realpathSync(process.execPath)),
+    'Unexpected macOS bridge argv[0]');
   assert.equal(suffix, args.join(' '), 'Unexpected macOS bridge arguments');
   return [node, ...args];
 }
@@ -337,6 +344,21 @@ export function assertPrivateFixtureFile(file) {
     '-or $rules[0].FileSystemRights -ne "FullControl" -or $rules[0].AccessControlType -ne "Allow") ' +
     '{ throw "Unexpected fixture file ACL" }; "private"');
   assert.equal(result, 'private', 'Expected an owner-only fixture file');
+}
+
+export function assertTagFileMode(file) {
+  if (!windows) return assertPrivateFixtureFile(file);
+  const stat = fs.lstatSync(file);
+  assert(admittedRoot && file.startsWith(admittedRoot + path.sep) && fs.realpathSync(file) === file &&
+    stat.isFile(), 'Expected a canonical tag file below Windows scratch');
+  assert.equal(stat.mode & 0o777, 0o666, 'Expected the Windows writable-file mode projection');
+  const result = powershell(`$file = [IO.FileInfo]::new(${psLiteral(file)}); ` +
+    '$acl = $file.GetAccessControl(); ' +
+    '$rules = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])); ' +
+    '$explicit = @($rules | Where-Object { !$_.IsInherited }); ' +
+    'if ($acl.AreAccessRulesProtected -or $rules.Count -eq 0 -or $explicit.Count -ne 0) ' +
+    '{ throw "Expected inherited file rules only" }; "inherited"');
+  assert.equal(result, 'inherited', 'Tag file access rules must come from its parent directory');
 }
 
 export function fixtureSocketAddress(state, leaf) {

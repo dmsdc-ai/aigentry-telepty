@@ -127,7 +127,7 @@
       "I1-ENV-1",
       "I1-FILE-20"
     ],
-    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data. Contention exercises choosing and published tickets, retirement, and recovery. A strict pending handoff writes the transferred message to the successor on Linux and macOS. Linux records durable settlement. macOS journals a non-retryable uncertain outcome and publishes no settlement file.",
+    "asserts": "CT-INS-10 data control. Default and override mailbox roots hold the same inbox/ack journal semantics and receiver data. Contention exercises choosing and published tickets, retirement, and recovery. A strict pending handoff writes the transferred message to the successor on Linux and macOS. Linux records durable settlement. macOS journals a non-retryable uncertain outcome and publishes no settlement file. On Windows the strict trust prerequisite refuses daemon boot.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -144,7 +144,7 @@
       "I1-ENV-36",
       "I1-FILE-6"
     ],
-    "asserts": "CT-INS-10 data control. Hash-only and four-character preview modes, private permissions, exact rotated row, active-only query and viewer-input audit.",
+    "asserts": "CT-INS-10 data control. Hash-only and four-character preview modes, POSIX private modes or Windows inherited access rules, exact rotated row, active-only query and viewer-input audit.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -236,7 +236,7 @@
     "rows": [
       "I1-FILE-15"
     ],
-    "asserts": "CT-INS-10 data control. Restored TTL and metadata survive another registration, which commits a private new snapshot without storing the bearer.",
+    "asserts": "CT-INS-10 data control. Restored TTL and metadata survive another registration, which commits a new snapshot without storing the bearer. POSIX checks private mode and Windows checks inherited access rules.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -370,7 +370,7 @@
     "rows": [
       "I1-FILE-12"
     ],
-    "asserts": "CT-INS-10 data control. Forwarding between verified fixtures writes the exact outbound receipt to a private file; lookup reads it back. Signed input, bus and broker requests each pair an accepted wire receipt with a private on-disk record.",
+    "asserts": "CT-INS-10 data control. Forwarding between verified fixtures writes the exact outbound receipt and lookup reads it back. POSIX checks private mode and Windows checks inherited access rules. Signed input, bus and broker cases pair accepted receipts with durable records on supported systems and pin strict boot refusal on Windows.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -417,9 +417,10 @@
   },
   "CT-W3H-028": {
     "rows": ["I1-ENV-122"],
-    "asserts": "An empty CLI invocation in a bounded read-only PTY shows the simulated EIO warning once, then redisplays the menu.",
+    "asserts": "An empty CLI invocation in a bounded read-only PTY redisplays the menu. Linux and macOS also expose the simulated EIO warning.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "implementation": "tag-wire"
+    "implementation": "tag-wire",
+    "gaps": ["[fixture] [windows] I1-ENV-122 warning: ConPTY coalesces the clear and redraw, so this fixture observes the recovered menu but cannot distinguish emission of the intervening warning."]
   },
   "CT-W3H-025": {
     "rows": [

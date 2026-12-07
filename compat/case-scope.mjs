@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import assert from 'node:assert/strict';
 
 const currentCase = new AsyncLocalStorage();
 
@@ -23,13 +24,13 @@ export function caseCommandTimeout(timeoutMs) {
   return Math.max(1, Math.min(timeoutMs, Math.ceil(deadline - performance.now())));
 }
 
-export function ownCaseResource(teardown, isAlive) {
+export function ownCaseResource(teardown, isAlive, { closeBeforeChildren = false } = {}) {
   const scope = currentCase.getStore();
   if (!scope) return teardown;
   let closing;
-  const resource = { isAlive, before: false, close() {
+  const resource = { isAlive, closeBeforeChildren, before: undefined, close() {
     if (!closing) {
-      resource.before = isAlive?.() ?? false;
+      resource.before ??= isAlive?.() ?? false;
       // Teardown has its own bounds and must still be able to run after cancellation.
       closing = currentCase.exit(() => Promise.resolve().then(teardown));
     }
@@ -88,6 +89,29 @@ export function noteRequestFailure(suite, error, phase, child, stderr) {
   });
 }
 
+export function assertStampInWindow(capture, caseId, label, value, before, after, ttl, message) {
+  const stamped = value - ttl;
+  const valid = Number.isSafeInteger(value) && stamped >= before && stamped <= after;
+  if (!valid) {
+    const deadline = performance.now() + 25;
+    let previous = Date.now();
+    let smallestStep = Infinity;
+    let steps = 0;
+    while (steps < 4 && performance.now() < deadline) {
+      const current = Date.now();
+      if (current === previous) continue;
+      smallestStep = Math.min(smallestStep, Math.abs(current - previous));
+      previous = current;
+      steps++;
+    }
+    capture('case-diagnostics/' + caseId + '/' + label + '-clock-miss', { bytes: Buffer.from(JSON.stringify({
+      fromBeforeMs: stamped - before, toAfterMs: after - stamped, widthMs: after - before,
+      smallestClockStepMs: Number.isFinite(smallestStep) ? smallestStep : null,
+    })) });
+  }
+  assert(valid, message);
+}
+
 export async function runFixtureCase(action, { seconds, report, countAdditionalChildren }) {
   const controller = new AbortController();
   const deadline = seconds ? performance.now() + seconds * 1000 : Infinity;
@@ -112,12 +136,22 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
 
   controller.abort();
   const additionalBefore = countAdditionalChildren?.() ?? 0;
-  const cleanup = await Promise.allSettled(scope.resources.map(resource => resource.close()));
+  // Windows fixtures already close their children in dependency order. Give those owners
+  // the first pass so individual resource fallbacks cannot start the same closes out of order.
+  const fixtures = scope.resources.filter(resource => resource.closeBeforeChildren);
+  if (fixtures.length) {
+    for (const resource of scope.resources) resource.before ??= resource.isAlive?.() ?? false;
+  }
+  const ordered = fixtures.length ? await Promise.allSettled(fixtures.map(resource => resource.close())) : [];
+  const cleanup = [...ordered,
+    ...await Promise.allSettled(scope.resources.filter(resource => !resource.closeBeforeChildren).map(resource => resource.close()))];
   const errors = cleanup.filter(entry => entry.status === 'rejected').map(entry => entry.reason);
   const before = scope.resources.filter(resource => resource.before).length + additionalBefore;
   const after = scope.resources.filter(resource => resource.isAlive?.()).length + (countAdditionalChildren?.() ?? 0);
   scope.finished = true;
-  report({ childrenBeforeTeardown: before, childrenAfterTeardown: after, requestFailures: scope.requests,
+  report({ childrenBeforeTeardown: before, childrenAfterTeardown: after,
+    childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
+    requestFailures: scope.requests,
     ...(errors.length ? { teardownErrors: errors.map(errorCodes) } : {}) });
   if (after) errors.push(new Error('Fixture children survived case teardown'));
   if (errors.length) throw new AggregateError(failure ? [failure, ...errors] : errors,

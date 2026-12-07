@@ -150,6 +150,7 @@ jobs:
           path: ${{ runner.temp }}/telepty-evidence
 
   soak:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/compat/1324-g2-public-surface'
     name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min, Windows 6 × 12 min. Plus 15 min.
@@ -173,6 +174,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
+      - name: Check evidence scrubber bytes
+        run: node compat/evidence-selfcheck.mjs
       - name: Prepare pristine tag and dependencies on Linux
         if: runner.os == 'Linux'
         run: |

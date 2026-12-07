@@ -5,7 +5,7 @@
       "I1-CLI-224",
       "I1-CLI-225"
     ],
-    "asserts": "Exact connect-http usage refusal, explicit and default registration, metadata admission with a shared environment token and name fallback on refusal, persisted token fields and peers.json mode under umask 077.",
+    "asserts": "Exact connect-http usage refusal, explicit and default registration, metadata admission with a shared environment token and name fallback on refusal, persisted token fields and peers.json permissions under umask 077 on POSIX or inherited access rules on Windows.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -144,7 +144,7 @@
     "rows": [
       "I1-HTTP-79"
     ],
-    "asserts": "A held receiver request permits a pending replay. A negative delivery response produces remote 502 and outbound outcome_unknown, which replays as 202 without a second receiver write. A separate transport deadline produces the exact PEER_OUTCOME_UNKNOWN replay.",
+    "asserts": "On Linux and macOS, a held receiver permits a pending replay, a negative response gives remote 502, and a separate transport deadline gives PEER_OUTCOME_UNKNOWN. On Windows, pipe EOF without a receipt gives remote 502 and outbound REMOTE_REFUSED. The terminal receipts replay as 202 without another receiver write.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -154,7 +154,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": []
+    "gaps": ["[fixture] [windows] I1-HTTP-79 pending replay: the tag ends its named-pipe write with the request and the hosted pipe closes the delivery without a receipt. No public fixture has held that reservation open until replay."]
   },
   "CT-W4-010": {
     "rows": [

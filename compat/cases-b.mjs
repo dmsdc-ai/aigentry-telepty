@@ -474,9 +474,7 @@ export const casesB = {
     await using(suite, {}, async daemon => {
       for (const id of ['foo-claude', 'foo-claude-extra', 'foo-codex']) {
         const run = await wrap(daemon, id);
-        await assertWrappedTitles(run, id, layout);
-        const reply = running(run);
-        capture(`I2-25/${id}`, reply);
+        await assertWrappedTitles(run, id, layout, () => capture(`I2-25/${id}`, running(run)));
       }
       if (layout) {
         const first = '⚡ terminal-claude telepty :: preferred-claude';

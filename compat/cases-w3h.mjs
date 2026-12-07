@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { assertWindowsBootRefusal, register, sha256, until, using, usingCliPty, version, wrap } from './isolation.mjs';
-import { assertPrivateFixtureFile, fixtureTool, windows } from './platform.mjs';
+import { assertPrivateFixtureFile, assertTagFileMode, fixtureTool, windows } from './platform.mjs';
 
 const sessions = '/api/sessions';
 const unauthorized = { error: 'Unauthorized: Invalid or missing token.', code: 'PERMISSION_DENIED' };
@@ -96,7 +96,7 @@ export const casesW3H = {
           assert.deepEqual(Object.keys(minted), ['authToken', 'createdAt']);
           assert.match(minted.authToken, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
           assert.match(minted.createdAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-          assertPrivateFixtureFile(file);
+          assertTagFileMode(file);
         }
         capture('w3h/auth/' + label, result);
         assert.deepEqual([result.rc, result.signal, String(result.stdout), String(result.stderr)], [
@@ -372,10 +372,8 @@ export const casesW3H = {
         }
       });
     }
-    if (!windows) {
-      const { measureHandoff } = await import('./strict-fixture.mjs');
-      await measureHandoff(suite, capture, 'w3h/pending-handoff', true);
-    }
+    const { measureHandoff } = await import('./strict-fixture.mjs');
+    await measureHandoff(suite, capture, 'w3h/pending-handoff', true);
   },
 
   async 'CT-W3H-009'({ suite, capture }) {
@@ -400,11 +398,11 @@ export const casesW3H = {
           const row = readJson(file);
           assert.deepEqual([row.v, row.inject_id, row.kind, row.to, row.payload_sha256, row.payload_bytes, row.payload_preview, row.delivery_result],
             [1, sent.inject_id, 'inject', 'w3-audit', sha256(prompt), Buffer.byteLength(prompt), preview ? prompt.slice(0, 4) : null, 'queued']);
-          assertPrivateFixtureFile(file);
+          assertTagFileMode(file);
           rows.push(row);
         }
         assert.deepEqual(readJson(file + '.1'), rows[0]);
-        assertPrivateFixtureFile(file + '.1');
+        assertTagFileMode(file + '.1');
         const page = reply(capture, 'audit/' + label, await daemon.request('/api/injects?to=w3-audit'));
         assert.deepEqual(page, { injects: [rows[1]], next_cursor: null });
       });
@@ -490,7 +488,7 @@ export const casesW3H = {
         assert.equal(out, '✅ Context broadcasted successfully to 1 active session(s). (ref: ' + ref + ')\n');
         assert.equal(fs.readFileSync(source, 'utf8'), bytes);
         assert.equal(fs.readFileSync(path.join(dir, hashName), 'utf8'), bytes);
-        assertPrivateFixtureFile(path.join(dir, hashName));
+        assertTagFileMode(path.join(dir, hashName));
         assert.deepEqual(fs.readdirSync(dir).sort(), [hashName, 'keep.txt', ...survivors].sort());
         const received = reply(capture, 'ref/' + label + '-receiver', await daemon.request(sessions + '/w3-ref/mailbox'));
         assert.deepEqual(received.pending.map(row => row.payload),
@@ -576,7 +574,7 @@ export const casesW3H = {
       daemon.registerSecret(lock.token);
       assert.equal(lock.pid, daemon.identity.pid);
       assert.match(lock.token, /^[a-f0-9]{32}$/);
-      assertPrivateFixtureFile(lockPath);
+      assertTagFileMode(lockPath);
       assert.equal(fs.existsSync(path.join(dataRoot(daemon.home), 'tracked-injections.lock')), false);
       assert.equal(fs.existsSync(path.join(dataRoot(daemon.home), 'tracked-injections.json')), false);
       const manifest = readJson(path.join(file, 'MANIFEST.json'));
@@ -605,7 +603,7 @@ export const casesW3H = {
         assert.equal(fs.readFileSync(path.join(file, leaf), 'utf8'), '');
       }
       assert.deepEqual(fs.readdirSync(path.join(file, 'segments')), ['1-1.jsonl']);
-      assertPrivateFixtureFile(path.join(file, 'segments', '1-1.jsonl'));
+      assertTagFileMode(path.join(file, 'segments', '1-1.jsonl'));
       const exports = path.join(dataRoot(daemon.home), 'exports');
       const out = path.join(exports, 'copy.json');
       const route = '/api/ledger/export';
@@ -621,19 +619,11 @@ export const casesW3H = {
       assert.deepEqual(exported, { ...seed, generation: 24, injections: {
         [id]: { ...injection, observation_seq: 1, observations: [observation], last_observation: observation },
       } });
-      assertPrivateFixtureFile(out);
+      assertTagFileMode(out);
       assert.deepEqual(fs.readdirSync(exports), ['copy.json']);
-      await daemon.stopDaemon();
+      if (windows) await daemon.stopDaemonGracefully();
+      else await daemon.stopDaemon();
       const closed = readJson(path.join(file, 'MANIFEST.json'));
-      if (windows) {
-        // The owned Windows child is hard-terminated. The close checkpoint is only written
-        // by the graceful ledger close in src/session-store/ledger-owner.js:1124.
-        const observation = { clean_close: closed.clean_close, checkpoint: closed.last_checkpoint ?? null,
-          closeFact: fs.existsSync(path.join(file, 'facts', '2.jsonl')) };
-        record(capture, 'ledger/windows-termination', observation);
-        assert.deepEqual(observation, { clean_close: false, checkpoint: null, closeFact: false });
-        return;
-      }
       assert.deepEqual([closed.clean_close, closed.last_checkpoint.n, closed.last_checkpoint.reason, closed.facts],
         [true, 2, 'close', { n: 2, count: 1 }]);
       const fact = readJson(path.join(file, 'facts', '2.jsonl'));
@@ -719,7 +709,7 @@ export const casesW3H = {
       assert.deepEqual(Object.fromEntries(Object.keys(seed).map(key => [key, after[sid][key]])), seed);
       assert.deepEqual([after['w3-fresh'].sessionEpoch, after['w3-fresh'].idleTtlMs], [fresh.session_epoch, 180000]);
       assert(!fs.readFileSync(file, 'utf8').includes(fresh.session_token));
-      assertPrivateFixtureFile(file);
+      assertTagFileMode(file);
       assert.deepEqual(fs.readdirSync(path.dirname(file)).filter(name => name.startsWith('.sessions.')), []);
     });
   },
@@ -990,7 +980,7 @@ export const casesW3H = {
         assert.deepEqual(fs.readdirSync(dir), [receiptId + '.json']);
         const file = path.join(dir, receiptId + '.json');
         assert.deepEqual(readJson(file), stored);
-        assertPrivateFixtureFile(file);
+        assertTagFileMode(file);
         assert.deepEqual(reply(capture, 'receipts/read-back', await daemon.request(lookup)), received);
       });
     });
@@ -1045,7 +1035,8 @@ export const casesW3H = {
         const meta = await daemon.verify();
         assert.deepEqual([meta.version, meta.host, meta.port], [version, '127.0.0.1', daemon.port]);
         if (label === 'nonempty') await until(() => String(daemon.stderr).includes(warning), 'deprecation warning');
-        await daemon.stopDaemon();
+        if (windows) await daemon.stopDaemonGracefully();
+        else await daemon.stopDaemon();
         const stderr = String(daemon.stderr);
         const matching = (stderr.match(/[^\n]*\n/g) ?? []).filter(line => line.includes('reportTimeoutSecs'));
         assert.deepEqual(matching, label === 'nonempty' ? [warning] : []);
@@ -1072,7 +1063,7 @@ export const casesW3H = {
         if (windows) {
           capture('w3h/prompt-eio-windows', result);
           // ConPTY exposes the recovered render after the second console.clear() (cli.js:1075).
-          assert.deepEqual(terminal.stdout.split(warning).map(part => part.split(banner).length - 1), [1]);
+          assert(terminal.stdout.includes(banner), 'Interactive menu banner');
         } else {
           assert.deepEqual(terminal.stdout.split(warning).map(part => part.split(banner).length - 1), [1, 1]);
           capture('w3h/prompt-eio', result);

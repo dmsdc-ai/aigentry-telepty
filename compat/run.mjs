@@ -57,8 +57,11 @@ function gapEntry(id, spec, gap, index) {
   const namedRows = [...new Set(gap.match(/(?<![\w-])(?:I1-[A-Z]+|I2)-\d+[a-z]?(?![\w-])/g))];
   const rows = namedRows.length ? namedRows : spec.rows;
   assert(rows.every(row => spec.rows.includes(row)), `${id}: gap #${index + 1} names inventory rows outside its case`);
+  const windowsOnly = gap.startsWith('[fixture] [windows] ');
+  const runtimeCells = windowsOnly ? spec.runtimeCells.filter(cell => cell.startsWith('windows/')) : spec.runtimeCells;
+  assert(!windowsOnly || runtimeCells.length, `${id}: Windows gap has no Windows runtime cells`);
   return [`${id}#gap${index + 1}`, { kind, rows,
-    runtimeCells: spec.runtimeCells, note: gap }];
+    runtimeCells, windowsOnly, note: gap }];
 }
 const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
   [id, (spec.gaps ?? []).map((gap, index) => gapEntry(id, spec, gap, index))]));
@@ -154,6 +157,7 @@ try {
   function recordGaps(id, entries = gaps.get(id)) {
     for (const [gapId, gap] of entries) {
       if (gap.kind === 'candidate-only') continue;
+      if (gap.windowsOnly && runtimeOS !== 'windows') continue;
       const spec = lifecycle && gap.kind === 'other-os'
         ? { ...gap, runtimeCells: gap.runtimeCells.filter(cell => !cell.startsWith('linux/')) }
         : gap;

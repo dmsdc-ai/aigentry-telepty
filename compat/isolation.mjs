@@ -46,6 +46,8 @@ const directoryRow = Object.freeze({
 });
 const fixtureOwners = new WeakMap();
 const brokerRuns = new WeakMap();
+const gracefulStopRequest = Symbol('owned graceful stop request');
+const gracefulStopRoute = '/api/daemon/stop';
 const disconnectGrant = { enabled: true, operations: ['inject'], sessions: ['w4-worker'],
   hop_limit: 1, max_payload_bytes: 64, max_requests: 1, window_ms: 86400000, timeout_ms: 10000 };
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -299,6 +301,24 @@ export async function wrap(daemon, id, verb = 'allow', command = ['--', fixtureT
   return run;
 }
 
+export async function observeReadyBridge(daemon, id) {
+  return until(async () => {
+    const reply = await daemon.request('/api/sessions/' + id);
+    assert.equal(reply.status, 200);
+    const row = reply.json();
+    const readiness = row.transport?.readiness;
+    if (readiness?.input_transport_ready?.status !== 'observed') return false;
+    assert.equal(readiness.owner_connected, true);
+    const started = readiness.process_started;
+    assert.equal(started.status, 'observed');
+    assert.equal(started.exec, 'unverified');
+    assert(Number.isSafeInteger(started.pid) && started.pid > 0);
+    assert.equal(readiness.input_transport_ready.child_seq, started.child_seq);
+    assert(row.ptyPid === null || row.ptyPid === started.pid, 'Registered PTY PID must agree with the announced child');
+    return row;
+  }, 'wrapped child to announce input readiness after output');
+}
+
 async function closeSocket(socket) {
   if (socket.readyState === socket.CLOSED) return;
   const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) });
@@ -510,7 +530,7 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
       suite.fixtures.delete(root);
     }
     if (errors.length) throw new AggregateError(errors, 'Could not close constructed responder');
-  });
+  }, undefined, { closeBeforeChildren: windows });
   function checkSentinel() {
     const message = 'CLI attempted a lifecycle action: responder sentinel or state claim changed';
     assert(sentinel.child.exitCode === null && sentinel.child.signalCode === null && !sentinel.closed, message);
@@ -649,7 +669,8 @@ export async function assertWindowsBootRefusal(suite, capture, label, scenario, 
       "code: 'CLIENT_PROFILES_UNAVAILABLE',", "reason: 'platform_unsupported'"]
     : scenario === 'windows-legacy-host' ? ['Error: getaddrinfo ENOTFOUND 127.1', "code: 'ENOTFOUND',"]
     : ['Error: Principal trust is unavailable or unsafe', "code: 'PRINCIPAL_TRUST_UNAVAILABLE'"];
-  for (const line of expected) assert(lines.includes(line), 'Missing negative boot stderr line: ' + line);
+  assert.deepEqual(lines.filter(line => /^(?:Error:|code:|reason:)/.test(line)), expected,
+    'Unexpected negative boot exception fields');
 }
 
 export async function fixture(suite, { offline = false, prepare, prepareClient, preparePrincipal,
@@ -726,7 +747,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       }
     }
     if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
-  });
+  }, undefined, { closeBeforeChildren: windows });
   function checkHome() {
     assert.equal(fs.realpathSync(state), state, 'Fixture state was redirected');
     assert.equal(fs.realpathSync(cwd), cwd, 'Fixture cwd was redirected');
@@ -808,6 +829,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     catch (error) { diagnoseRequest(error, 'listener-check'); throw error; }
     assert(route.startsWith('/api/') && !route.includes('\\'), `Invalid fixture route: ${route}`);
     const target = new URL('http://' + loopback + ':' + port + route);
+    if (decodeURIComponent(target.pathname).toLowerCase().replace(/\/$/, '') === gracefulStopRoute) {
+      assert(phase === gracefulStopRequest && route === gracefulStopRoute && method === 'POST' && auth,
+        'Graceful stop requires the fixture-bound admission');
+    }
     registerFields(headers);
     registerFields(body);
     for (const [name, value] of target.searchParams) registerFields({ [name]: value });
@@ -822,7 +847,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       });
       raw = Buffer.from(await response.arrayBuffer());
     } catch (error) {
-      diagnoseRequest(error, phase);
+      diagnoseRequest(error, phase === gracefulStopRequest ? 'owned-graceful-stop' : phase);
       throw error;
     }
     registerFields(Object.fromEntries(response.headers));
@@ -1566,9 +1591,25 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       checkListener();
       await run.stop();
     }
+    async function stopDaemonGracefully() {
+      requireAdmittedSuite(suite);
+      assert(windows && !offline && !preparePrincipal && suite.fixtures.get(root) === handle && identity,
+        'Graceful stop requires this live Windows legacy fixture');
+      const meta = await verify();
+      const pid = liveWindowsChildPid(run);
+      assert.equal(meta.pid, pid);
+      assert.equal(meta.instance_id, identity.instance_id);
+      const body = { pid, instance_id: identity.instance_id };
+      const reply = await request(gracefulStopRoute, { method: 'POST', body, headers: { connection: 'close' } }, gracefulStopRequest);
+      assert.equal(reply.status, 202);
+      assert.deepEqual(reply.json(), { success: true, accepted: true, ...body, already_stopping: false });
+      assert.deepEqual(await waitForClose(run, 12000), { rc: 0, signal: null }, 'Graceful daemon stop did not exit cleanly');
+      assertVacantPort(port);
+      assert(!fs.existsSync(path.join(state, 'daemon-state.json')), 'Graceful stop retained the fixture state claim');
+    }
     const handle = { root, home, state, cwd, port, token, identity, verify, request, websocket, withBus, cli, cliStart, registerSecret,
       startStrictHandoff, diagnoseRequest,
-      linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon,
+      linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon, stopDaemonGracefully,
       registerDirectory, configureDiscoveryProvider,
       ...(cmuxStandIn ? { standIns: Object.freeze({ cmux: cmuxStandIn.handle }) } : {}),
       get stdout() { return run?.stdout ?? Buffer.alloc(0); },

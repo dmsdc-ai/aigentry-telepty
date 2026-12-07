@@ -68,7 +68,7 @@ The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and 
 
 Baseline, cross and lifecycle compare case IDs, runtime cells and results across their two runs. All class-H jobs use the shared fetch script to verify 34 public consumer files by full commit SHA and file hash. The class-D containers run offline with their lock-pinned local npm registry.
 
-The temporary soak job runs six fresh class-H repetitions on Linux, macOS and Windows for each Node version. It uploads the six result files and the case diagnostics for failed cases in each repetition. It reports every case and runtime cell with a missing, duplicate or differing result, and fails on any difference or unsuccessful repetition. Linux allows 45 minutes (6 × 5 plus 15 for setup and variance), macOS allows 51 minutes (6 × 6 plus 15), and Windows allows 87 minutes (6 × 12 plus 15).
+The temporary soak job runs six fresh class-H repetitions on Linux, macOS and Windows for each Node version on pushes to the G2 compatibility branch and on manual dispatch. It uploads the six result files and the case diagnostics for failed cases in each repetition. It reports every case and runtime cell with a missing, duplicate or differing result, and fails on any difference or unsuccessful repetition. Linux allows 45 minutes (6 × 5 plus 15 for setup and variance), macOS allows 51 minutes (6 × 6 plus 15), and Windows allows 87 minutes (6 × 12 plus 15).
 
 The CI artifact includes the subject tarball, tag commit and digest, and JSONL with case IDs, inventory rows, runtime, and dispositions. The wire directory keeps CLI streams and exit status in separate files, HTTP bodies with status, WebSocket frames, and labelled constructed inputs. Before writing evidence or printing failure details, the runner replaces registered credentials with `<redacted>` and scratch root prefixes with `<scratch>`. Other bytes, including ANSI and OSC, are preserved. Assertions and consumer replays use the original in-memory values.
 
@@ -84,13 +84,15 @@ Baseline's 35 minutes cover twice the 10.24-minute Linux job observed in run 476
 
 The result file is written synchronously. Ten seconds after recording results, a runner that still has active resources prints the remaining handle, request and resource kinds and their counts, then exits nonzero.
 
-Failed rows include error names, codes and syscall names in `error_codes`, including nested causes. The ordinary note keeps the scrubbed error message. Each case's `wire/case-diagnostics/<case ID>/body` records fixture-child counts at teardown and any request failures with the daemon's exit status or signal and scrubbed stderr tail. A detached class-D daemon with discarded output can report process liveness without exit status or stderr.
+Failed rows include error names, codes and syscall names in `error_codes`, including nested causes. The ordinary note keeps the scrubbed error message. Each case's `wire/case-diagnostics/<case ID>/body` records registered fixture child and PTY counts at teardown and any request failures with the daemon's exit status or signal and scrubbed stderr tail. The hosted counts cover harness-registered resources. Class D also observes its detached processes, whose discarded output can leave exit status and stderr unavailable.
 
 ## Result rows
 
 `required.json` lists the package manifests and totals for the full matrix. A case row reports `pass` or `fail` for the implemented assertions on the measured tag cell. Pending cases and cells outside the run are `not measured`. The design's `baseline pass` disposition also requires candidate verification.
 
 Each open arm has its own `<case ID>#gap<n>` row with the manifest note and named inventory rows. If the note names none, the row inherits the case's inventory rows. The kinds are `class-d`, `other-os`, `second-machine`, `person`, `non-public`, `policy`, `fixture` and `candidate-only`. Candidate assertions and candidate-only arms use the `candidate-only` result and are excluded from the tag verdict. Other gaps are `not measured`. A failed case still fails the job. CI compares the sorted test IDs, inventory rows, runtime cells and results across both runs, including gap and candidate-only rows.
+
+A manifest string beginning with `[fixture] [windows]` emits its gap row only for the case's declared Windows runtime cells.
 
 Record an unrun operating system in `runtimeCells` alone. Use an `[other-os]` gap only for a distinct arm that exists on another operating system.
 

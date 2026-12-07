@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertStampInWindow } from './case-scope.mjs';
 import { assertBrokerListener, register, until, using, wrap } from './isolation.mjs';
 import { credentialWitness, interactionWitness, wrongHubSchema } from './strict-cli.mjs';
 
@@ -528,8 +529,8 @@ export const casesW5A = {
         secret(JSON.stringify(body));
         assert.match(nonce, /^[A-Za-z0-9_-]{32}$/, 'approval nonce');
         assert.match(daemonChallenge, /^[A-Za-z0-9_-]{43}$/, 'approval daemon challenge');
-        assert(Number.isSafeInteger(body.expires_at) && body.expires_at >= before + 60000
-          && body.expires_at <= after + 60000, 'approval expiration');
+        assertStampInWindow(capture, 'CT-W5A-007', 'approval-' + label, body.expires_at,
+          before, after, 60000, 'approval expiration');
         const expected = { version: 1, sid: target, epoch: registration.session_epoch, owner_generation: null,
           operation: 'inject', no_enter: noEnter, payload_sha256: sha256(payload.join(' ')),
           nonce, expires_at: body.expires_at, daemon_challenge: daemonChallenge };

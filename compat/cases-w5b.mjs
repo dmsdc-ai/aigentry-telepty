@@ -424,7 +424,8 @@ const cases = {
       const body = received(suite, responseJson(reply, 200, 'takeover/rotated'), 'session_token', 'session_nonce', 'session_epoch');
       assert.match(body.session_epoch, /^[A-Za-z0-9_-]{22}$/);
       assert.notEqual(body.session_epoch, epoch);
-      assert.match(body.session_token, new RegExp('^' + body.session_epoch + '\\.[A-Za-z0-9_-]{43}$'));
+      assert(body.session_token.startsWith(body.session_epoch + '.'));
+      assert(/^[A-Za-z0-9_-]{43}$/.test(body.session_token.slice(body.session_epoch.length + 1)), 'Invalid takeover bearer suffix');
       assert.match(body.session_nonce, /^[A-Za-z0-9_-]{24}$/);
       assert.equal(body.lease_expires_at, Date.parse(body.audit.at) + 300000);
       check(capture, 'takeover/rotated', reply, 200, {
@@ -780,7 +781,8 @@ const cases = {
             'session_token', 'session_nonce', 'session_epoch');
           assert.match(result.session_epoch, /^[A-Za-z0-9_-]{22}$/);
           assert.notEqual(result.session_epoch, epoch);
-          assert.match(result.session_token, new RegExp('^' + result.session_epoch + '\\.[A-Za-z0-9_-]{43}$'));
+          assert(result.session_token.startsWith(result.session_epoch + '.'));
+          assert(/^[A-Za-z0-9_-]{43}$/.test(result.session_token.slice(result.session_epoch.length + 1)), 'Invalid handoff bearer suffix');
           assert.match(result.session_nonce, /^[A-Za-z0-9_-]{24}$/);
           const committed = { schema: 'telepty.cooperative-handoff/v1', session_id: sid, intent_id: body.intent_id,
             state: 'committed', session_epoch: result.session_epoch, credential_generation: 2, owner_generation: null,

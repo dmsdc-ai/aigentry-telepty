@@ -31,7 +31,8 @@ function literalTrie() {
     },
     replace(input) {
       // Visit only descendants of the current byte prefix. Keep the deepest match.
-      const empty = root.replacement ?? (root.children.size === 0 ? 'undefined' : undefined);
+      const empty = root.replacement;
+      if (empty === undefined && root.children.size === 0) return input;
       let chunks, copied = 0;
       for (let start = 0; start <= input.length;) {
         let current = root;

@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkCaseActive, ownCaseResource } from './case-scope.mjs';
-import { fixture, sha256, until, usingCliPty } from './isolation.mjs';
+import { fixture, observeReadyBridge, sha256, until, usingCliPty } from './isolation.mjs';
 import { fixtureTool, windows } from './platform.mjs';
 
 const pathFor = (sid, suffix = '') => `/api/sessions/${sid}${suffix}`;
@@ -936,10 +936,12 @@ export const casesW2C = {
       }, 'create-only child to publish argv');
       capture('w2c/create-options/screen', output);
       capture('w2c/create-options/cli', { stdout: run.stdout, stderr: run.stderr, rc: null, signal: null, running: true });
-      assert.equal(text(run.stderr), windows ? windowsReadinessWarning : '', 'Create-only wrapper stderr');
+      const diagnostic = text(run.stderr);
+      if (windows && diagnostic) assert.equal(diagnostic, windowsReadinessWarning, 'Create-only wrapper stderr');
+      else assert.equal(diagnostic, '', 'Create-only wrapper stderr');
       assert.equal(body(output).screen, 'argv=--help|two words');
       assert(text(run.stdout).includes(`\x1b]0;⚡ telepty :: ${sid}\x07`), 'Create-only wrapper terminal title');
-      const row = body(await daemon.request(pathFor(sid)));
+      const row = windows ? await observeReadyBridge(daemon, sid) : body(await daemon.request(pathFor(sid)));
       assert.deepEqual([row.id, row.type, row.idleTtl, row.idleTtlMs, row.effectiveIdleTtlMs], [sid, 'wrapped', '7m', 420000, 420000]);
     });
   },
@@ -1032,11 +1034,13 @@ export const casesW2C = {
           return result.status === 200 && body(result).screen.includes('argv=--help|two words') && result;
         }, `${verb} child argv`);
         captureRunning(capture, `w2c/alias/${verb}`, run);
-        assert.equal(text(run.stderr), windows ? windowsReadinessWarning : '', `${verb} wrapper stderr`);
+        const diagnostic = text(run.stderr);
+        if (windows && diagnostic) assert.equal(diagnostic, windowsReadinessWarning, `${verb} wrapper stderr`);
+        else assert.equal(diagnostic, '', `${verb} wrapper stderr`);
         capture(`w2c/alias/${verb}-screen`, screen);
         assert(text(run.stdout).includes(`\x1b]0;⚡ telepty :: ${sid}\x07`), `${verb} owner title`);
         assert.equal(body(screen).screen, 'argv=--help|two words');
-        const row = body(await daemon.request(pathFor(sid)));
+        const row = windows ? await observeReadyBridge(daemon, sid) : body(await daemon.request(pathFor(sid)));
         assert.deepEqual([row.id, row.type, row.command, row.idleTtl, row.idleTtlMs, row.effectiveIdleTtlMs],
           [sid, 'wrapped', fixtureTool('/bin/sh'), 'off', null, null]);
       }
@@ -1052,22 +1056,28 @@ export const casesW2C = {
         for (const [label, daemon, ref, suffix] of [
           ['local', owner, sid, ''], ['http-peer', viewer, `${sid}@attachpeer`, ` @ 127.0.0.1:${owner.port}`],
         ]) {
+          let replay = '';
+          if (windows) {
+            // src/transport/websocket.js:558–565 sends one output frame from the owner ring.
+            const probe = await owner.websocket(pathFor(sid));
+            try {
+              const frame = await until(() => probe.frames.find(frame => frame?.type === 'output'), 'viewer replay frame');
+              replay = frame.data;
+              assert(replay.includes(`\x1b]0;${fixtureTool('/bin/cat')}\x07`), 'Replayed Windows child title');
+              capture(`w2c/attach/${label}-viewer-replay`, { frame: Buffer.from(JSON.stringify(frame)) });
+            } finally {
+              probe.socket.terminate();
+            }
+          }
           const run = await daemon.cliStart(['attach', ref]);
           const banner = `\x1b]0;⚡ telepty :: ${sid}${suffix}\x07\x1b[32mEntered room '${sid}'`
             + `${suffix ? ` (127.0.0.1:${owner.port})` : ''}.\x1b[0m\n\n`;
           await until(() => {
             assert.equal(run.child.exitCode, null, `${label} attach exited`);
-            return text(run.stdout).length >= banner.length;
+            return text(run.stdout).length >= banner.length + replay.length;
           }, `${label} attach handoff`);
           captureRunning(capture, `w2c/attach/${label}`, run);
-          if (windows) {
-            // cli.js:4078–4104 prints the banner and then forwards the captured PTY screen.
-            assert.equal(text(run.stdout).slice(0, banner.length), banner);
-            assert((await until(() => text(run.stdout).slice(banner.length).includes(
-              `\x1b]0;${fixtureTool('/bin/cat')}\x07`), 'replayed Windows child title')));
-          } else {
-            assert.equal(text(run.stdout), banner);
-          }
+          assert.equal(text(run.stdout), banner + replay);
           assert.equal(text(run.stderr), '');
         }
       }, { sharedToken: owner.token });
