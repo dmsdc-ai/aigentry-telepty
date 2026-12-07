@@ -8,10 +8,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkCaseActive, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { checkCaseActive, errorCodes, noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { evidenceSecrets } from './evidence.mjs';
 import { bridgeCommand, buildDiscoveryFixture, checkSuiteRoot, defaultPort, fixtureSearchPath, fixtureSystemEnvironment, fixtureTool, killCliPty,
-  closeWindowsCliPtyHandles, native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram, windows } from './platform.mjs';
+  closeWindowsCliPtyHandles, native, ownsListener, portIsVacant, removeFixtureTree, scratchSpellings, startTick, tarProgram,
+  windows, windowsDescendantNames } from './platform.mjs';
 import { admitApproval, admitStrictCli, checkedStateFile, handoffArgv, requestsApprovalFile, strictCliCommands,
   strictOperator } from './strict-cli.mjs';
 
@@ -735,6 +736,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       try { await closeDirectory(directory.server); } catch (error) { errors.push(error); }
     }
     if (!ptys.size && children.every(child => child.closed)) {
+      const removalStarted = performance.now();
       try {
         removeFixtureTree(root);
         suite.fixtures.delete(root);
@@ -742,6 +744,14 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         if (windows && typeof error.path === 'string') {
           const leaf = path.relative(root, error.path).split(path.sep)[0];
           error.compatResource = { work: 'fixture-work', home: 'fixture-home', tmp: 'fixture-temp' }[leaf] ?? 'fixture-root';
+          if (error.code === 'EBUSY') {
+            error.compatRemovalMs = Math.round(performance.now() - removalStarted);
+            try {
+              error.compatDescendantNames = windowsDescendantNames(children.map(child => child.child.pid));
+            } catch (inspectionError) {
+              error.compatDescendantInspection = errorCodes(inspectionError);
+            }
+          }
         }
         errors.push(error);
       }

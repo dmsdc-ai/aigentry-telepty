@@ -69,6 +69,9 @@ export function errorCodes(error) {
     if (typeof syscall === 'string' && /^[a-z][a-zA-Z0-9_]{0,31}$/.test(syscall)) fields.syscall = syscall;
     if (['fixture-work', 'fixture-home', 'fixture-temp', 'fixture-root'].includes(value.compatResource)) {
       fields.resource = value.compatResource;
+      if (Number.isSafeInteger(value.compatRemovalMs)) fields.removalMs = value.compatRemovalMs;
+      if (Array.isArray(value.compatDescendantNames)) fields.descendantNames = value.compatDescendantNames;
+      if (value.compatDescendantInspection) fields.descendantInspection = value.compatDescendantInspection;
     }
     const nested = visit(cause);
     if (nested) fields.cause = nested;
@@ -102,9 +105,10 @@ export function assertStampInWindow(label, value, before, after, ttl, message,
   const matches = skew => hasStamp && (endpointsOnly
     ? within(before, before, skew) || within(after, after, skew)
     : within(before, after, skew));
+  const scope = currentCase.getStore();
+  if (clockSkewMs && scope && !scope.finished) scope.bracketedAssertions++;
   if (matches(0)) return;
 
-  const scope = currentCase.getStore();
   // A rounded stamp represents a bucket. Measure each side from its nearest possible millisecond.
   const distances = hasStamp ? { fromBeforeMs: stamped + resolutionMs - 1 - before, toAfterMs: after - stamped }
     : { fromBeforeMs: null, toAfterMs: null };
@@ -145,7 +149,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
   const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [],
-    clockMisses: [], finished: false };
+    clockMisses: [], bracketedAssertions: 0, finished: false };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -182,6 +186,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
     report({ childrenBeforeTeardown: before, childrenAfterTeardown: after,
       childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
       requestFailures: scope.requests,
+      ...(scope.bracketedAssertions ? { bracketedAssertions: scope.bracketedAssertions } : {}),
       ...(scope.clockMisses.length ? { clockMisses: scope.clockMisses } : {}),
       ...(scope.clockAllowance ? { clockAllowance: scope.clockAllowance } : {}),
       ...(errors.length ? { teardownErrors: errors.map(errorCodes) } : {}) });

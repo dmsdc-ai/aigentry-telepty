@@ -1051,6 +1051,9 @@ export const casesW2C = {
     await using(suite, async owner => {
       const sid = 'attach-control';
       await wrapped(owner, capture, 'w2c/attach/owner', 'allow', sid);
+      // Named attach immediately sends the 80x30 fallback geometry (cli.js:4089–4095).
+      // The Windows owner can emit a redraw for that resize while stdout is being sampled.
+      const redraw = '\x1b[?25l' + '\x1b[K\r\n'.repeat(29) + '\x1b[K\x1b[H\x1b[?25h';
       await using(suite, async viewer => {
         viewer.usePeer('attachpeer', owner);
         for (const [label, daemon, ref, suffix] of [
@@ -1072,12 +1075,19 @@ export const casesW2C = {
           const run = await daemon.cliStart(['attach', ref]);
           const banner = `\x1b]0;⚡ telepty :: ${sid}${suffix}\x07\x1b[32mEntered room '${sid}'`
             + `${suffix ? ` (127.0.0.1:${owner.port})` : ''}.\x1b[0m\n\n`;
+          const expected = banner + replay;
+          const accepted = windows ? [expected, expected + redraw]
+            .concat(suffix ? [expected + redraw + redraw] : []) : [expected];
           await until(() => {
             assert.equal(run.child.exitCode, null, `${label} attach exited`);
-            return text(run.stdout).length >= banner.length + replay.length;
+            const output = text(run.stdout);
+            if (output.length < expected.length) return false;
+            // Wait out a partial redraw, but surface other differing bytes in the assertion.
+            return accepted.includes(output) || !accepted.some(value => value.startsWith(output));
           }, `${label} attach handoff`);
           captureRunning(capture, `w2c/attach/${label}`, run);
-          assert.equal(text(run.stdout), banner + replay);
+          if (windows) assert(accepted.includes(text(run.stdout)), `${label} room banner, replay and complete redraw`);
+          else assert.equal(text(run.stdout), expected);
           assert.equal(text(run.stderr), '');
         }
       }, { sharedToken: owner.token });
@@ -1101,11 +1111,10 @@ export const casesW2C = {
           await until(() => windows
             ? terminal.stdout.includes(`\x1b]0;⚡ telepty :: ${sid}\x07`) && terminal.stdout.includes(`Entered room '${sid}'.`)
             : terminal.stdout.includes(title), 'picker selected viewer');
-        } catch (error) {
-          if (windows) capture('case-diagnostics/CT-W2C-018/windows-selection-failure', {
+        } finally {
+          if (windows) capture('case-diagnostics/CT-W2C-018/windows-selection', {
             stdout: terminal.stdout, stderr: '', rc: terminal.exit?.exitCode ?? null, running: !terminal.exit,
           });
-          throw error;
         }
         capture('w2c/attach/picker', { stdout: terminal.stdout, stderr: '', rc: null, signal: null, running: true });
       });

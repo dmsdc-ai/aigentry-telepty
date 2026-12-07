@@ -121,6 +121,7 @@ try {
 }
 const destination = path.resolve(output);
 const sends = new Map();
+const clockSummary = { bracketedAssertions: 0, neededAllowance: 0 };
 let failures = 0;
 const { scrubText, scrubBytes } = suite;
 function writeText(file, value) {
@@ -205,9 +206,15 @@ try {
       (sends.get(source) ?? []).filter(entry => labels.includes(entry.label)));
     const observed = captured.map(entry => entry.label);
     const evidence = sources.length ? `Live send captures: ${observed.join(', ') || '(none)'}` : '';
-    const report = diagnostics => capture('case-diagnostics/' + id, {
-      transport: 'json', bytes: Buffer.from(JSON.stringify(diagnostics, null, 2) + '\n'),
-    });
+    const report = diagnostics => {
+      capture('case-diagnostics/' + id, {
+        transport: 'json', bytes: Buffer.from(JSON.stringify(diagnostics, null, 2) + '\n'),
+      });
+      if (runtimeOS === 'windows') {
+        clockSummary.bracketedAssertions += diagnostics.bracketedAssertions ?? 0;
+        clockSummary.neededAllowance += diagnostics.clockAllowance?.count ?? 0;
+      }
+    };
     const started = performance.now();
     try {
       const measured = await runFixtureCase(async () => {
@@ -259,6 +266,11 @@ try {
     if (lifecycle === isClassD(spec.tagControl) && (!selected.length || ordered.includes(spec.tagControl))) {
       record(id, { ...spec, kind: 'candidate-only' }, 'candidate-only', 'candidate-only', spec.note ?? spec.asserts);
     }
+  }
+  if (runtimeOS === 'windows') {
+    const summary = JSON.stringify(clockSummary);
+    writeText(path.join(destination, 'clock-summary.json'), summary + '\n');
+    console.log('Windows clock brackets ' + summary);
   }
 } catch (error) {
   failures++;

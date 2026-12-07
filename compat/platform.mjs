@@ -327,6 +327,26 @@ export function removeFixtureTree(root) {
   fs.rmSync(root, { recursive: true, force: true, ...retry });
 }
 
+export function windowsDescendantNames(fixtureChildPids) {
+  assert(windows && admittedRoot, 'Process diagnostics require admitted Windows scratch');
+  const rows = winRows('$rows = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } ' +
+    '| Select-Object ProcessId,ParentProcessId,Name', 5000);
+  // A child can still refer to a fixture parent that has already exited.
+  const parents = new Set([process.pid, ...fixtureChildPids.filter(pid => Number.isSafeInteger(pid) && pid > 0)]);
+  const names = new Set();
+  for (;;) {
+    const before = parents.size;
+    for (const { ProcessId: pid, ParentProcessId: parent, Name: name } of rows) {
+      if (parents.has(pid) || !parents.has(parent)) continue;
+      parents.add(pid);
+      if (typeof name === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\.exe$/i.test(name)) {
+        names.add(name.toLowerCase());
+      }
+    }
+    if (parents.size === before) return [...names].sort().slice(0, 32);
+  }
+}
+
 export function assertPrivateFixtureFile(file) {
   const stat = fs.statSync(file);
   if (!windows) {

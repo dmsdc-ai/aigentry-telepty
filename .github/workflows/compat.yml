@@ -230,6 +230,11 @@ jobs:
                   cd "$output/run/wire/case-diagnostics" &&
                   jq -c 'select(.clockAllowance) | {test: (input_filename | split("/") | .[-2]), clockAllowance}' CT-*/body
                 ) > "$results/$n-clock-allowances.jsonl" || status=1
+                cp "$output/run/clock-summary.json" "$results/$n-clock-summary.json" || status=1
+                jq -e --slurpfile allowances "$results/$n-clock-allowances.jsonl" '
+                  .bracketedAssertions > 0 and .neededAllowance <= .bracketedAssertions and
+                  .neededAllowance == ([$allowances[].clockAllowance.count] | add // 0)
+                ' "$results/$n-clock-summary.json" >/dev/null || status=1
               fi
               failed=$(jq -r 'select(.result == "fail") | .test |
                 if test("^CT-[A-Z0-9-]+$") then . else error("Invalid failed case ID") end' "$raw")
