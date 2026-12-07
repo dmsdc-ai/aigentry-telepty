@@ -73,6 +73,29 @@ function bindEvidence(suite, capture) {
   };
 }
 
+function assertStampInWindow(capture, caseId, label, value, before, after, ttl, message) {
+  const stamped = value - ttl;
+  const valid = Number.isSafeInteger(value) && stamped >= before && stamped <= after;
+  if (!valid) {
+    const deadline = performance.now() + 25;
+    let previous = Date.now();
+    let smallestStep = Infinity;
+    let steps = 0;
+    while (steps < 4 && performance.now() < deadline) {
+      const current = Date.now();
+      if (current === previous) continue;
+      smallestStep = Math.min(smallestStep, Math.abs(current - previous));
+      previous = current;
+      steps++;
+    }
+    capture('case-diagnostics/' + caseId + '/' + label + '-clock-miss', { bytes: Buffer.from(JSON.stringify({
+      fromBeforeMs: stamped - before, toAfterMs: after - stamped, widthMs: after - before,
+      smallestClockStepMs: Number.isFinite(smallestStep) ? smallestStep : null,
+    })) });
+  }
+  assert(valid, message);
+}
+
 function firstDifference(actual, expected, at = '$') {
   if (actual === null || expected === null || typeof actual !== 'object' || typeof expected !== 'object') return at;
   const prototype = Object.getPrototypeOf(expected);
@@ -466,8 +489,8 @@ export const casesW2H = {
         'session_epoch', 'credential_generation', 'session_nonce', 'provenance_capable']);
       assert.deepEqual(pick(mailbox, ['session_id', 'type', 'command', 'cwd', 'credential_generation', 'provenance_capable']), {
         session_id: 'reg-poll', type: 'mailbox', command: 'fixture', cwd: daemon.cwd, credential_generation: 1, provenance_capable: false });
-      assert(Number.isInteger(mailbox.lease_expires_at) && mailbox.lease_expires_at >= before + 300000
-        && mailbox.lease_expires_at <= after + 300000, 'lease_expires_at is epoch ms now + 300 s');
+      assertStampInWindow(capture, 'CT-W2H-001', 'registration-lease', mailbox.lease_expires_at, before, after, 300000,
+        'lease_expires_at is epoch ms now + 300 s');
 
       // Re-registration without the credential: 200, same epoch, delivery changes ignored.
       const again = await post(daemon, `${api}/register`, { session_id: 'reg-plain', cwd: daemon.cwd, command: 'fixture-two',
@@ -694,8 +717,15 @@ export const casesW2H = {
       // the liveness check. No other process is created between the kill and the observed end; the daemon that
       // holds the kill timer is stopped before the case returns; cleanup never uses the kill route.
       await settle(async () => {
-        const args = selfExiting(windowsHost ? "printf 'compat-kill-ready\\n'; " : '');
-        response(await post(daemon, `${api}/spawn`, { session_id: 'kill-pty', command: fixtureTool('/bin/sh'), args, cwd: daemon.cwd }), 201);
+        // Windows uses one process so taskkill cannot race a shell forking its next sleep in the fixture cwd.
+        const command = windowsHost ? process.execPath : fixtureTool('/bin/sh');
+        const args = windowsHost ? ['-e',
+          'const fs = require("node:fs"); const marker = process.argv[1]; ' +
+          'process.stdout.write("compat-kill-ready\\n"); ' +
+          'setInterval(() => { if (fs.existsSync(marker)) process.exit(0); }, 50); ' +
+          'setTimeout(() => process.exit(0), 60000);',
+          path.join(daemon.cwd, 'compat-release')] : selfExiting();
+        response(await post(daemon, `${api}/spawn`, { session_id: 'kill-pty', command, args, cwd: daemon.cwd }), 201);
         const ptyPid = response(await daemon.request(session('kill-pty'))).ptyPid;
         assert(Number.isSafeInteger(ptyPid) && ptyPid > 0, 'Spawned session publishes its PTY pid');
         if (windowsHost) {
@@ -1236,7 +1266,8 @@ export const casesW2H = {
       const { approval } = answer;
       format(approval.nonce, b64url(32), 'approval nonce');
       format(approval.daemon_challenge, b64url(43), 'daemon challenge');
-      assert(approval.expires_at >= before + 60000 && approval.expires_at <= after + 60000, 'Challenge expires 60 s after issue');
+      assertStampInWindow(capture, 'CT-W2H-013', 'approval', approval.expires_at, before, after, 60000,
+        'Challenge expires 60 s after issue');
       assert.deepEqual(omit(approval, ['nonce', 'daemon_challenge', 'expires_at']), { version: 1, sid: 'approval-protected',
         epoch: protectedSession.session_epoch, owner_generation: null, operation: 'inject', no_enter: false, payload_sha256: body.payload_sha256 });
       assert.deepEqual(pick(answer, ['ok', 'write_ingress']), { ok: true, write_ingress: 'inject-only' });
@@ -1654,7 +1685,7 @@ export const casesW2H = {
       assert.deepEqual(response(await read('mbx-absent'), 404), { error: 'Session not found' });
       const before = Math.floor(Date.now() / 1000);
       for (const prompt of ['m-one', 'm-two']) response(await post(daemon, session('mbx', '/inject'), { prompt, from: 'orchestrator' }));
-      const after = Math.ceil(Date.now() / 1000);
+      const after = Math.floor(Date.now() / 1000);
       const full = await read('mbx');
       record('W2H/mailbox-pending', full);
       const body = response(full);
@@ -1757,7 +1788,7 @@ export const casesW2H = {
         record(`W2H/lease-${seconds}`, result);
         const answer = response(result);
         assert.deepEqual(omit(answer, ['lease_expires_at']), { success: true, session_id: 'leased', type: 'mailbox' });
-        assert(answer.lease_expires_at >= before + seconds * 1000 && answer.lease_expires_at <= after + seconds * 1000,
+        assertStampInWindow(capture, 'CT-W2H-023', 'renewal-' + seconds, answer.lease_expires_at, before, after, seconds * 1000,
           `lease_expires_at is now + ${seconds} s`);
         current = answer.lease_expires_at;
       }

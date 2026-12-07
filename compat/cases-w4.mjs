@@ -481,8 +481,26 @@ export const casesW4 = {
       const timed = forwardBody(local, body.expected_epoch, 'compat timeout');
       const timeout = httpJson(await postForward(local, capture, 'forward-timeout', timed), 202);
       assert.deepEqual(timeout, expectedReceipt(timeout, peer, timed, 'outcome_unknown',
-        { code: 'PEER_OUTCOME_UNKNOWN' }));
+        windows ? { remote_status: 502, code: 'REMOTE_REFUSED' } : { code: 'PEER_OUTCOME_UNKNOWN' }));
       assert.deepEqual(httpJson(await postForward(local, capture, 'forward-timeout-replay', timed), 202), timeout);
+      if (windows) {
+        const timedDelivery = await until(() => inputs[1], 'receiver observes the Windows timeout-arm delivery', 3000);
+        assert.deepEqual(JSON.parse(timedDelivery.input), { action: 'Inject', workspace: sid, text: timed.prompt });
+        // Replay the same admitted inbound reservation to observe the receiver code hidden by REMOTE_REFUSED.
+        const replay = await peer.request('/api/forwarded/sessions/' + sid + '/inject', {
+          method: 'POST', body: { prompt: timed.prompt, no_enter: timed.no_enter, expected_epoch: timed.expected_epoch,
+            exact_target: true, claimed_cross_host: true,
+            forwarding: { hop: 1, key: digest('outbound:' + timed.idempotency_key) } },
+        });
+        capture('case-diagnostics/CT-W4-009/windows-timeout-ingress-replay', replay);
+        const { inject_id: injectId, ...failure } = httpJson(replay, 502);
+        assert.match(injectId, /^[a-f0-9-]{36}$/);
+        assert.deepEqual(failure, {
+          success: false, code: 'DELIVERY_UNCERTAIN', delivery_uncertain: true, bytes_written: null,
+          retryable: false, submit: 'skipped',
+        });
+        assert.equal(inputs.length, 2, 'An inbound receipt replay does not deliver a second time');
+      }
     })));
   },
 

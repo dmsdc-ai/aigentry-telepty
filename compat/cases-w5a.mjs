@@ -518,6 +518,7 @@ export const casesW5A = {
         constructed(capture, 'approval/' + label + '/argv', args);
         const before = Date.now();
         const result = await daemon.cli(args);
+        const after = Date.now();
         assert.equal(result.rc, 0, 'approval challenge exit');
         assert.equal(result.signal, null, 'approval challenge signal');
         assert.equal(String(result.stderr), '', 'approval challenge stderr');
@@ -528,7 +529,7 @@ export const casesW5A = {
         assert.match(nonce, /^[A-Za-z0-9_-]{32}$/, 'approval nonce');
         assert.match(daemonChallenge, /^[A-Za-z0-9_-]{43}$/, 'approval daemon challenge');
         assert(Number.isSafeInteger(body.expires_at) && body.expires_at >= before + 60000
-          && body.expires_at <= Date.now() + 60000, 'approval expiration');
+          && body.expires_at <= after + 60000, 'approval expiration');
         const expected = { version: 1, sid: target, epoch: registration.session_epoch, owner_generation: null,
           operation: 'inject', no_enter: noEnter, payload_sha256: sha256(payload.join(' ')),
           nonce, expires_at: body.expires_at, daemon_challenge: daemonChallenge };

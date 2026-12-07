@@ -717,7 +717,13 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       try {
         removeFixtureTree(root);
         suite.fixtures.delete(root);
-      } catch (error) { errors.push(error); }
+      } catch (error) {
+        if (windows && typeof error.path === 'string') {
+          const leaf = path.relative(root, error.path).split(path.sep)[0];
+          error.compatResource = { work: 'fixture-work', home: 'fixture-home', tmp: 'fixture-temp' }[leaf] ?? 'fixture-root';
+        }
+        errors.push(error);
+      }
     }
     if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
   });

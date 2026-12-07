@@ -1072,17 +1072,31 @@ export const casesW2C = {
         }
       }, { sharedToken: owner.token });
       await usingCliPty(suite, owner, ['attach'], async terminal => {
+        const prompt = windows ? '\r\nSelect a session number to attach:\x1b[K' : 'Select a session number to attach: ';
         try {
-          await until(() => terminal.stdout.includes('Select a session number to attach: '), 'attach picker prompt');
+          await until(() => terminal.stdout.includes(prompt), 'attach picker prompt');
         } finally {
-          if (windows) capture('w2c/attach/windows-picker-prompt', {
+          if (windows) capture('case-diagnostics/CT-W2C-018/windows-picker-prompt', {
             stdout: terminal.stdout, stderr: '', rc: terminal.exit?.exitCode ?? null, running: !terminal.exit,
           });
         }
-        assert(terminal.stdout.includes(`  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - ${fixtureTool('/bin/cat')}`), 'Picker row');
+        // cli.js:4041–4046 supplies the same row and question; ConPTY renders the reset and blank cells differently.
+        const row = windows
+          ? `  [1] \x1b[36m${sid} \x1b[m(\x1b[33mLocal\x1b[m) - ${fixtureTool('/bin/cat')}\r\n`
+          : `  [1] \x1b[36m${sid}\x1b[0m (\x1b[33mLocal\x1b[0m) - ${fixtureTool('/bin/cat')}`;
+        assert(terminal.stdout.includes(row), 'Picker row');
         terminal.pty.write('1\r');
         const title = `\x1b]0;⚡ telepty :: ${sid}\x07\x1b[32mEntered room '${sid}'.\x1b[0m\r\n\r\n`;
-        await until(() => terminal.stdout.includes(title), 'picker selected viewer');
+        try {
+          await until(() => windows
+            ? terminal.stdout.includes(`\x1b]0;⚡ telepty :: ${sid}\x07`) && terminal.stdout.includes(`Entered room '${sid}'.`)
+            : terminal.stdout.includes(title), 'picker selected viewer');
+        } catch (error) {
+          if (windows) capture('case-diagnostics/CT-W2C-018/windows-selection-failure', {
+            stdout: terminal.stdout, stderr: '', rc: terminal.exit?.exitCode ?? null, running: !terminal.exit,
+          });
+          throw error;
+        }
         capture('w2c/attach/picker', { stdout: terminal.stdout, stderr: '', rc: null, signal: null, running: true });
       });
       assert.equal(body(await owner.request(pathFor(sid))).type, 'wrapped');

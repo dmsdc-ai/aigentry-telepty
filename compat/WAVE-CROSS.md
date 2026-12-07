@@ -146,6 +146,14 @@ No Windows cell was removed. The failing cases' inventory rows contain no Window
 - CT-W2C-025 and CT-W2C-026 observed Windows exit code 1 with no signal in all four first signal arms. The tag uses `taskkill /T /F` for both signal labels (`src/lifecycle.js:103–115`, `src/win-kill-process.js:25–43)). The test pins that exit tuple and keeps asserting the tag's reported operation and record removal.
 - CT-W3H-022 retains the legacy forwarded receipt and checks the strict daemon boot refusal before the strict receipt and broker arms. The strict authority file is valid and confined, and the failure matches `src/principal/authority-file.js:13–26`.
 
+### Third Windows run
+
+- Both Windows cells exited on their own after both repetitions. The ten-second watchdog did not run.
+- CT-W2C-018 shows the picker waiting for input in all four captures. The tag writes the question at `cli.js:4046`. ConPTY replaces the trailing space with a line erase and renders the selected row with different SGR resets. The Windows assertions use the captured prompt and row bytes before entering the selection.
+- CT-W4-009's Windows timeout control receives the peer's HTTP 502 and records `REMOTE_REFUSED` in all four runs. The fixture wrote no delivery receipt. The destination's EOF without a receipt gives `DELIVERY_UNCERTAIN` in `src/mailbox/session-delivery.js:112–122`. The origin maps that 502 at `src/peer-forwarding.js:215–224`. On Unix, the held socket leaves the forwarding fetch pending until its deadline. Windows now checks the observed outbound receipt and replays the destination's existing reservation to check the inbound result.
+- CT-W2H-004 recorded a successful process kill and an `EBUSY` on fixture removal in one repetition. A Git shell in this case can start a fresh `sleep` while the Windows kill enumerates its process tree. The Windows witness now waits in one process. Teardown also records which fixture directory was busy, without publishing the path.
+- CT-W2H-001 and CT-W2H-013 already bracket the request, and the tag uses millisecond timestamps without rounding. The failed captures omit the server stamp and both harness bounds. On a miss the case records only the signed distances from the bounds, the bracket width, and the smallest observed harness clock step. This also covers the existing lease-renewal bounds in CT-W2H-023.
+
 ## Hunks in files owned by others
 
 - `strict-cli.mjs`, `checkedStateFile`: replace `file.startsWith(state + '/')` with `file.startsWith(state + path.sep)`. Keep the absolute path, normalization, parent and leaf realpath, regular file and single-link checks. Reapply this one-line hunk on top of fx-strict if needed.

@@ -152,15 +152,21 @@ jobs:
   soak:
     name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min. Allow 15 min for setup and variance.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 51 || 45 }}
+    # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min, Windows 6 × 12 min. Plus 15 min.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 87 || matrix.os == 'macos-latest' && 51 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node: ['20', '26.13.0']
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        env:
+          GIT_CONFIG_COUNT: ${{ runner.os == 'Windows' && '2' || '0' }}
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.eol
+          GIT_CONFIG_VALUE_1: lf
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -175,16 +181,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/telepty-input" "$RUNNER_TEMP/telepty-evidence"
           git archive v0.11.4 > "$RUNNER_TEMP/telepty-input/tag.tar"
           docker build --build-arg NODE_VERSION=${{ matrix.node }} -f compat/Dockerfile -t telepty-compat .
-      - name: Prepare pristine tag and dependencies on macOS
-        if: runner.os == 'macOS'
+      - name: Prepare pristine tag and dependencies on macOS and Windows
+        if: runner.os != 'Linux'
+        shell: bash
         run: sh compat/prepare-native.sh
       - name: Fetch pinned public consumer files
-        run: sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
+          sh compat/fetch-consumers.sh "$RUNNER_TEMP/telepty-consumer"
       - name: Run and compare six independent class-H repetitions
         shell: bash
         env:
           COMPAT_NATIVE_RUNNER: hosted-disposable
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then RUNNER_TEMP=$(cygpath -m "$RUNNER_TEMP"); fi
           evidence="$RUNNER_TEMP/telepty-evidence"
           input="$RUNNER_TEMP/telepty-input"
           results="$RUNNER_TEMP/telepty-soak-results"
@@ -211,6 +222,20 @@ jobs:
               cp "$raw" "$results/$n-results.jsonl"
               jq -sS 'sort_by(.test, .runtime_cell) | map({test,rows,runtime_cell,result})' \
                 "$raw" > "$results/$n-sorted.json"
+              failed=$(jq -r 'select(.result == "fail") | .test |
+                if test("^CT-[A-Z0-9-]+$") then . else error("Invalid failed case ID") end' "$raw")
+              if [ -n "$failed" ]; then
+                status=1
+                mkdir -p "$results/$n-case-diagnostics"
+                for case_id in $failed; do
+                  diagnostics="$output/run/wire/case-diagnostics/$case_id"
+                  if [ -d "$diagnostics" ]; then
+                    cp -R "$diagnostics" "$results/$n-case-diagnostics/$case_id"
+                  else
+                    printf 'Missing diagnostics for repetition %s case %s\n' "$n" "$case_id" >&2
+                  fi
+                done
+              fi
             else
               printf 'Soak repetition %s produced no results\n' "$n" >&2
               printf '[]\n' > "$results/$n-sorted.json"

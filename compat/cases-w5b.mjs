@@ -275,11 +275,21 @@ function wsRefusal(capture, label, upgrade, status, code, error) {
   assert.equal(upgrade.headers.get('content-length'), String(upgrade.bytes.length));
 }
 
-function checkOwnerGreeting(suite, hello, epoch, cooperative = false) {
+function checkGreetingExpiry(hello, carrier) {
+  const receivedAt = Date.now();
+  const [, claims] = carrier['x-telepty-principal'].split('.');
+  const { expires_at: expiresAt } = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8'));
+  // The verifier accepts only an already issued proof (proof.js:105–124).
+  // The transports cap their lifetime at that proof's expiry.
+  assert.equal(hello.expires_at, expiresAt * 1000);
+  assert(Number.isSafeInteger(hello.expires_at) && hello.expires_at > receivedAt);
+}
+
+function checkOwnerGreeting(suite, hello, epoch, carrier, cooperative = false) {
   received(suite, hello, 'token', 'readiness_nonce');
   assert.match(hello.token, uuid);
   assert.match(hello.connection_id, uuid);
-  assert(Number.isSafeInteger(hello.expires_at) && hello.expires_at > Date.now());
+  checkGreetingExpiry(hello, carrier);
   const generation = hello.interaction_binding?.owner_generation;
   assert.match(generation, uuid);
   assert.deepEqual(hello, { type: 'owner_token', token: hello.token, input_policy: 'guarded',
@@ -454,9 +464,8 @@ const cases = {
         await socketProbe(suite, daemon, route, carrier, async ({ upgrade, frames, socket, closed }) => {
           assert.equal(upgrade.status, 101);
           const hello = await frame(capture, 'ws/' + name + '-hello', frames);
-          assert(Number.isSafeInteger(hello.expires_at) && hello.expires_at > Date.now());
           if (name === 'owner') {
-            checkOwnerGreeting(suite, hello, epoch);
+            checkOwnerGreeting(suite, hello, epoch, carrier);
             const route = '/api/observe/sessions/' + sid;
             await socketProbe(suite, daemon, route, { 'x-telepty-principal': socketProof(route, 'session.observe', epoch) },
               async ({ upgrade, frames }) => {
@@ -471,6 +480,7 @@ const cases = {
                 });
               });
           } else if (name === 'bus' || name === 'input') {
+            checkGreetingExpiry(hello, carrier);
             assert.match(hello.connection_id, uuid);
             assert.deepEqual(hello, {
               schema: name === 'bus' ? 'telepty.bus-effect-stream/v1' : 'telepty.input-stream/v1',
@@ -520,6 +530,7 @@ const cases = {
               assert.deepEqual(await frame(capture, 'ws/input-receipt-read-back', frames, 2), receipt);
             }
           } else {
+            checkGreetingExpiry(hello, carrier);
             const type = { 'application-events': 'application_events', events: 'session_events', observe: 'observer' }[name];
             const schema = { 'application-events': 'application-events', events: 'session-events', observe: 'observer' }[name];
             assert.deepEqual(hello, { type, schema: 'telepty.read-only-' + schema + '/v1', session_id: sid,
@@ -689,11 +700,11 @@ const cases = {
       const issued = await create({ cooperative_handoff: true });
       const epoch = issued.session_epoch;
       const bearer = { 'x-telepty-session-token': issued.session_token };
-      await socketProbe(suite, daemon, route, { ...bearer,
-        'x-telepty-principal': socketProof(route, 'session.owner', epoch) }, async ({ upgrade, frames, socket }) => {
+      const carrier = { ...bearer, 'x-telepty-principal': socketProof(route, 'session.owner', epoch) };
+      await socketProbe(suite, daemon, route, carrier, async ({ upgrade, frames, socket }) => {
         assert.equal(upgrade.status, 101);
         const owner = await frame(locked, 'handoff/locked-owner', frames);
-        checkOwnerGreeting(suite, owner, epoch, true);
+        checkOwnerGreeting(suite, owner, epoch, carrier, true);
         const generation = owner.interaction_binding.owner_generation;
         const body = { intent_id: '0a65874e-3fa4-4d82-9af9-cea564270b30', expected_epoch: epoch,
           credential_generation: 1, owner_generation: generation };
@@ -723,11 +734,11 @@ const cases = {
         const bearer = { 'x-telepty-session-token': issued.session_token };
         check(healthy, 'handoff/no-bearer', await signed('POST', handoff, 'session.takeover', { epoch, body: {} }),
           403, { ...failure('HANDOFF_BEARER_REQUIRED'), retryable: false });
-        await socketProbe(suite, daemon, route, { ...bearer,
-          'x-telepty-principal': socketProof(route, 'session.owner', epoch) }, async ({ upgrade, frames, socket, closed }) => {
+        const carrier = { ...bearer, 'x-telepty-principal': socketProof(route, 'session.owner', epoch) };
+        await socketProbe(suite, daemon, route, carrier, async ({ upgrade, frames, socket, closed }) => {
           assert.equal(upgrade.status, 101);
           const owner = await frame(healthy, 'handoff/owner', frames);
-          checkOwnerGreeting(suite, owner, epoch, true);
+          checkOwnerGreeting(suite, owner, epoch, carrier, true);
           const generation = owner.interaction_binding.owner_generation;
           // This is a protocol stand-in for an incumbent. It owns no process
           // and acknowledges only the stop intent delivered to this socket.
@@ -735,13 +746,14 @@ const cases = {
             credential_generation: 1, owner_generation: generation };
           captureJson(healthy, 'constructed/handoff-attempt', { method: 'POST', target: handoff, body }, 'constructed');
           const intentReady = until(() => frames[1], 'cooperative stop intent', 7000).then(() => ({ intent: true }));
-          const { pending } = await until(async () => {
+          const { pending, before } = await until(async () => {
+            const before = Date.now();
             const pending = signed('POST', handoff, 'session.takeover', { epoch, body, headers: bearer, recordInput: false });
             const first = await Promise.race([
               pending.then(reply => ({ reply })),
               intentReady,
             ]);
-            if (first.intent) return { pending };
+            if (first.intent) return { pending, before };
             const early = responseJson(first.reply, first.reply.status, 'handoff/early-response');
             const code = /^[A-Z][A-Z0-9_]{0,95}$/.test(early?.code ?? '') ? early.code : 'no valid code';
             // Ledger recovery may still be in progress. Retry only the exact
@@ -752,7 +764,10 @@ const cases = {
             return false;
           }, 'cooperative handoff to reach incumbent', 7000);
           const intent = await frame(healthy, 'handoff/stop-intent', frames, 1);
-          assert(Number.isSafeInteger(intent.deadline) && intent.deadline > Date.now());
+          const after = Date.now();
+          // src/principal/cooperative-handoff.js:51,130 uses the default 4 s stop window.
+          assert(Number.isSafeInteger(intent.deadline) && intent.deadline > after &&
+            intent.deadline >= before + 4000 && intent.deadline <= after + 4000);
           assert.deepEqual(intent, { type: 'handoff_stop', intent_id: body.intent_id, session_epoch: epoch,
             credential_generation: 1, owner_generation: generation, deadline: intent.deadline,
             connection_id: owner.connection_id, sequence: 2, expires_at: owner.expires_at });

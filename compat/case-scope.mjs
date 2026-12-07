@@ -66,6 +66,9 @@ export function errorCodes(error) {
       'AggregateError', 'AbortError', 'TimeoutError'].includes(name)) fields.name = name;
     if (typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code)) fields.code = code;
     if (typeof syscall === 'string' && /^[a-z][a-zA-Z0-9_]{0,31}$/.test(syscall)) fields.syscall = syscall;
+    if (['fixture-work', 'fixture-home', 'fixture-temp', 'fixture-root'].includes(value.compatResource)) {
+      fields.resource = value.compatResource;
+    }
     const nested = visit(cause);
     if (nested) fields.cause = nested;
     if (value instanceof AggregateError) fields.errors = value.errors.map(visit).filter(Boolean);
