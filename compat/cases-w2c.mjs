@@ -575,8 +575,11 @@ export const casesW2C = {
           ['read-screen', `${sid}@screenpeer`, ...args], rc, err);
         assert.equal(await cli('plain', []), 'alpha\n');
         const raw = await cli('raw', ['--raw']);
-        if (windows) assert(raw.endsWith('\n') && hasColoredAlpha(raw.slice(0, -1)), 'Raw CLI shows red SGR before alpha');
-        else assert.equal(raw, `${colored}\n`);
+        if (windows) {
+          const screen = raw.trim();
+          assert(raw === `${screen}\n`, 'Raw CLI prints the trimmed screen with one newline');
+          assert(hasColoredAlpha(screen), 'Raw CLI shows red SGR before alpha');
+        } else assert.equal(raw, `${colored}\n`);
         const first = parseJson(await cli('snapshot', ['--json', '--max-bytes', '3']));
         assert.match(first.session_instance, uuid);
         const snapshot = { session_id: sid, session_instance: first.session_instance, cursor: `${first.session_instance}:1`,

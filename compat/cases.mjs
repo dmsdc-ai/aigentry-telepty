@@ -29,8 +29,12 @@ export async function assertWrappedTitles(wrapped, id, layout, observe) {
     observe?.();
   }
   if (windows) {
-    const [first, ...childTitles] = windowsPtyTitles(text(wrapped.stdout));
-    assert.equal(first, title);
+    const output = text(wrapped.stdout);
+    // cli.js:3781 writes the first title directly to the bridge's stdout pipe.
+    const first = /\x1b\][02];[^\x1b\x07\r\n]*(?:\x07|\x1b\\)/.exec(output);
+    const firstFrame = `\x1b]0;${title}\x07`;
+    assert.equal(first?.[0], firstFrame);
+    const childTitles = windowsPtyTitles(output.slice(first.index + firstFrame.length));
     assert(childTitles.length > 0 && childTitles.every(value => value === titles[1]), 'Prefixed child titles');
   } else {
     const frames = text(wrapped.stdout).match(/\x1b\]0;[^\x07]*\x07/g);
