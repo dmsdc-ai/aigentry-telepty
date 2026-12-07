@@ -9,7 +9,7 @@
     "gaps": {
       "candidate-only": 9,
       "class-d": 7,
-      "fixture": 10,
+      "fixture": 7,
       "non-public": 5,
       "other-os": 11,
       "person": 4,
@@ -488,11 +488,11 @@
         "I1-WS-11"
       ],
       "implementation": "tag-wire",
-      "asserts": "Live listen output and disconnect plus the bound bus subscriber's ordered projection on constructed surface events",
+      "asserts": "Live listen output and disconnect, raw-frame fallback, and the bound subscriber's ordered projections of constructed and live cmux surface events.",
       "consumer": true,
       "gaps": [
-        "[fixture] I1-WS-11 — The live orphan and mismatch arms need a stand-in cmux executable on the daemon's PATH and CMUX_WORKSPACE_ID on the bridge, through the fx-launch launcher admission (src/cli/security-actions.js:128–132; daemon.js:2472–2522).",
-        "[fixture] I1-CLI-280 — The raw-frame CLI arm needs the constructed-responder admission. The tag daemon formats outgoing bus events as JSON and rejects invalid incoming frames (src/transport/websocket.js:861–896). The bound consumer's malformed-line control is already exercised with constructed input."
+        "[fixture] [windows] I1-WS-11 — Live cmux orphan and mismatch events have not been measured on Windows.",
+        "[fixture] [windows] I1-CLI-280 — The raw-frame listen fallback has not been measured on Windows."
       ],
       "runtimeCells": [
         "linux/node20",
@@ -592,9 +592,9 @@
         "windows/node20",
         "windows/node26.13.0"
       ],
-      "asserts": "Joins a CLI inject ID to its parked v2 observation. Pins the unknown ID's v2 envelope, authentication refusal, lock conflict and malformed store. Replays the live responses through the bound tracker.",
+      "asserts": "Joins the inject ID to parked and consumed v2 observations, including the fresh idle-to-working edge after legacy submit. Pins the unknown ID envelope, authentication refusal, lock conflict and malformed store. Replays observations through the bound tracker.",
       "gaps": [
-        "[fixture] I1-HTTP-11 — Positive consumption needs the scripted legacy-owner fixture to emit an idle marker and then a fresh working edge in response to the legacy submit frame. Confirmation reads the same owner output and state without a native terminal (src/transport/websocket.js:650–656; src/submit-gate.js:215–228,645–685; daemon.js:1991–2011)."
+        "[fixture] [windows] I1-HTTP-11 — Positive consumption after legacy owner submit has not been measured on Windows."
       ],
       "consumer": true
     },

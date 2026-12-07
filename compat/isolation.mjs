@@ -3,6 +3,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { connect, createServer as createTcpServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -343,13 +344,17 @@ export async function usingCliPty(suite, daemon, args, use) {
     XDG_DATA_HOME, XDG_CACHE_HOME, PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
     TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR } =
     await owner.prepareCli(args, undefined, promptRecovery);
+  return runCliPty(suite, args, daemon.cwd, { HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME,
+    XDG_DATA_HOME, XDG_CACHE_HOME, PATH, LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
+    TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR }, use, owner.ptys, promptRecovery);
+}
+
+async function runCliPty(suite, args, cwd, env, use, ptys, promptRecovery = false) {
   checkCaseActive();
   assert.equal(fs.realpathSync(suite.cli), suite.cli, 'Packaged CLI path');
   const pty = suite.dependency('node-pty').spawn(process.execPath, [suite.cli, ...args], {
-    name: 'xterm-256color', cols: 80, rows: 30, cwd: daemon.cwd,
-    env: { ...fixtureSystemEnvironment, HOME, USERPROFILE, TMPDIR, TMP, TEMP, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_HOME,
-      XDG_CACHE_HOME, PATH, TERM: 'xterm-256color', LANG, NODE_NO_WARNINGS, TELEPTY_HOST, TELEPTY_PORT,
-      TELEPTY_AUTH_TOKEN, TELEPTY_NO_TAILNET_AUTO, TELEPTY_CLIENT_RESTART, TELEPTY_SKIP_DAEMON_REPAIR,
+    name: 'xterm-256color', cols: 80, rows: 30, cwd,
+    env: { ...fixtureSystemEnvironment, ...env, TERM: 'xterm-256color',
       ...(promptRecovery ? { TELEPTY_TEST_TRIGGER_PROMPT_EIO_ONCE: '1' } : {}) },
   });
   let stdout = '';
@@ -363,10 +368,10 @@ export async function usingCliPty(suite, daemon, args, use) {
           () => until(() => exit, 'case-owned CLI PTY to exit', 5000));
       }
     }, () => windows ? closeWindowsCliPtyHandles(pty) : undefined);
-    owner.ptys.delete(stopPty);
+    ptys.delete(stopPty);
     await withCleanup(() => data.dispose(), () => ended.dispose());
   }, () => !exit);
-  owner.ptys.add(stopPty);
+  ptys.add(stopPty);
   await withCleanup(async () => {
     // The empty invocation exposes lifecycle actions in its menu. Supply no input.
     await use({ ...(promptRecovery ? {} : { pty }), get stdout() { return stdout; }, get exit() { return exit; } });
@@ -473,7 +478,7 @@ process.exitCode = answer ? answer.rc : 125;
   }) };
 }
 
-export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}) {
+export async function useResponder(suite, daemon, { onBoundRequest, onBus, onAttach } = {}) {
   requireAdmittedSuite(suite);
   const source = fixtureOwners.get(daemon);
   assert(source?.suite === suite && suite.fixtures.get(daemon.root) === daemon && daemon.identity,
@@ -496,6 +501,9 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
   const boundRoute = '/api/sessions/fixture-bound-response/inject-bound-v1';
   const boundArgv = ['inject-bound-v1', '--from', 'orchestrator', '--expected-epoch', 'fixture-epoch',
     '--expected-owner-generation', 'fixture-owner', '--', 'fixture-bound-response', 'compat-bound-body'];
+  const attachRoute = '/api/sessions/attach-carrier';
+  const peerFile = path.join(state, 'peers.json');
+  const ptys = new Set();
   const rawSockets = new Set();
   const children = [];
   const bind = new AbortController();
@@ -508,6 +516,11 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ version, capabilities, pid: sentinel.child.pid,
           instance_id: instance, host: loopback, port }));
+        return;
+      }
+      if (onAttach && request.method === 'GET' && request.url === '/api/sessions') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify([{ id: 'attach-carrier', command: 'fixture', type: 'wrapped' }]));
         return;
       }
       assert(request.method === 'POST' && request.url === boundRoute && onBoundRequest, 'Unexpected responder HTTP request');
@@ -523,10 +536,13 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
     for (const socket of rawSockets) socket.destroy();
     try { await closeDirectory(server); } catch (error) { errors.push(error); }
     bind.abort();
+    for (const stop of [...ptys]) {
+      try { await stop(); } catch (error) { errors.push(error); }
+    }
     for (const child of [...children].reverse()) {
       try { await child.stop(); } catch (error) { errors.push(error); }
     }
-    if (!server.listening && children.every(child => child.closed)) {
+    if (!server.listening && ptys.size === 0 && children.every(child => child.closed)) {
       fs.rmSync(root, { recursive: true, force: true });
       suite.fixtures.delete(root);
     }
@@ -545,12 +561,20 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
       throw new Error(message, { cause: error });
     }
   }
-  function start(args) {
+  function checkLaunch(args, picker = false) {
     requireAdmittedSuite(suite);
     assert(suite.fixtures.has(root), 'Responder has closed');
-    if (args[0] === 'listen') assert.deepEqual(args, ['listen', '--json']);
-    else assert.deepEqual(args, boundArgv);
-    assert(args[0] === 'listen' ? onBus : onBoundRequest, 'No handler for the admitted responder command');
+    if (args[0] === 'listen') {
+      assert(onBus);
+      assert.deepEqual(args, ['listen', '--json']);
+    } else if (args[0] === 'attach') {
+      assert(onAttach && !windows);
+      if (picker) assert.deepEqual(args, ['attach']);
+      else assert.deepEqual(args, ['attach', args[1] === 'attach-carrier@attachpeer' ? args[1] : 'attach-carrier']);
+    } else {
+      assert(onBoundRequest);
+      assert.deepEqual(args, boundArgv);
+    }
     for (const directory of [root, home, state, cwd, tmp]) assert.equal(fs.realpathSync(directory), directory);
     assert(root.startsWith(suite.root + path.sep) && home !== os.homedir(), 'Responder home containment');
     assert(env.TELEPTY_HOST === loopback && env.TELEPTY_PORT === String(port), 'Responder CLI endpoint changed');
@@ -560,6 +584,15 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
     assert.equal(fs.realpathSync(suite.cli), suite.cli);
     checkSentinel();
     if (endpointError) throw endpointError;
+    if (args[1] === 'attach-carrier@attachpeer') {
+      const snapshot = JSON.stringify({ peers: { attachpeer: { transport: 'http', host: loopback, port, token, machineId: 'attachpeer' } } });
+      fs.writeFileSync(peerFile, snapshot, { flag: 'wx', mode: 0o600 });
+      assert.equal(fs.realpathSync(peerFile), peerFile);
+      assert.equal(fs.readFileSync(peerFile, 'utf8') === snapshot, true);
+    } else if (onAttach) assert(!fs.existsSync(peerFile), 'Unexpected responder peer configuration');
+  }
+  function start(args) {
+    checkLaunch(args);
     const run = launch(process.execPath, [suite.cli, ...args], env, cwd);
     children.push(run);
     const done = run.done.then(result => {
@@ -585,11 +618,12 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
       rawSocket.on('error', error => { endpointError ??= error; });
       try {
         const url = new URL(request.url, 'http://' + loopback + ':' + port);
-        assert(onBus && request.method === 'GET' && url.origin === 'http://' + loopback + ':' + port &&
-          url.pathname === '/api/bus' && url.searchParams.get('token') === token, 'Unexpected responder upgrade');
+        const attach = onAttach && url.pathname === attachRoute;
+        assert((attach || onBus && url.pathname === '/api/bus') && request.method === 'GET' &&
+          url.origin === 'http://' + loopback + ':' + port && url.searchParams.get('token') === token, 'Unexpected responder upgrade');
         webSockets.handleUpgrade(request, rawSocket, head, socket => {
           socket.on('error', error => { endpointError ??= error; });
-          Promise.resolve(onBus(socket, rawSocket)).catch(error => {
+          Promise.resolve().then(() => attach ? onAttach(socket, request, token) : onBus(socket, rawSocket)).catch(error => {
             endpointError ??= error;
             rawSocket.destroy();
           });
@@ -612,7 +646,19 @@ export async function useResponder(suite, daemon, { onBoundRequest, onBus } = {}
     if (!windows) tick = startTick(sentinel.child.pid);
     claim = JSON.stringify({ host: loopback, port, version, pid: sentinel.child.pid, startedAt: new Date().toISOString() });
     fs.writeFileSync(claimFile, claim, { mode: 0o600, flag: 'wx' });
-    return { close, cliStart: args => start(args).handle, async cli(args) {
+    return { close, async attachPicker(use) {
+      checkLaunch(['attach'], true);
+      await runCliPty(suite, ['attach'], cwd, env, async terminal => {
+        let selected = false;
+        await use({ get stdout() { return terminal.stdout; }, get exit() { return terminal.exit; }, selectFirst() {
+          assert(!selected && terminal.stdout.includes('Select a session number to attach: '));
+          selected = true;
+          terminal.pty.write('1\r');
+        } });
+      }, ptys);
+      checkSentinel();
+      if (endpointError) throw endpointError;
+    }, cliStart: args => start(args).handle, async cli(args) {
       const { run, handle } = start(args);
       if (!await waitForClose(run, 16000)) {
         await handle.stop();
@@ -680,7 +726,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   requireAdmittedSuite(suite);
   assert(!strictCli || preparePrincipal, 'Strict CLI requires strict principal verification');
   if (standIns !== undefined) {
-    assert(!native, 'The cmux stand-in requires the Linux container');
+    assert(!native || process.platform === 'darwin', 'The cmux stand-in requires an admitted Linux or macOS fixture');
     assert(!offline && !negativeBoot, 'Stand-ins require a live daemon fixture');
     assert(standIns && typeof standIns === 'object' && !Array.isArray(standIns), 'Invalid stand-ins');
     assert.deepEqual(Reflect.ownKeys(standIns), ['cmux'], 'Only the cmux stand-in is admitted');
@@ -710,6 +756,86 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
   const allowedEnvironment = new Set([...Object.keys(env), ...fixtureOverrides]);
   const children = [];
   const brokers = [];
+  let brokerRelay;
+  async function openBrokerRelay(broker, hubPort) {
+    requireAdmittedSuite(suite);
+    assert(!windows && preparePrincipal && brokers.includes(broker) && !brokerRelay, 'Expected a strict fixture broker');
+    assertBrokerListener(broker, hubPort);
+    const pairs = new Set();
+    const streamRequest = 'POST /v1/nodes/fixture-node/stream HTTP/1.1\r\n';
+    const streamHeader = 'HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n';
+    let streamCount = 0;
+    let failure;
+    const server = createTcpServer(client => {
+      try {
+        assert.equal(client.remoteAddress, loopback);
+        assertBrokerListener(broker, hubPort);
+        const upstream = connect({ host: loopback, port: hubPort, family: 4 });
+        const pair = { client, upstream, stream: false };
+        pairs.add(pair);
+        const closePair = () => { client.destroy(); upstream.destroy(); };
+        client.on('error', closePair);
+        upstream.on('error', closePair);
+        client.once('close', closePair);
+        upstream.once('close', () => { closePair(); pairs.delete(pair); });
+        // Observe the named request and its SSE response. Both directions are piped unchanged.
+        let requestSuffix = '';
+        let namedStream = false;
+        client.on('data', chunk => {
+          if (namedStream) return;
+          const observed = requestSuffix + chunk.toString('latin1');
+          namedStream = observed.includes(streamRequest);
+          requestSuffix = observed.slice(1 - streamRequest.length);
+        });
+        let responseSuffix = '';
+        upstream.on('data', chunk => {
+          if (!namedStream || pair.stream) return;
+          const observed = responseSuffix + chunk.toString('latin1');
+          if (observed.includes(streamHeader)) {
+            pair.stream = true;
+            streamCount++;
+          }
+          responseSuffix = observed.slice(1 - streamHeader.length);
+        });
+        client.pipe(upstream).pipe(client);
+      } catch (error) {
+        failure ??= error;
+        client.destroy();
+      }
+    });
+    const bind = new AbortController();
+    const close = ownCaseResource(async () => {
+      const closed = server.listening ? once(server, 'close', { signal: AbortSignal.timeout(2000) }) : null;
+      for (const { client, upstream } of pairs) { client.destroy(); upstream.destroy(); }
+      bind.abort();
+      if (closed) await closed;
+    });
+    try {
+      server.listen({ host: loopback, port: 0, signal: bind.signal });
+      await once(server, 'listening', { signal: requestSignal(2000) });
+      const endpoint = server.address().port;
+      const origin = `http://${loopback}:${endpoint}`;
+      const check = () => {
+        if (failure) throw failure;
+        assertBrokerListener(broker, hubPort);
+        assert(server.address()?.address === loopback && server.address().port === endpoint && endpoint > 0 &&
+          endpoint !== defaultPort && endpoint !== hubPort && endpoint !== port && ownsListener(process.pid, endpoint),
+        'Broker relay listener is not owned by this runner');
+      };
+      check();
+      brokerRelay = { origin, check, close };
+      return { origin, get streamCount() { if (failure) throw failure; return streamCount; }, drop() {
+        check();
+        const streams = [...pairs].filter(pair => pair.stream && !pair.client.destroyed && !pair.upstream.destroyed);
+        assert.equal(streams.length, 1, 'precondition: exactly one live broker stream to reset');
+        streams[0].client.resetAndDestroy();
+        streams[0].upstream.resetAndDestroy();
+      } };
+    } catch (error) {
+      await close();
+      throw error;
+    }
+  }
   const peers = new Map();
   const aliases = new Set();
   let peerConfiguration;
@@ -726,6 +852,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     const errors = [];
     for (const result of await Promise.allSettled([
       ...sockets.map(closeSocket), ...[...ptys].map(stopPty => stopPty()),
+      ...(brokerRelay ? [brokerRelay.close()] : []),
     ])) {
       if (result.status === 'rejected') errors.push(result.reason);
     }
@@ -1258,6 +1385,10 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     admitStrictCli(args, { state, localOrigin: 'http://' + loopback + ':' + port, env: childEnv, tempVariable,
       strict: Boolean(preparePrincipal), handoff: Boolean(handoff),
       registerFields, checkBroker(origin) {
+        if (command === 'relay-node-v1' && brokerRelay?.origin === origin) {
+          brokerRelay.check();
+          return;
+        }
         const broker = brokers.find(candidate => {
           if (candidate.closed) return false;
           const match = /^Broker v1 listening on http:\/\/127\.0\.0\.1:(\d+)$/m.exec(String(candidate.stdout));
@@ -1622,6 +1753,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       linkPackedBin, captureBridgeCommand, usePeer, close, stopDaemon, stopDaemonGracefully,
       registerDirectory, configureDiscoveryProvider,
       ...(cmuxStandIn ? { standIns: Object.freeze({ cmux: cmuxStandIn.handle }) } : {}),
+      ...(preparePrincipal && !windows ? { openBrokerRelay } : {}),
       get stdout() { return run?.stdout ?? Buffer.alloc(0); },
       get stderr() { return suite.scrubBytes(run?.stderr ?? Buffer.alloc(0)); } };
     fixtureOwners.set(handle, { suite, prepareCli, verify, ptys });

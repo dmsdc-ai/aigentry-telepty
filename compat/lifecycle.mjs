@@ -20,6 +20,10 @@ const npm = '/usr/local/bin/npm';
 const systemPath = '/usr/local/bin:/usr/bin:/bin';
 const binaries = { telepty: 'cli.js', 'telepty-mcp': 'mcp-server/index.mjs',
   'telepty-install': 'install.js', 'aigentry-telepty': 'install.js' };
+const mcpRead = /^\/api\/sessions\/mcp-(?:a1|box\/mailbox|live(?:\/screen\?lines=50)?)$/;
+const bootstrapManagers = ['none', 'apt-get', 'yum', 'dnf', 'pacman', 'pkg'];
+const bootstrapTool = '#!/bin/bash\nprintf -v args " <%s>" "$@"\nprintf "%s%s\\n" "${0##*/}" "$args" >&2\n'
+  + 'case "${0##*/}:$*" in curl:*|sudo:"-E bash -"|sudo:"bash -") exit 0;; esac\nexit 79\n';
 
 function absent(file, read) {
   try { return read(file); } catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
@@ -192,6 +196,7 @@ export async function openLifecycle(archive, digest, dependencies) {
         const stateDir = path.join(home, '.telepty');
         const stateFile = path.join(stateDir, 'daemon-state.json');
         const prefix = path.join(home, 'prefix');
+        const bootstrapBin = path.join(home, 'bootstrap-bin');
         const installed = path.join(prefix, 'lib/node_modules', packageName);
         const localArchive = path.join(home, 'subject.tgz');
         const reinstallArchive = path.join(home, 'subject-reinstall.tgz');
@@ -226,10 +231,11 @@ export async function openLifecycle(archive, digest, dependencies) {
             'Daemon does not own its sole IPv4 loopback listener');
           return info.tick;
         }
-        async function request(route, { method = 'GET', body, pid = identity?.pid, credential = token } = {}) {
+        async function request(route, { method = 'GET', body, pid = identity?.pid, credential = token } = {}, mcp = false) {
           const readRoute = /^\/api\/(?:meta|peers|ledger\/status|sessions(?:\/(?:s1|p1|peer-box)(?:\/mailbox)?)?|inject-observations\/[a-f0-9-]{36})$/;
           const writeRoute = /^\/api\/(?:daemon\/stop|sessions\/(?:register|(?:s1|p1)\/inject)|peers\/first\/sessions\/peer-box\/inject)$/;
-          assert(method === 'GET' ? readRoute.test(route) && !body : method === 'POST' && writeRoute.test(route) && body);
+          assert(method === 'GET' ? (readRoute.test(route) || mcp && mcpRead.test(route)) && !body
+            : method === 'POST' && writeRoute.test(route) && body);
           assert.equal(credential, token, 'Credential must belong to this fixture');
           const before = checkListener(pid);
           if (identity?.pid === pid) assert.equal(before, identity.tick);
@@ -273,12 +279,23 @@ export async function openLifecycle(archive, digest, dependencies) {
           checkAllListeners();
           assert.deepEqual(serviceDescriptors(home), [], 'Unexpected service descriptor before launch');
           assert.equal(fs.realpathSync(home), home);
+          if (Object.hasOwn(changes, 'PATH')) {
+            assert.equal(file, '/bin/bash');
+            assert.deepEqual(args, [checkedFile(suite.root, path.join(path.dirname(suite.cli), 'install.sh'))]);
+            assert(!pipeInput);
+          }
+          if (Object.hasOwn(changes, 'TELEPTY_PORT')) {
+            assert.equal(file, path.join(prefix, 'bin', 'telepty-mcp'));
+            assert.deepEqual(args, []);
+            assert(pipeInput);
+          }
           const allowedChanges = {
             npm_config_global: ['true', 'false'], npm_command: ['install', 'exec', undefined],
             npm_package_json: [path.join(installed, 'package.json')],
             TELEPTY_SKIP_POSTINSTALL: ['1'], TELEPTY_ALLOW_DAEMON_DOWNGRADE: ['1'],
             TELEPTY_SUPERVISION_TRUST_FILE: [path.join(home, 'missing-trust.json')],
             TELEPTY_CLIENT_RESTART: ['off'], TELEPTY_UPDATE_COMMAND: ['/bin/false'],
+            PATH: [bootstrapBin], TELEPTY_PORT: [String(secondaryPort)],
           };
           for (const [key, value] of Object.entries(changes)) {
             assert(Object.hasOwn(allowedChanges, key) && allowedChanges[key].includes(value), 'Unadmitted lifecycle environment override');
@@ -287,7 +304,8 @@ export async function openLifecycle(archive, digest, dependencies) {
           child.stdin?.on('error', () => {});
           const stdout = [], stderr = [];
           let size = 0;
-          function collect(target, bytes) {
+          function collect(target, chunk) {
+            const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             size += bytes.length;
             if (size > 4 * 1024 * 1024) child.kill('SIGKILL');
             else target.push(bytes);
@@ -349,24 +367,42 @@ export async function openLifecycle(archive, digest, dependencies) {
               return finish(run);
             } };
           },
-          async mcpList() {
-            await identify();
-            const run = begin(node, [bin('telepty-mcp')], {}, true);
-            const send = message => run.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-            const waitForReply = id => until(() => {
-              assert.equal(run.child.exitCode, null, 'Installed MCP exited before its reply');
-              return Buffer.concat(run.stdout).toString('utf8').split('\n').slice(0, -1)
-                .some(line => JSON.parse(line).id === id);
-            }, 'installed MCP reply');
-            try {
-              send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {},
-                clientInfo: { name: 'compat', version: '0' } } });
-              await waitForReply(1);
-              send({ method: 'notifications/initialized' });
-              send({ id: 2, method: 'tools/list', params: {} });
-              await waitForReply(2);
-            } finally { run.child.stdin.end(); }
-            return finish(run);
+          async mcpFixture() {
+            const admitted = await identify();
+            async function verify() {
+              const now = await identify();
+              assert.deepEqual([now.pid, now.tick, now.instance], [admitted.pid, admitted.tick, admitted.instance]);
+            }
+            return { home, cwd: home, port, token, verify, machineId: env.TELEPTY_MACHINE_ID, offlinePort: secondaryPort,
+              async request(route, options) {
+                if (options?.method === 'POST') {
+                  assert.equal(route, '/api/sessions/register');
+                  assert(['mcp-a1', 'mcp-a', 'mcp-box'].includes(options.body.session_id));
+                }
+                await verify();
+                const result = await request(route, options, true);
+                suite.registerJson(result.bytes);
+                return { ...result, json: () => JSON.parse(result.bytes) };
+              },
+              async cliStart(args) {
+                assert.deepEqual(args, ['allow', '--id', 'mcp-live', '--', '/bin/cat']);
+                await verify();
+                const run = begin(node, [bin('telepty'), ...args]);
+                return { child: run.child, get stdout() { return Buffer.concat(run.stdout); } };
+              },
+              async startMcp(offlinePort) {
+                assert(offlinePort === undefined || offlinePort === secondaryPort);
+                await verify();
+                if (offlinePort !== undefined) {
+                  assert(offlinePort !== port && offlinePort !== registry.port && !listening().some(row => row.port === offlinePort));
+                }
+                bin('telepty-mcp');
+                assert.equal(fs.realpathSync(path.join(prefix, 'bin')), path.join(prefix, 'bin'));
+                assert(!fs.existsSync(path.join(prefix, 'bin', 'node')));
+                return begin(path.join(prefix, 'bin', 'telepty-mcp'), [],
+                  offlinePort === undefined ? {} : { TELEPTY_PORT: String(offlinePort) }, true).child;
+              },
+            };
           },
           record(value) {
             assert.equal(fs.realpathSync(stateDir), stateDir);
@@ -407,6 +443,31 @@ export async function openLifecycle(archive, digest, dependencies) {
             assert(['js', 'sh'].includes(kind));
             const file = checkedFile(suite.root, path.join(path.dirname(suite.cli), 'install.' + kind));
             return finish(begin(kind === 'js' ? node : '/bin/bash', [file], runHook ? {} : { TELEPTY_SKIP_POSTINSTALL: '1' }));
+          },
+          async missingNpm(manager) {
+            assert(bootstrapManagers.includes(manager));
+            assert(noListener() && !state());
+            fs.mkdirSync(bootstrapBin, { mode: 0o700 });
+            const commands = manager === 'none' ? [] : [manager];
+            if (['apt-get', 'yum', 'dnf'].includes(manager)) commands.push('curl', 'sudo');
+            else if (manager === 'pacman') commands.push('sudo');
+            for (const command of commands) {
+              fs.writeFileSync(path.join(bootstrapBin, command), bootstrapTool, { flag: 'wx', mode: 0o500 });
+            }
+            assert.equal(fs.realpathSync(bootstrapBin), bootstrapBin);
+            const parent = fs.lstatSync(bootstrapBin);
+            assert(parent.isDirectory() && parent.uid === process.getuid() && (parent.mode & 0o7777) === 0o700);
+            assert.deepEqual(fs.readdirSync(bootstrapBin).sort(), commands.sort());
+            for (const command of commands) {
+              const file = checkedFile(home, path.join(bootstrapBin, command));
+              const stat = fs.lstatSync(file);
+              assert(stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o7777) === 0o500);
+              assert.equal(fs.readFileSync(file, 'utf8'), bootstrapTool);
+            }
+            const script = checkedFile(suite.root, path.join(path.dirname(suite.cli), 'install.sh'));
+            const result = await finish(begin('/bin/bash', [script], { PATH: bootstrapBin }));
+            assert(noListener() && !state() && !fs.existsSync(installed));
+            return result;
           },
           async foreground() {
             assert(noListener() && !state());

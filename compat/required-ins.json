@@ -81,12 +81,11 @@
   "CT-INS-07d": {
     "rows": ["I1-CLI-24", "I1-INSTALL-1", "I1-INSTALL-2", "I1-INSTALL-3", "I1-INSTALL-4", "I1-INSTALL-21", "I1-INSTALL-22", "I1-INSTALL-23"],
     "implementation": "tag-wire",
-    "asserts": "Linux shell installer falls back from unavailable sudo to npm by name. Reinstall stops two daemons and starts a detached replacement without a service. Tag control for CT-AC-7 and CT-AC-8.",
+    "asserts": "Linux shell installer selects each missing-npm bootstrap command or reports no supported manager. With npm available it falls back from unavailable sudo to npm by name. Reinstall stops two daemons and starts a detached replacement without a service. Tag control for CT-AC-7 and CT-AC-8.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0"],
     "gaps": [
       "[class-d] I1-INSTALL-2 systemd installation is held by G2 item 5.",
-      "[other-os] I1-INSTALL-3 LaunchAgent installation requires a native macOS class-D instance with launchd. G2 item 5 holds this arm.",
-      "[fixture] I1-INSTALL-1 npm is provisioned by the image. The missing-npm bootstrap paths remain unmeasured."
+      "[other-os] I1-INSTALL-1 and I1-INSTALL-3 — Homebrew bootstrap and LaunchAgent installation require native macOS class D. G2 item 5 holds service registration."
     ]
   },
   "CT-INS-07e": {
@@ -117,9 +116,8 @@
   "CT-INS-11": {
     "rows": ["I1-FILE-31", "I1-INSTALL-18"],
     "implementation": "tag-wire",
-    "asserts": "Global archive install runs the hook, all four shims resolve to the packed targets, and the installed CLI reports the tag version. Installed MCP initializes and advertises the same four tools. Tag control for CT-AC-7 and CT-AC-8.",
-    "runtimeCells": ["linux/node20", "linux/node26.13.0"],
-    "gaps": ["[fixture] Run the complete CT-MCP tool behaviour catalogue through the global shim. CT-W2H-026 exercises those behaviours from the extracted package."]
+    "asserts": "Global archive install runs the hook, all four shims resolve to the packed targets, and the installed CLI reports the tag version. The installed MCP shim runs the full CT-W2H-026 tool catalogue against reachable and unreachable daemon endpoints. Tag control for CT-AC-7 and CT-AC-8.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
   },
   "CT-LC-1": {
     "rows": ["I1-CLI-26", "I1-CLI-27", "I1-CLI-28", "I1-FILE-5"],

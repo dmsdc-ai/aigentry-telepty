@@ -341,7 +341,7 @@
     "rows": [
       "I1-CLI-40"
     ],
-    "asserts": "Attach title, banner and PTY picker, plus public header and query upgrades and stale/current owner DELETE ordering.",
+    "asserts": "Attach title, banner and PTY picker, real CLI viewer token query for all three attach forms using the environment token, plus public header and query upgrades and stale/current owner DELETE ordering.",
     "runtimeCells": [
       "linux/node20",
       "linux/node26.13.0",
@@ -351,7 +351,7 @@
       "windows/node26.13.0"
     ],
     "implementation": "tag-wire",
-    "gaps": ["[fixture] I1-CLI-40 — Observing which carrier the real attach CLI presents needs the constructed-responder CLI admission and raw upgrade request."]
+    "gaps": ["[fixture] [windows] I1-CLI-40 — The real attach CLI's raw upgrade carrier has not been measured on Windows."]
   },
   "CT-W2C-019": {
     "rows": [

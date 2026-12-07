@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertStampInWindow, checkCaseActive, ownCaseResource } from './case-scope.mjs';
-import { fixture, observeReadyBridge, sha256, until, usingCliPty } from './isolation.mjs';
+import { fixture, observeReadyBridge, sha256, until, useResponder, usingCliPty } from './isolation.mjs';
 import { fixtureTool, windows } from './platform.mjs';
 
 const pathFor = (sid, suffix = '') => `/api/sessions/${sid}${suffix}`;
@@ -1141,6 +1141,50 @@ export const casesW2C = {
       assert.deepEqual(body(removed), { success: true, status: 'closing' });
       assert.deepEqual(await current.closed(), { code: 1000, reason: 'Session destroyed' });
       await missingSession(daemon, capture, 'w2c/attach/after-delete', id);
+    });
+    if (!windows) await using(suite, async daemon => {
+      const id = 'attach-carrier';
+      for (const [arm, args] of [['local', ['attach', id]], ['http-peer', ['attach', `${id}@attachpeer`]], ['picker', ['attach']]]) {
+        const label = `w2c/attach/carrier-${arm}`;
+        let viewer;
+        const responder = await useResponder(suite, daemon, { onAttach(socket, request, token) {
+          const url = new URL(request.url, 'http://127.0.0.1');
+          const values = url.searchParams.getAll('token');
+          const hasExpectedToken = values.length === 1 && values[0] === token;
+          const carrier = { method: request.method, route: url.pathname, queryKeys: [...url.searchParams.keys()],
+            hasExpectedToken, hostHeaderToken: Object.hasOwn(request.headers, 'x-telepty-token'),
+            ownerHeaderToken: Object.hasOwn(request.headers, 'x-telepty-session-token') };
+          capture(`${label}/upgrade`, { bytes: Buffer.from(JSON.stringify(carrier)), transport: 'json' });
+          assert.deepEqual(carrier, { method: 'GET', route: pathFor(id), queryKeys: ['token'],
+            hasExpectedToken: true, hostHeaderToken: false, ownerHeaderToken: false });
+          assert.equal(viewer, undefined);
+          viewer = socket;
+        } });
+        const opened = output => until(() => viewer && output().includes(`Entered room '${id}'`), `${arm} attach carrier`);
+        try {
+          if (arm === 'picker') await responder.attachPicker(async terminal => {
+            await until(() => terminal.stdout.includes('Select a session number to attach: '), 'carrier picker prompt');
+            assert(terminal.stdout.includes(`  [1] \x1b[36m${id}\x1b[0m (\x1b[33mLocal\x1b[0m) - fixture`));
+            terminal.selectFirst();
+            await opened(() => terminal.stdout);
+            viewer.close(1000);
+            const exit = await until(() => terminal.exit, 'carrier picker close');
+            capture(`${label}/cli`, { transport: 'pty', bytes: Buffer.from(terminal.stdout) });
+            assert.equal(exit.exitCode, 0);
+          });
+          else {
+            const run = responder.cliStart(args);
+            await opened(() => text(run.stdout));
+            viewer.close(1000);
+            let result;
+            let failure;
+            run.done.then(value => { result = value; }, error => { failure = error; });
+            await until(() => { if (failure) throw failure; return result; }, 'carrier viewer close');
+            capture(`${label}/cli`, result);
+            assert.deepEqual([result.rc, result.signal, text(result.stderr)], [0, null, '']);
+          }
+        } finally { await responder.close(); }
+      }
     });
   },
 

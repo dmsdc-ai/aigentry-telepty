@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { caseCommandTimeout } from './case-scope.mjs';
+import { assertStampInWindow, caseCommandTimeout } from './case-scope.mjs';
 import { assertWrappedTitles, cases } from './cases.mjs';
 import { register, sha256, until, using, wrap } from './isolation.mjs';
 import { assertBridgeCommand, fixtureSystemEnvironment, fixtureTool, windows } from './platform.mjs';
@@ -422,6 +422,65 @@ export const casesB = {
         }
       });
     }
+    if (!windows) await using(suite, {}, async daemon => {
+      const { readyOwner } = await import('./owner.mjs');
+      const id = 'legacy-consumption';
+      const label = 'I2-21/consumed';
+      const prompt = 'fixture consumption prompt';
+      const owner = await readyOwner(daemon, id, await register(daemon, id, { backend: 'pty' }), capture, label);
+      await until(async () => json(await daemon.request('/api/ledger/status')).healthy, 'consumption ledger ready');
+      owner.send({ type: 'output', data: '\x1b]133;B\x07' });
+      const idle = await until(async () => {
+        const reply = await daemon.request(session(id));
+        return json(reply).activityObservation?.kind === 'osc_133_a_or_b_observed' && reply;
+      }, 'legacy owner idle marker');
+      capture(`${label}/idle`, idle);
+      const inject = { prompt, from: 'orchestrator', no_enter: true };
+      constructed(capture, `${label}/inject-input`, inject);
+      const delivered = await daemon.request(session(id, '/inject'), { method: 'POST', body: inject });
+      capture(`${label}/inject`, delivered);
+      const { success, inject_id: injectId } = json(delivered);
+      assert.equal(success, true);
+      assert.match(injectId, /^[a-f0-9-]{36}$/);
+      const bodyFrame = await owner.receive('inject');
+      assert.deepEqual([bodyFrame.data, bodyFrame.part, bodyFrame.inject_id], [prompt, 'body', injectId]);
+      const submit = { injected_body: prompt, inject_id: injectId, retries: 0,
+        prompt_symbol_gate: false, input_settle_gate: false, verify_timeout_ms: 5000 };
+      constructed(capture, `${label}/submit-input`, submit);
+      const before = Date.now();
+      const [submitted] = await Promise.all([
+        daemon.request(session(id, '/submit'), { method: 'POST', body: submit }),
+        (async () => {
+          const frame = await owner.receive('inject');
+          assert.deepEqual([frame.data, frame.part, frame.inject_id], ['\r', 'submit', injectId]);
+          owner.send({ type: 'output', data: 'fixture turn output\n' });
+        })(),
+      ]);
+      capture(`${label}/submit`, submitted);
+      const result = json(submitted);
+      assert.deepEqual([result.success, result.strategy, result.attempts, result.gated, result.verify?.reason],
+        [true, 'pty_cr', 1, true, 'state_working']);
+      const observed = await until(async () => {
+        const reply = await daemon.request(route + injectId);
+        return json(reply).consumption?.status === 'observed' && reply;
+      }, 'fresh busy transition consumption');
+      capture(`${label}/observation`, observed);
+      const view = json(observed);
+      const { transition_at, submit_confirmed_at, ...consumption } = view.consumption;
+      assert.deepEqual(consumption, { status: 'observed', basis: 'fresh_busy_transition', submit_confirm_reason: 'state_working',
+        transition_from: 'idle', transition_to: 'working', evaluated_at: 'consumption_classification' });
+      for (const stamp of [transition_at, submit_confirmed_at]) {
+        assertStampInWindow(label, Date.parse(stamp), before, Date.now(), 0, 'consumption stamp');
+      }
+      assert.deepEqual([view.inject_id, view.session_id, view.terminal, view.completion_fact], [injectId, id, false, null]);
+      if (w0) {
+        const tracker = w0.trackerObservation(observed, daemon.port, id, injectId);
+        assert.equal(tracker.hold, false);
+        assert.deepEqual(tracker.alerts, []);
+        assert.equal(tracker.observations.length, 1);
+        assert(tracker.observations[0].includes('consumption=observed'));
+      }
+    });
   },
 
   async 'CT-I2-24'({ suite, capture, w0 }) {

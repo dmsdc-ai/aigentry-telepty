@@ -647,6 +647,7 @@ export const casesW5A = {
     });
     const { measureBroker } = await import('./strict-fixture.mjs');
     await measureBroker(suite, capture, 'w5a/broker-reconnect', 'reconnect');
+    await measureBroker(suite, capture, 'w5a/broker-drop', 'dropped-stream');
   },
 
   async 'CT-W5A-010'({ suite, capture }) {

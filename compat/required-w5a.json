@@ -156,15 +156,16 @@
       "I1-CONFIG-13",
       "I1-FILE-24"
     ],
-    "asserts": "Accept a loopback broker and connect a relay through its signed stream, verify disconnection, and require each safe one-field invalid config to exit before announcing startup. Signed local delivery queues exact payloads before and after stream expiry and reconnection, and discovery exposes a fresh advertisement after reconnect.",
+    "asserts": "Accept a loopback broker and connect a relay through its signed stream, verify disconnection, and require each safe one-field invalid config to exit before announcing startup. Signed local delivery queues exact payloads before and after normal expiry or a TCP reset, with a fresh advertisement on each reconnect.",
     "runtimeCells": [
       "linux/node20",
-      "linux/node26.13.0"
+      "linux/node26.13.0",
+      "macos/node20",
+      "macos/node26.13.0"
     ],
     "implementation": "tag-wire",
     "gaps": [
-      "[policy] I1-CONFIG-10 — Foreground test brokers must bind exactly 127.0.0.1:0 without TLS. Non-loopback and other listen forms are outside fixture admission.",
-      "[fixture] I1-CONFIG-12 — Reconnect after a dropped transport remains unmeasured. This case exercises reconnect after the hub's normal stream expiry."
+      "[policy] I1-CONFIG-10 — Foreground test brokers must bind exactly 127.0.0.1:0 without TLS. Non-loopback and other listen forms are outside fixture admission."
     ]
   },
   "CT-W5A-010": {

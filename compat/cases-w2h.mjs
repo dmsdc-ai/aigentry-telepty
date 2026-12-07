@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { assertStampInWindow, caseCommandTimeout, checkCaseActive, errorCodes, ownCaseResource, trackCaseSocket } from './case-scope.mjs';
-import { fixture, sha256, until, version } from './isolation.mjs';
+import { fixture, sha256, until, usingStrict, version } from './isolation.mjs';
 import { assertTagFileMode, fixtureTool, windows as windowsHost } from './platform.mjs';
 
 const api = '/api/sessions';
@@ -338,12 +338,13 @@ const mcpEnv = (daemon, port) => ({ HOME: daemon.home, USERPROFILE: daemon.home,
   TZ: 'UTC', NODE_NO_WARNINGS: '1', TELEPTY_HOST: '127.0.0.1', TELEPTY_PORT: String(port ?? daemon.port),
   TELEPTY_AUTH_TOKEN: daemon.token, TELEPTY_NO_TAILNET_AUTO: '1' });
 
-async function mcpServer(owned, suite, daemon, port) {
+async function mcpServer(owned, suite, daemon, port, installedCapture) {
   await daemon.verify();
   const entry = path.join(path.dirname(suite.cli), 'mcp-server', 'index.mjs');
   assert.equal(fs.realpathSync(entry), entry);
   checkCaseActive();
-  const child = spawn(process.execPath, [entry], { cwd: daemon.cwd, env: mcpEnv(daemon, port), stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = installedCapture ? await daemon.startMcp(port)
+    : spawn(process.execPath, [entry], { cwd: daemon.cwd, env: mcpEnv(daemon, port), stdio: ['pipe', 'pipe', 'pipe'] });
   let failure = null;
   const exited = new Promise(resolve => child.once('close', resolve));
   const running = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
@@ -351,6 +352,17 @@ async function mcpServer(owned, suite, daemon, port) {
   owned.track({ async close() {
     if (!running()) return;
     const errors = [];
+    if (installedCapture) {
+      try {
+        child.stdin.end();
+        await within(exited, 5000, 'installed MCP EOF exit');
+        assert.deepEqual([child.exitCode, child.signalCode], [0, null]);
+      } catch (error) { errors.push(error); }
+      if (!running()) {
+        if (errors.length) throw errors[0];
+        return;
+      }
+    }
     try { child.stdin.end(); } catch (error) { errors.push(error); }
     try { child.kill('SIGTERM'); } catch (error) { errors.push(error); }
     try { await within(exited, 3000, 'MCP server exit after SIGTERM'); }
@@ -387,12 +399,16 @@ async function mcpServer(owned, suite, daemon, port) {
   async function call(method, params) {
     await daemon.verify();
     const id = ++next;
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    const request = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
+    const label = `installed-mcp/${port ? 'offline' : 'online'}/${id}`;
+    installedCapture?.(`${label}/input`, { bytes: Buffer.from(request), transport: 'json' }, 'constructed');
+    child.stdin.write(request);
     const reply = await until(() => {
       if (failure) throw failure;
       assert.equal(child.exitCode, null, `MCP server exited (stderr ${stderrBytes} bytes)`);
       return replies.get(id);
     }, `MCP ${method}`);
+    installedCapture?.(`${label}/reply`, { bytes: Buffer.from(JSON.stringify(reply) + '\n'), transport: 'json' });
     assert.equal(reply.error, undefined, `MCP ${method} returned a JSON-RPC error`);
     return reply.result;
   }
@@ -1954,14 +1970,105 @@ export const casesW2H = {
         { ...fields, kind: 'bridge_receipt', trigger: 'pty_written:body', bridge_at_ms: at_ms });
       assert.deepEqual(pick(observedBody, ['terminal', 'completion_fact']), { terminal: false, completion_fact: null });
     }));
+    if (!windowsHost) {
+      const id = 'handoff-ack';
+      const route = session(id, '/handoff');
+      const grants = ['session.register', 'session.owner', 'session.takeover', 'session.inspect']
+        .map(action => ({ action, targets: [id] }));
+      await usingStrict(suite, grants, async (daemon, operator) => {
+        const registration = { session_id: id, cooperative_handoff: true };
+        record('W2H/handoff-register-input', { value: registration }, 'constructed');
+        const registered = await operator.request(`${api}/register`, 'session.register', { body: registration });
+        const enrolled = response(registered, 201);
+        const epoch = daemon.registerSecret(enrolled.session_epoch);
+        const bearer = daemon.registerSecret(enrolled.session_token);
+        daemon.registerSecret(enrolled.session_nonce);
+        format(epoch, b64url(22), 'incumbent epoch');
+        assert.equal(enrolled.credential_generation, 1);
+        capture('W2H/handoff-register', registered);
+
+        const ownerRoute = `/api/owner/sessions/${id}`;
+        const opening = Date.now();
+        const { socket, frames, wire } = await operator.websocket(ownerRoute, 'session.owner', { epoch, bearer });
+        let closure;
+        socket.once('close', (code, reason) => { closure = { code, reason: String(reason) }; });
+        const claim = await until(() => frames.find(frame => frame.type === 'owner_token'), 'strict owner binding');
+        const ownerGen = daemon.registerSecret(claim.interaction_binding.owner_generation);
+        const connectionId = daemon.registerSecret(claim.connection_id);
+        daemon.registerSecret(claim.token);
+        format(ownerGen, uuidRe, 'strict owner generation');
+        format(connectionId, uuidRe, 'strict connection ID');
+        format(claim.token, uuidRe, 'strict owner token');
+        assert.deepEqual([claim.input_policy, claim.cooperative_handoff], ['guarded', true]);
+        assert.deepEqual(pick(claim.interaction_binding, ['sid', 'session_epoch', 'credential_generation']),
+          { sid: id, session_epoch: epoch, credential_generation: 1 });
+        assert.equal(claim.sequence, 1);
+        assertStampInWindow('handoff-owner-expiry', claim.expires_at, opening, Date.now(), 60000,
+          'strict owner proof expiry', { resolutionMs: 1000 });
+        capture('W2H/handoff-owner-binding', { frame: wire[frames.indexOf(claim)] });
+
+        const diagnostics = session(id, '/diagnostics?machine_id=compat-fixture&inject_id=00000000-0000-4000-8000-000000000001');
+        await until(async () => {
+          const reply = await operator.request(diagnostics, 'session.inspect', { epoch });
+          if (reply.status === 503) {
+            assert.deepEqual(reply.json(), { code: 'OBSERVATION_LEDGER_UNAVAILABLE' });
+            return false;
+          }
+          assert.deepEqual(response(reply, 404), { code: 'INJECT_NOT_OBSERVED' });
+          return true;
+        }, 'strict handoff ledger ready');
+        const intent = daemon.registerSecret(randomUUID());
+        const body = { intent_id: intent, expected_epoch: epoch, credential_generation: 1,
+          owner_generation: ownerGen, pending_policy: 'empty' };
+        record('W2H/handoff-intent-input', { value: body }, 'constructed');
+        const before = Date.now();
+        const [released] = await Promise.all([
+          operator.request(route, 'session.takeover', { body, epoch, bearer }),
+          (async () => {
+            const precondition = 'precondition: live handoff_stop ACK window';
+            const stop = await until(() => frames.find(frame => frame.type === 'handoff_stop'), precondition, 5000);
+            const binding = pick(stop, ['intent_id', 'session_epoch', 'credential_generation', 'owner_generation']);
+            assert.deepEqual(binding, { intent_id: intent, session_epoch: epoch, credential_generation: 1, owner_generation: ownerGen });
+            assert.equal(stop.connection_id, connectionId);
+            assert.equal(stop.sequence, claim.sequence + 1);
+            assertStampInWindow('handoff-stop', stop.deadline, before, Date.now(), 4000, 'handoff ACK deadline');
+            assert(Date.now() < stop.deadline && socket.readyState === socket.OPEN, precondition);
+            const ack = { type: 'handoff_ack', ...binding, connection_id: connectionId, sequence: 1,
+              status: 'exited', exit_code: 0, exit_signal: null };
+            capture('W2H/handoff-stop', { frame: wire[frames.indexOf(stop)] });
+            record('W2H/handoff-ack-input', { value: ack }, 'constructed');
+            assert(Date.now() < stop.deadline, precondition);
+            socket.send(JSON.stringify(ack));
+          })(),
+        ]);
+        const answer = response(released);
+        const newEpoch = daemon.registerSecret(answer.session_epoch);
+        const newBearer = daemon.registerSecret(answer.session_token);
+        daemon.registerSecret(answer.session_nonce);
+        format(newEpoch, b64url(22), 'released epoch');
+        assert.notEqual(newEpoch, epoch);
+        assert.equal(newBearer.split('.')[0], newEpoch);
+        format(newBearer.split('.')[1], b64url(43), 'released bearer suffix');
+        assert.deepEqual(pick(answer, ['success', 'session_id', 'intent_id', 'state', 'previous_epoch', 'credential_generation',
+          'owner_generation', 'pending_policy', 'pending_count', 'pending_transport', 'child_exit', 'process_tree', 'retryable']),
+        { success: true, session_id: id, intent_id: intent, state: 'committed', previous_epoch: epoch, credential_generation: 2,
+          owner_generation: null, pending_policy: 'empty', pending_count: 0, pending_transport: 'unavailable',
+          child_exit: 'incumbent_report_only', process_tree: 'unknown', retryable: false });
+        capture('W2H/handoff-release', released);
+        const closed = await until(() => closure, 'released strict owner close');
+        record('W2H/handoff-close', { value: closed });
+        assert.deepEqual(closed, { code: 4004, reason: 'Cooperative release recorded' });
+      });
+    }
   },
 
   // I1-MCP-1 … 4 (tag control of CT-MCP): exactly four tools, their argument shapes, complete result texts
   // (locale date positions masked), complete diagnostics reports, exact error flags, unreachable daemon.
-  async 'CT-W2H-026'({ suite, capture }) {
+  async 'CT-W2H-026'({ suite, capture, installedMcp }) {
     const record = bindEvidence(suite, capture);
-    await using(suite, {}, async daemon => withResources(suite, async owned => {
-      const mcp = await mcpServer(owned, suite, daemon);
+    const measure = daemon => withResources(suite, async owned => {
+      const machineId = installedMcp?.machineId ?? 'compat-fixture';
+      const mcp = await mcpServer(owned, suite, daemon, undefined, installedMcp && capture);
       const init = await mcp.call('initialize', { protocolVersion: '2025-06-18', capabilities: {},
         clientInfo: { name: 'compat', version: '0' } });
       assert.equal(init.protocolVersion, '2025-06-18');
@@ -2021,14 +2128,15 @@ export const casesW2H = {
 
       const mismatch = '{"error":"Target must name the configured daemon host exactly","status":"identity_mismatch"}';
       for (const target of ['mcp-a1', 'mcp-a1@localhost', 'mcp-a1@compat-fixture']) {
-        assert.equal(textOf(await mcp.tool('telepty_diagnose_session', { target, machine_id: 'compat-fixture' }), true), mismatch, target);
+        assert.equal(textOf(await mcp.tool('telepty_diagnose_session', { target, machine_id: machineId }), true), mismatch, target);
       }
-      const reportText = textOf(await mcp.tool('telepty_diagnose_session', { target: 'mcp-a1@127.0.0.1', machine_id: 'compat-fixture' }), false);
+      const reportText = textOf(await mcp.tool('telepty_diagnose_session', { target: 'mcp-a1@127.0.0.1', machine_id: machineId }), false);
       const report = JSON.parse(reportText);
       record('W2H/mcp-diagnose', { value: report });
       const clientProbe = { source: 'authenticated_http_requests', observed_at: '<string>', elapsed_ms: '<number>', timeout_ms_per_request: 2000,
         requests: 2, host_network: 'http_path_responded', authentication: 'accepted', mcp_transport: 'not_measured', agent_responsiveness: 'unknown' };
       const expectedReport = diagnosticsProjection('mcp-a1');
+      expectedReport.identity.machine_id = machineId;
       // src/diagnostics/session.js:8-11,49-50 uses a 15-second freshness window for lastActivityAt.
       expectedReport.layers.pty.last_activity.freshness = 'stale';
       const lastActivity = report.layers.pty.last_activity;
@@ -2043,7 +2151,7 @@ export const casesW2H = {
           authentication: { status: 'unknown' }, agent_responsiveness: unknownLayer('daemon_probe_does_not_probe_agent') },
         network_probe: unknownLayer('tcp_probe_not_requested'), confirmed_causes: [], completion_fact: null,
         next_read_only_observation: 'Verify the exact configured host and existing credentials; repeat the read-only probe.', mcp_transport: mcpTransport });
-      const unknown = JSON.parse(textOf(await mcp.tool('telepty_diagnose_session', { target: 'mcp-none@127.0.0.1', machine_id: 'compat-fixture' }), true));
+      const unknown = JSON.parse(textOf(await mcp.tool('telepty_diagnose_session', { target: 'mcp-none@127.0.0.1', machine_id: machineId }), true));
       assert.deepEqual(project(unknown), failureReport('mcp-none', 'not_registered', 'session', 404));
 
       const missing = textOf(await mcp.tool('telepty_inject_session', { session_id: 'mcp-nowhere', text: 'compat' }), true);
@@ -2065,22 +2173,27 @@ export const casesW2H = {
       await receivedLine(daemon, 'mcp-live', payload);
 
       // Daemon unreachable: a second server pointed at a closed loopback port.
-      const { createServer } = await import('node:net');
-      const reservation = createServer();
-      owned.track({ close: () => (reservation.listening ? within(new Promise(resolve => reservation.close(resolve)), 5000, 'port reservation close') : null) });
-      await within(new Promise((resolve, reject) => { reservation.once('error', reject); reservation.listen(0, '127.0.0.1', resolve); }), 5000, 'port reservation');
-      const closedPort = reservation.address().port;
-      await within(new Promise(resolve => reservation.close(resolve)), 5000, 'port reservation release');
+      let closedPort = installedMcp?.offlinePort;
+      if (closedPort === undefined) {
+        const { createServer } = await import('node:net');
+        const reservation = createServer();
+        owned.track({ close: () => (reservation.listening ? within(new Promise(resolve => reservation.close(resolve)), 5000, 'port reservation close') : null) });
+        await within(new Promise((resolve, reject) => { reservation.once('error', reject); reservation.listen(0, '127.0.0.1', resolve); }), 5000, 'port reservation');
+        closedPort = reservation.address().port;
+        await within(new Promise(resolve => reservation.close(resolve)), 5000, 'port reservation release');
+      }
       assert.notEqual(closedPort, 3848);
-      const offline = await mcpServer(owned, suite, daemon, closedPort);
+      const offline = await mcpServer(owned, suite, daemon, closedPort, installedMcp && capture);
       await offline.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'compat', version: '0' } });
       offline.notify('notifications/initialized');
       assert.equal(textOf(await offline.tool('telepty_list_sessions', {}), true), 'Error listing sessions: fetch failed');
       assert.equal(textOf(await offline.tool('telepty_session_status', { session_id: 'mcp-a1' }), true), 'Error querying session: fetch failed');
       assert.equal(textOf(await offline.tool('telepty_inject_session', { session_id: 'mcp-a1', text: 'x' }), true), 'Error injecting to mcp-a1: fetch failed');
-      const unreachable = JSON.parse(textOf(await offline.tool('telepty_diagnose_session', { target: 'mcp-a1@127.0.0.1', machine_id: 'compat-fixture' }), true));
+      const unreachable = JSON.parse(textOf(await offline.tool('telepty_diagnose_session', { target: 'mcp-a1@127.0.0.1', machine_id: machineId }), true));
       assert.deepEqual(project(unreachable), failureReport('mcp-a1', 'unavailable', 'meta', null));
-    }));
+    });
+    if (installedMcp) await measure(installedMcp);
+    else await using(suite, {}, measure);
   },
 
   // I1-HTTP-14: screen of an unknown and an output-less session, fixture-produced output in plain, raw and

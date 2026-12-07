@@ -404,6 +404,7 @@ export async function measureBroker(suite, capture, prefix, arm) {
     const hub = brokerKey('fixture-hub', [['broker.envelope', destination]]);
     const trust = (audience, entry) => ({ schema: 'telepty.principals/v1', audience, keys: [entry] });
     const reconnect = arm === 'reconnect';
+    const drop = arm === 'dropped-stream';
     const streamMs = reconnect ? 15000 : 60000;
     const reconnectBackoffMs = 500;
     const streamMarginMs = 2000;
@@ -421,9 +422,10 @@ export async function measureBroker(suite, capture, prefix, arm) {
     }, 'signed broker listener');
     assertBrokerListener(broker, port);
     const hubUrl = originFor(port);
+    const transport = drop ? await daemon.openBrokerRelay(broker, port) : null;
     const relayFile = sourceFile(daemon, 'live-relay.json', {
       ...relay.config, schema: 'telepty.broker-node/v1', audience: nodeAudience,
-      hub_url: hubUrl, hub_audience: hubAudience, hub_principal_id: hub.config.principal_id,
+      hub_url: transport?.origin ?? hubUrl, hub_audience: hubAudience, hub_principal_id: hub.config.principal_id,
       hub_trust: trust(nodeAudience, hub.entry), local_daemon_url: operator.origin, local_timeout_ms: 2000,
       local_principal: operator.localPrincipal,
       reconnect: { max_attempts: 10, initial_backoff_ms: reconnectBackoffMs, max_backoff_ms: reconnectBackoffMs },
@@ -524,6 +526,27 @@ export async function measureBroker(suite, capture, prefix, arm) {
     const key = 'fixture-broker-point-0001';
     const prompt = 'fixture broker point';
     const original = await point('point', key, prompt, ['broker-inject-v1', node, session, epoch, key, prompt]);
+    if (transport) {
+      requireStreamTime('before reset');
+      assert.equal(transport.streamCount, 1, 'precondition: first broker stream is still current');
+      const before = Date.now();
+      streamEarliestStart = performance.now() + reconnectBackoffMs;
+      data(capture, prefix + '/transport-input', { action: 'reset', stream: 'fixture-node', after: 'accepted receipt' }, 'constructed');
+      transport.drop();
+      await until(() => {
+        assert.equal(connected.child.exitCode, null, String(connected.stderr));
+        return transport.streamCount === 2;
+      }, 'broker stream reconnect after TCP reset');
+      const fresh = await discovery('advertisement-after-reset', firstAdvertisement.receivedAt);
+      assertStampInWindow(prefix + '/advertisement-after-reset', Date.parse(fresh.receivedAt), before, Date.now(), 0,
+        'fresh advertisement after stream reset');
+      const key = 'fixture-broker-after-drop';
+      const prompt = 'fixture broker after stream reset';
+      await point('after-reset', key, prompt, ['broker-inject-v1', node, session, epoch, key, prompt]);
+      assert.equal(transport.streamCount, 2);
+      assert.equal(connected.child.exitCode, null);
+      assert.equal(String(connected.stderr), '');
+    }
     if (reconnect) {
       // The advertisement interval outlasts both streams. A new snapshot can only be from a new stream.
       streamEarliestStart = relayLaunchAt + streamMs + reconnectBackoffMs;

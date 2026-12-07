@@ -312,7 +312,30 @@ export const casesINS = {
     await hookReplacement(suite, capture, older, false, false);
   },
   async 'CT-INS-07b'({ suite, capture }) { await reinstall(suite, capture, 'js'); },
-  async 'CT-INS-07d'({ suite, capture }) { await reinstall(suite, capture, 'sh'); },
+  async 'CT-INS-07d'({ suite, capture }) {
+    await reinstall(suite, capture, 'sh');
+    const heading = ['🚀 Installing @dmsdc-ai/aigentry-telepty...', '⚠️ Node.js/npm not found. Attempting to install Node.js...'];
+    const rpm = 'curl <-fsSL> <https://rpm.nodesource.com/setup_20.x>';
+    for (const [manager, calls] of [
+      ['none', []],
+      ['apt-get', ['curl <-fsSL> <https://deb.nodesource.com/setup_20.x>', 'sudo <-E> <bash> <->', 'sudo <apt-get> <install> <-y> <nodejs>']],
+      ['yum', [rpm, 'sudo <bash> <->', 'sudo <yum> <install> <-y> <nodejs>']],
+      ['dnf', [rpm, 'sudo <bash> <->', 'sudo <dnf> <install> <-y> <nodejs>']],
+      ['pacman', ['sudo <pacman> <-Sy> <nodejs> <npm> <--noconfirm>']],
+      ['pkg', ['pkg <install> <-y> <nodejs>']],
+    ]) {
+      const work = suite.fixture(`bootstrap-${manager}`);
+      evidence(capture, `bootstrap-${manager}/input`, { lookup: manager, packageManagerExit: calls.length ? 79 : null }, 'constructed');
+      const result = check(capture, `bootstrap-${manager}/installer`, await work.missingNpm(manager), {
+        rc: calls.length ? 79 : 1,
+        stdout: calls.length ? lines(...heading)
+          : lines(...heading, '❌ Could not determine package manager. Please install Node.js manually: https://nodejs.org/'),
+      });
+      const diagnostics = String(result.stderr).split('\n');
+      assert.equal(diagnostics.pop(), '');
+      assert.deepEqual(diagnostics.sort(), calls.sort());
+    }
+  },
   async 'CT-INS-08'({ suite, capture }) {
     const work = suite.fixture('absent');
     await install(capture, work, 'absent-install');
@@ -472,12 +495,10 @@ export const casesINS = {
       stdout: lines(version), stderr: '',
     });
     const daemon = await work.foreground();
-    const mcp = check(capture, 'installed-mcp', await work.mcpList());
-    const replies = String(mcp.stdout).trim().split('\n').map(line => JSON.parse(line));
-    assert.deepEqual(replies.find(reply => reply.id === 1)?.result.serverInfo, { name: 'telepty', version });
-    assert.deepEqual(replies.find(reply => reply.id === 2)?.result.tools.map(tool => tool.name),
-      ['telepty_list_sessions', 'telepty_session_status', 'telepty_diagnose_session', 'telepty_inject_session']);
-    await teardown(capture, work, 'stop', daemon);
+    try {
+      const { casesW2H } = await import('./cases-w2h.mjs');
+      await casesW2H['CT-W2H-026']({ suite, capture, installedMcp: await work.mcpFixture() });
+    } finally { await teardown(capture, work, 'stop', daemon); }
   },
   async 'CT-LC-1'({ suite, capture }) {
     const work = suite.fixture('scenario');
