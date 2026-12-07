@@ -153,8 +153,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/compat/1324-g2-public-surface'
     name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    # Six repetitions: Linux 6 × 5 min, macOS 6 × 6 min, Windows 6 × 14.5 min. Plus 15 min.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 102 || matrix.os == 'macos-latest' && 51 || 45 }}
+    # Six repetitions: measured Linux/macOS job time + 7 min of sweeps + at least 12 min of margin.
+    # Windows stays at 6 × 14.5 min plus 15 min.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 102 || matrix.os == 'macos-latest' && 61 || 54 }}
     strategy:
       fail-fast: false
       matrix:
