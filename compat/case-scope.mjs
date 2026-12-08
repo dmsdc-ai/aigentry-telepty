@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
+import { constants } from 'node:os';
 
 const currentCase = new AsyncLocalStorage();
 
@@ -22,6 +23,21 @@ export function caseCommandTimeout(timeoutMs) {
   checkCaseActive();
   const deadline = currentCase.getStore()?.deadline ?? Infinity;
   return Math.max(1, Math.min(timeoutMs, Math.ceil(deadline - performance.now())));
+}
+
+export function notePythonReplayFailure(error, timeoutMs, elapsedMs) {
+  const scope = currentCase.getStore();
+  if (!scope || scope.finished) return;
+  const { status, signal, stdout, stderr } = error;
+  scope.pythonReplayFailure = {
+    operation: 'CT-I2-37-python-replay',
+    timeoutMs,
+    elapsedMs: Math.round(elapsedMs),
+    status: Number.isSafeInteger(status) ? status : null,
+    signal: typeof signal === 'string' && Object.hasOwn(constants.signals, signal) ? signal : null,
+    stdoutPresent: Buffer.isBuffer(stdout) && stdout.length > 0,
+    stderrPresent: Buffer.isBuffer(stderr) && stderr.length > 0,
+  };
 }
 
 export function ownCaseResource(teardown, isAlive, { closeBeforeChildren = false } = {}) {
@@ -206,6 +222,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
     report({ childrenBeforeTeardown: before, childrenAfterTeardown: after,
       childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
       requestFailures: scope.requests,
+      ...(scope.pythonReplayFailure ? { pythonReplayFailure: scope.pythonReplayFailure } : {}),
       ...(scope.bracketedAssertions ? { bracketedAssertions: scope.bracketedAssertions } : {}),
       ...(scope.clockMisses.length ? { clockMisses: scope.clockMisses } : {}),
       ...(scope.clockAllowance ? { clockAllowance: scope.clockAllowance } : {}),

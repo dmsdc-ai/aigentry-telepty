@@ -739,7 +739,7 @@ export const casesB = {
         }, listing, deniedApi, {
           deliberate: { participants: 'thread-target', topic, result: opened },
           multicast: { participants: multicastArgs[1], topic, result: multicast },
-        }, daemon.port);
+        }, daemon.port, true);
         assert.deepEqual(decisions.features, {
           current_session_id: 'orchestrator', has_sessions_api: false, has_deliberate: true,
           has_reply: true, has_handoff: true, supports_routing_flags: true,

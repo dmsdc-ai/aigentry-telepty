@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { caseCommandTimeout } from './case-scope.mjs';
+import { caseCommandTimeout, notePythonReplayFailure } from './case-scope.mjs';
 import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
 
 const text = bytes => bytes.toString('utf8');
@@ -388,11 +388,25 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
       COMPAT_ARGV: path.join(suite.root, 'open-session-argv') }, 'aigentry-devkit'));
   }
 
-  function python(source, adapter, input) {
-    const output = execFileSync(consumerInterpreter('python'), ['-I', '-B', '-c', adapter], {
+  function python(source, adapter, input, diagnoseFailure = false) {
+    const executable = consumerInterpreter('python');
+    const options = {
       input: JSON.stringify({ source, ...input }), cwd: suite.root, timeout: caseCommandTimeout(6000), killSignal: 'SIGKILL',
       env: consumerEnvironment({ HOME: suite.root, TMPDIR: suite.root, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, suite.root),
-    });
+      // Request pipes explicitly to keep execFileSync from echoing the diagnostic replay's stderr.
+      ...(diagnoseFailure ? { stdio: ['pipe', 'pipe', 'pipe'] } : {}),
+    };
+    const started = diagnoseFailure ? performance.now() : 0;
+    let output;
+    try {
+      output = execFileSync(executable, ['-I', '-B', '-c', adapter], options);
+    } catch (error) {
+      try {
+        if (diagnoseFailure) notePythonReplayFailure(error, options.timeout, performance.now() - started);
+      } finally {
+        throw error;
+      }
+    }
     return JSON.parse(text(output));
   }
 
@@ -420,7 +434,7 @@ entry['telepty_fallback']()
 `, { result: runnerResult(result), from_sender: sender, workspace, msg: prompt });
   }
 
-  function devkit(help, sessionList, denied, launches, port) {
+  function devkit(help, sessionList, denied, launches, port, diagnoseFailure = false) {
     const file = 'skills/telepty-deliberate/scripts/telepty_deliberation_helper.py';
     return python(consumerSource(file, 'aigentry-devkit'), String.raw`
 import ast, contextlib, io, json, os, re, sys, tempfile, textwrap, urllib.error, urllib.request
@@ -476,7 +490,7 @@ print(json.dumps(dict(features=features, launches=calls, results=results)))
 `, { help: Object.fromEntries(Object.entries(help).map(([key, result]) => [key, runnerResult(result)])),
       listing: sessionList ? runnerResult(sessionList) : null, denied: denied.status, port,
       launches: launches && Object.fromEntries(Object.entries(launches).map(([key, spec]) =>
-        [key, { ...spec, result: runnerResult(spec.result) }])) });
+        [key, { ...spec, result: runnerResult(spec.result) }])) }, diagnoseFailure);
   }
 
   function devkitFeatures(help, denied, port) {
