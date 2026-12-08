@@ -281,9 +281,13 @@ export async function usingStrict(suite, grants, action, { deliveryTimeoutMs, wi
   });
 }
 
-export async function register(daemon, id, options = {}) {
-  const result = await daemon.request('/api/sessions/register', { method: 'POST',
-    body: { session_id: id, cwd: daemon.cwd, command: 'fixture', ...options } });
+const observedRegistration = Symbol('observed session registration');
+
+export async function register(daemon, id, options = {}, { diagnoseFailure = false } = {}) {
+  const result = await daemon.request('/api/sessions/register', {
+    method: 'POST',
+    body: { session_id: id, cwd: daemon.cwd, command: 'fixture', ...options },
+  }, diagnoseFailure ? observedRegistration : undefined);
   assert.equal(result.status, 201, 'Fixture session registration');
   return result.json();
 }
@@ -1117,8 +1121,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       observation ? 'Fixture child does not own the listener | ' + JSON.stringify(observation)
         : 'Fixture child does not own the listener');
   }
-  function diagnoseRequest(error, phase, tracked) {
-    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0), tracked);
+  function diagnoseRequest(error, phase, tracked, registration) {
+    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0), tracked, registration);
   }
   async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}, phase = 'http') {
     checkCaseActive();
@@ -1146,7 +1150,13 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
         });
         raw = Buffer.from(await response.arrayBuffer());
       } catch (error) {
-        diagnoseRequest(error, phase === gracefulStopRequest ? 'owned-graceful-stop' : phase, done);
+        // The tag logs this marker after persistence and before sending its 201 response.
+        const registration = phase === observedRegistration ? {
+          responseHeadersSeen: response !== undefined,
+          registrationSuccessMarkerObserved: run.stdout.includes(`[REGISTER] Registered wrapped session ${body.session_id} (epoch: `),
+        } : undefined;
+        diagnoseRequest(error, registration ? 'http' : phase === gracefulStopRequest ? 'owned-graceful-stop' : phase,
+          done, registration);
         throw error;
       }
       registerFields(Object.fromEntries(response.headers));

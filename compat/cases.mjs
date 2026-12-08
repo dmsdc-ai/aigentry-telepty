@@ -1558,7 +1558,7 @@ Object.assign(cases, {
       const unreachable = { rc: 7, stdout: Buffer.from('000'), stderr: Buffer.alloc(0) };
       capture('consumer/trust-unreachable-http', unreachable, 'constructed');
       replay(empty, text(unreachable.stdout), null, 'unreachable');
-      await register(local, 'worker');
+      await register(local, 'worker', {}, { diagnoseFailure: true });
       const found = await local.cli(['list', '--json']);
       capture('consumer/trust-found', found);
       assert.equal(listTrust('worker', found, '000'), 0);

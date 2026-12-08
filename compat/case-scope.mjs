@@ -91,13 +91,18 @@ export function beginCaseRequest() {
   };
 }
 
-export function noteRequestFailure(suite, error, phase, child, stderr, tracked) {
+export function noteRequestFailure(suite, error, phase, child, stderr, tracked, registration) {
   const scope = currentCase.getStore();
   if (!scope || scope.finished) return;
   const { exitCode = null, signalCode = null } = child ?? {};
   const otherRequestsInFlight = scope.requestsInFlight - Number(Boolean(tracked));
   scope.requests.push({
     phase, error: errorCodes(error),
+    ...(registration ? {
+      operation: 'session-register',
+      responseHeadersSeen: registration.responseHeadersSeen,
+      registrationSuccessMarkerObserved: registration.registrationSuccessMarkerObserved,
+    } : {}),
     hadOtherRequestsInFlight: otherRequestsInFlight > 0,
     otherRequestsInFlight,
     completedRequestsBefore: scope.requestsCompleted,
