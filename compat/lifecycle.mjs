@@ -33,7 +33,8 @@ function absent(file, read) {
 
 function processInfo(pid) {
   const malformed = 'Malformed Linux process stat';
-  assert(Number.isSafeInteger(pid) && pid > 0, malformed);
+  const maxPid = 0x7fffffff;
+  assert(Number.isSafeInteger(pid) && pid > 0 && pid <= maxPid, malformed);
   const stat = absent(`/proc/${pid}/stat`, file => fs.readFileSync(file, 'utf8'));
   if (stat === null) return null;
   // comm can contain spaces, parentheses and newlines. The numeric fields after state cannot.
@@ -51,7 +52,7 @@ function processInfo(pid) {
   // Fields 3 through 52 include state, parent PID (4), and start time (22).
   assert(fields.length >= 50 && /^[RSDZTtXxKWPI]$/.test(state) &&
     fields.slice(1).every(field => /^-?\d+$/.test(field)) &&
-    unsigned.test(fields[1]) && Number.isSafeInteger(parent) &&
+    unsigned.test(fields[1]) && Number.isSafeInteger(parent) && parent <= maxPid &&
     unsigned.test(tick) && BigInt(tick) <= 0xffffffffffffffffn, malformed);
   return { state, parent, tick };
 }
