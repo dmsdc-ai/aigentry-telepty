@@ -32,10 +32,28 @@ function absent(file, read) {
 }
 
 function processInfo(pid) {
+  const malformed = 'Malformed Linux process stat';
+  assert(Number.isSafeInteger(pid) && pid > 0, malformed);
   const stat = absent(`/proc/${pid}/stat`, file => fs.readFileSync(file, 'utf8'));
-  if (!stat) return null;
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-  return { state: fields[0], parent: Number(fields[1]), tick: fields[19] };
+  if (stat === null) return null;
+  // comm can contain spaces, parentheses and newlines. The numeric fields after state cannot.
+  const prefix = String(pid) + ' (';
+  const close = stat.lastIndexOf(')');
+  assert(stat.startsWith(prefix) && close >= prefix.length &&
+    stat[close + 1] === ' ' && stat.endsWith('\n'), malformed);
+  const tail = stat.slice(close + 2, -1);
+  assert(!/[\r\n\u2028\u2029]/.test(tail), malformed);
+  const fields = tail.split(' ');
+  const state = fields[0];
+  const parent = Number(fields[1]);
+  const tick = fields[19];
+  const unsigned = /^(?:0|[1-9]\d*)$/;
+  // Fields 3 through 52 include state, parent PID (4), and start time (22).
+  assert(fields.length >= 50 && /^[RSDZTtXxKWPI]$/.test(state) &&
+    fields.slice(1).every(field => /^-?\d+$/.test(field)) &&
+    unsigned.test(fields[1]) && Number.isSafeInteger(parent) &&
+    unsigned.test(tick) && BigInt(tick) <= 0xffffffffffffffffn, malformed);
+  return { state, parent, tick };
 }
 
 function socketRows(table) {
