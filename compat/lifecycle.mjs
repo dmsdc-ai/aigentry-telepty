@@ -22,6 +22,8 @@ const binaries = { telepty: 'cli.js', 'telepty-mcp': 'mcp-server/index.mjs',
   'telepty-install': 'install.js', 'aigentry-telepty': 'install.js' };
 const mcpRead = /^\/api\/sessions\/mcp-(?:a1|box\/mailbox|live(?:\/screen\?lines=50)?)$/;
 const bootstrapManagers = ['none', 'apt-get', 'yum', 'dnf', 'pacman', 'pkg'];
+const credentialWitness = 'printf "G2-CHILD %s\\n" "$$"; exec /bin/cat';
+const credentialBridgeArgs = ['allow', '--id', 's1', '--', '/bin/sh', '-c', credentialWitness];
 const bootstrapTool = '#!/bin/bash\nprintf -v args " <%s>" "$@"\nprintf "%s%s\\n" "${0##*/}" "$args" >&2\n'
   + 'case "${0##*/}:$*" in curl:*|sudo:"-E bash -"|sudo:"bash -") exit 0;; esac\nexit 79\n';
 
@@ -289,12 +291,19 @@ export async function openLifecycle(archive, digest, dependencies) {
             assert.deepEqual(args, []);
             assert(pipeInput);
           }
+          if (Object.hasOwn(changes, 'TELEPTY_SESSION_CREDENTIAL_REFRESH')) {
+            assert.equal(label, 'credential-replacement');
+            assert.equal(file, node);
+            assert.deepEqual(args, [bin('telepty'), ...credentialBridgeArgs]);
+            assert(!pipeInput && changes.TELEPTY_CLIENT_RESTART === 'off');
+          }
           const allowedChanges = {
             npm_config_global: ['true', 'false'], npm_command: ['install', 'exec', undefined],
             npm_package_json: [path.join(installed, 'package.json')],
             TELEPTY_SKIP_POSTINSTALL: ['1'], TELEPTY_ALLOW_DAEMON_DOWNGRADE: ['1'],
             TELEPTY_SUPERVISION_TRUST_FILE: [path.join(home, 'missing-trust.json')],
             TELEPTY_CLIENT_RESTART: ['off'], TELEPTY_UPDATE_COMMAND: ['/bin/false'],
+            TELEPTY_SESSION_CREDENTIAL_REFRESH: ['1'],
             PATH: [bootstrapBin], TELEPTY_PORT: [String(secondaryPort)],
           };
           for (const [key, value] of Object.entries(changes)) {
@@ -366,6 +375,37 @@ export async function openLifecycle(archive, digest, dependencies) {
               run.child.kill('SIGTERM');
               return finish(run);
             } };
+          },
+          async credentialBridge() {
+            await identify();
+            const run = begin(node, [bin('telepty'), ...credentialBridgeArgs],
+              { TELEPTY_SESSION_CREDENTIAL_REFRESH: '1', TELEPTY_CLIENT_RESTART: 'off' });
+            const live = () => run.child.exitCode === null && run.child.signalCode === null;
+            return { pid: run.child.pid, live,
+              output: () => Buffer.concat(run.stdout),
+              childTick(pid) {
+                assert(live() && Number.isSafeInteger(pid) && pid > 1, 'Invalid credential witness child');
+                const info = processInfo(pid);
+                assert(info?.parent === run.child.pid && info.state !== 'Z' && /^\d+$/.test(info.tick),
+                  'Credential witness is not a live child of the owned wrapper');
+                return info.tick;
+              },
+              childExit(pid, tick) {
+                assert(!live() && Number.isSafeInteger(pid) && pid > 1 && /^\d+$/.test(tick),
+                  'Expected a previously witnessed PTY child after wrapper exit');
+                const info = processInfo(pid);
+                if (!info) return 'absent';
+                assert(/^\d+$/.test(info.tick) && /^[RSDZTtXxKWPI]$/.test(info.state),
+                  'Unrecognized witnessed PTY child process state');
+                if (info.tick !== tick) return 'pid-reused';
+                return info.state === 'Z' ? 'zombie' : false;
+              },
+              async close() {
+                assert(live(), 'Credential wrapper exited before teardown');
+                run.child.kill('SIGTERM');
+                return finish(run);
+              },
+            };
           },
           async mcpFixture() {
             const admitted = await identify();

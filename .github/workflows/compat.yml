@@ -281,7 +281,7 @@ jobs:
       fail-fast: false
       matrix:
         node: ['20', '26.13.0']
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -311,8 +311,10 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/lifecycle-evidence"
           jq -er --argjson shard '${{ matrix.shard }}' \
-            '[to_entries[] | select(.value.implementation != null) | .key] | sort | to_entries[]
-             | select(.key % 3 == $shard) | .value' compat/required-ins.json > "$root/cases"
+            '[to_entries[] | select(.value.implementation != null) | .key] | sort
+             | if $shard == 3 then .[] | select(. == "CT-W5A-010-D")
+               else map(select(. != "CT-W5A-010-D")) | to_entries[]
+                 | select(.key % 3 == $shard) | .value end' compat/required-ins.json > "$root/cases"
           test "$(wc -l < "$root/cases")" -le 7
           status=0
           for repetition in 1 2; do

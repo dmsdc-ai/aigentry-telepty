@@ -5,10 +5,10 @@
   "packages": ["required-w1.json", "required-w2h.json", "required-w2c.json",
     "required-w3h.json", "required-w4.json", "required-w5a.json", "required-w5b.json", "required-ins.json"],
   "counts": {
-    "implemented": 208,
+    "implemented": 209,
     "gaps": {
       "candidate-only": 9,
-      "class-d": 7,
+      "class-d": 6,
       "non-public": 5,
       "other-os": 5,
       "person": 4,

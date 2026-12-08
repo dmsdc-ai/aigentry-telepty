@@ -1,4 +1,10 @@
 {
+  "CT-W5A-010-D": {
+    "rows": ["I1-FILE-23"],
+    "implementation": "tag-wire",
+    "asserts": "After replacement of the owned daemon without its prior session store, the running wrapper re-registers the same PTY child and publishes the replacement epoch and bearer at the next sequence in the same credential channel.",
+    "runtimeCells": ["linux/node20", "linux/node26.13.0"]
+  },
   "CT-INS-01": {
     "rows": ["I1-INSTALL-10", "I1-INSTALL-11"],
     "implementation": "tag-wire",

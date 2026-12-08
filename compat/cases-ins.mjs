@@ -211,6 +211,103 @@ async function readUpgradeValues(capture, phase, { work, bridge, peers, peerRows
 }
 
 export const casesINS = {
+  async 'CT-W5A-010-D'({ suite, capture }) {
+    const work = suite.fixture('credential-replacement');
+    await install(capture, work);
+    const original = await work.foreground();
+    recordIdentity(capture, 'credential-replacement/original-daemon', original);
+    const bridge = await work.credentialBridge();
+    const childPid = await until(() => {
+      assert(bridge.live(), 'Credential wrapper exited before starting its child');
+      return Number(/^G2-CHILD (\d+)\r?$/m.exec(String(bridge.output()))?.[1]);
+    }, 'wrapped child startup witness');
+    const childTick = bridge.childTick(childPid);
+    capture('credential-replacement/child', { transport: 'pty', bytes: bridge.output() });
+
+    const tmp = path.join(work.home, 'tmp');
+    const originalDirs = fs.readdirSync(tmp).filter(name => /^telepty-credential-[a-f0-9]{32}$/.test(name));
+    assert.equal(originalDirs.length, 1, 'Expected one credential directory');
+    const wrapperInstance = suite.registerSecret(originalDirs[0].slice('telepty-credential-'.length));
+    const directory = path.join(tmp, originalDirs[0]);
+    const file = path.join(directory, 'credential.json');
+    const read = () => {
+      assert(bridge.live(), 'Credential wrapper exited before publication');
+      const dir = fs.lstatSync(directory);
+      assert(dir.isDirectory() && dir.uid === process.getuid() && (dir.mode & 0o777) === 0o700 &&
+        fs.realpathSync(directory) === directory, 'Expected canonical private credential directory');
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat) return;
+      assert(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 &&
+        (stat.mode & 0o777) === 0o600 && stat.size <= 16384, 'Expected private credential file');
+      let record;
+      try { record = JSON.parse(fs.readFileSync(file, 'utf8')); }
+      catch { throw new Error('Precondition: readable JSON credential record'); }
+      assert(record && typeof record === 'object', 'Expected credential record object');
+      for (const key of ['session_epoch', 'session_token', 'wrapper_instance']) {
+        assert(typeof record[key] === 'string', 'Expected credential field ' + key);
+        suite.registerSecret(record[key]);
+      }
+      assert(record.schema === 'telepty.session-credential/v1' && record.session_id === 's1' &&
+        record.wrapper_pid === bridge.pid && record.wrapper_instance === wrapperInstance,
+      'Expected credential for the owned wrapper');
+      assert(/^[a-f0-9-]{36}$/.test(record.wrapper_birth?.boot_id) &&
+        /^\d+$/.test(record.wrapper_birth?.start_ticks), 'Expected wrapper birth identity');
+      assert(/^[A-Za-z0-9_-]{22}$/.test(record.session_epoch) &&
+        record.session_token.slice(0, 23) === record.session_epoch + '.' &&
+        /^[A-Za-z0-9_-]{43}$/.test(record.session_token.slice(23)), 'Expected epoch-bound session token');
+      return record;
+    };
+    const before = await until(read, 'initial wrapped child credential');
+    assert.equal(before.sequence, 1);
+    assert.equal(before.credential_generation, 1);
+    const oldSession = json(capture, 'credential-replacement/original-session', await work.request('/api/sessions/s1'));
+    assert(oldSession.type === 'wrapped' && oldSession.session_epoch === before.session_epoch,
+      'Initial session matches the published credential');
+
+    const stopBody = { pid: original.pid, instance_id: original.instance };
+    const stop = await work.request('/api/daemon/stop', { method: 'POST', body: stopBody });
+    const accepted = json(capture, 'credential-replacement/accepted-stop', stop, 202);
+    assert(accepted.accepted === true && accepted.pid === original.pid && accepted.instance_id === original.instance,
+      'Tag accepted stop for the original daemon');
+    await stopped(work, original);
+    assert.equal(work.state(), null, 'Tag cleared the original daemon claim');
+    const store = path.join(work.home, '.config/aigentry-telepty/sessions.json');
+    assert(fs.lstatSync(store).isFile() && fs.realpathSync(store) === store, 'Expected canonical fixture session store');
+    let saved;
+    try { saved = JSON.parse(fs.readFileSync(store, 'utf8')); }
+    catch { throw new Error('Precondition: readable JSON session store'); }
+    assert(saved && Object.keys(saved).length === 1 && saved.s1?.sessionEpoch === before.session_epoch,
+      'Expected only the original wrapped session in the persisted store');
+    evidence(capture, 'credential-replacement/store-loss-input', { removed: 'sessions.json', retainedWrapper: true }, 'constructed');
+    fs.unlinkSync(store);
+    assert(!fs.existsSync(store), 'Session store absent before replacement');
+    assert(bridge.childTick(childPid) === childTick, 'Wrapped child survived the daemon stop');
+
+    const replacement = await work.foreground();
+    assert(replacement.pid !== original.pid && replacement.instance !== original.instance &&
+      BigInt(replacement.tick) >= BigInt(original.tick), 'Replacement daemon has a new identity');
+    recordIdentity(capture, 'credential-replacement/replacement-daemon', replacement);
+    const after = await until(() => {
+      const next = read();
+      return next?.sequence > before.sequence && next;
+    }, 'credential publication after daemon replacement', 45000);
+    assert(after.sequence === before.sequence + 1 && after.credential_generation === 1 &&
+      after.session_epoch !== before.session_epoch && after.session_token !== before.session_token,
+      'Tag published a fresh epoch and bearer exactly once');
+    assert(after.wrapper_birth.boot_id === before.wrapper_birth.boot_id &&
+      after.wrapper_birth.start_ticks === before.wrapper_birth.start_ticks && bridge.childTick(childPid) === childTick,
+      'Credential rotation retained the original wrapper and PTY child');
+    const newSession = json(capture, 'credential-replacement/re-registered-session', await work.request('/api/sessions/s1'));
+    assert(newSession.type === 'wrapped' && newSession.session_epoch === after.session_epoch &&
+      newSession.ownerPid === bridge.pid && newSession.ptyPid === childPid, 'Replacement daemon registered the original child');
+    evidence(capture, 'credential-replacement/publications', [before, after].map(record =>
+      ({ sequence: record.sequence, generation: record.credential_generation })));
+    check(capture, 'credential-replacement/wrapper-exit', await bridge.close(), { rc: 143 });
+    const childExit = await until(() => bridge.childExit(childPid, childTick), 'witnessed PTY child to exit', 5000);
+    evidence(capture, 'credential-replacement/child-exit', { kind: childExit });
+    await until(() => !fs.existsSync(directory), 'owned credential directory removed at exit');
+    await teardown(capture, work, 'credential-replacement/stop', replacement);
+  },
   async 'CT-INS-01'({ suite, capture }) {
     const work = suite.fixture('scenario');
     await install(capture, work);

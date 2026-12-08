@@ -15,7 +15,15 @@ The Linux lifecycle job selects one class-D case per new container. It runs on N
 
 The image builder fetches only npmjs tarballs named in the pristine lock for production dependencies. Each download is pinned by name, version, URL and SHA-512 integrity. The registry checks the same bytes and the packaged manifest identity at runtime. It serves only those package documents and tarballs plus the verified tag archive, with its derived integrity. npm uses the case-local prefix, user/global config paths and cache, the numeric loopback registry, and the Node image's local build headers. The runtime container has no outward network. The negative update control uses the fixed command `/bin/false`. CI resolves the base tag to an immutable digest before building, records that digest, and uses the same built image for both repetitions. The base tag can resolve to a new digest on a later job. The installed Debian versions of procps and python3 are recorded in the exclusion evidence.
 
-Each Node matrix has three shards of at most seven cases. Two repetitions give at most 14 containers per shard. Each has 300 seconds plus a 10-second kill grace and up to 20 seconds for named cleanup. The container budget is 14 × 330 seconds, or 77 minutes. The image pull and build have another 20 minutes and 20 seconds of bounded time combined. This leaves 12 minutes and 40 seconds of the 110-minute job budget for checkout, comparison and upload.
+Each Node matrix keeps its three existing shards of at most seven cases and
+adds dedicated shard 3 for CT-W5A-010-D. Each case and repetition has a separate
+container and evidence directory. Two repetitions give at most 14 containers
+per existing shard and two in shard 3. Each has 300 seconds plus a 10-second
+kill grace and up to 20 seconds for named cleanup. The largest container
+budget is 14 × 330 seconds, or 77 minutes. The image pull and build have
+another 20 minutes and 20 seconds of bounded time combined. This leaves
+12 minutes and 40 seconds of the 110-minute job budget for checkout,
+comparison and upload.
 
 ## Cases
 
@@ -39,6 +47,19 @@ All rows below are class D. The complete case-to-row bindings and expectations a
 | CT-LC-1 / 2 / 3 | CLI start, restart and stop and the restart audit record. HTTP stop returns exact 202 JSON and clears the state. Machine-wide cleanup reports and stops both daemons. |
 | CT-LC-4 / 5 | Uninstall dry-run, retained bytes and purge. Linux update plan is read-only, a failing update command leaves identity intact, and the offline-registry update replaces the daemon. |
 | CT-LC-6 / 7 | Native Linux no-manager status and dry runs, system-scope refusal, and the packed preuninstall hook's standalone stop. |
+| CT-W5A-010-D | The owned wrapper and PTY child survive the tag's authenticated stop. With the old session store absent, the replacement daemon registers the same child under a new epoch. The wrapper publishes the new bearer at sequence 2 in its original directory. |
+
+The replacement arm keeps the class-H CT-W5A-010 result key and assertions.
+It admits only the installed tag's fixed wrapper invocation with refresh
+enabled and client restart disabled. The fixture stops its already verified
+daemon, checks that the stopped fixture's store contains only its session,
+and removes that canonical store before starting the replacement on the same
+loopback port. The loss is constructed. Re-registration, the owner claim and
+credential publication come from the tag. Wire evidence includes both daemon
+identities, the accepted stop, original and replacement session views,
+publication sequence and generation, and wrapper cleanup. Tag source:
+daemon.js:1647–1671,1785–1792,2665–2680, cli.js:3441–3488,3559–3580,
+src/routes/session-records.js:329,424–446, and src/session-credential-channel.js:101–132,145–175.
 
 The older and newer version arms use a constructed state and endpoint, with synthetic 0.11.3 and 0.11.5 version fields. The hook and client decisions use comparison, capabilities, recorded identity and the stop protocol. None of these arms requires a real older build. CT-INS-02 uses a real tag daemon and replaces only the recorded version field for the incomparable-version arm. The tag's update failure message accompanies exit 0 when the fixed install command fails (cli.js:2557–2591), so CT-LC-5 pins both.
 
@@ -66,7 +87,7 @@ Detached daemons can leave zombies under Node PID 1. The tag's `ps` scan can mat
 - CT-I2-47 remains pending and is proposed as a hold. Its consumer is non-public and its native service-manager branches are held by G2 item 5. For I1-INSTALL-2, CT-INS-07d pins the Linux fallback and CT-LC-6 pins the Linux no-manager refusal. Native systemd registration remains held. For I1-INSTALL-3, CT-INS-07d pins the shared shell entry point's detached fallback and CT-INS-07a records the macOS JavaScript installer hold. Neither runs the native shell LaunchAgent branch. For I1-INSTALL-9, CT-INS-07c records the scheduled task hold and CT-INS-07b pins the same JavaScript installer's Linux fallback. For I1-INSTALL-19, CT-INS-06d pins installed-package replacement on the recorded port and CT-LC-6 pins the no-manager planning outcome. The native descriptor launch target remains held.
 - The CLI and install families have 21 rows naming CT-INS and 29 W3 rows, with one overlap. The scoped remainder is ledger export and unlock and their flags (I1-CLI-49/50/187/188), which operate on the ledger without installing or replacing the daemon, and service consent/replace (I1-CLI-106/108), whose manager-backed execution remains held.
 - Package-manager bootstrap with npm absent, full MCP replay through the global shim, native Windows update planning, and native service descriptor evidence remain gaps. CT-INS-10 exercises the tag readback; the approved hook and installer comparisons need a candidate and are marked candidate-only.
-- Three of the five original class-D gaps are closed by CT-LC-1, CT-LC-2 and the same-tag reinstall readback in CT-INS-10. The running-child credential rotation and mixed hook/PowerShell consumer gaps remain open.
+- Three of the five original class-D gaps are closed by CT-LC-1, CT-LC-2 and the same-tag reinstall readback in CT-INS-10. CT-W5A-010-D implements running-child credential rotation and awaits CI confirmation, including observed PTY child exit. The mixed hook/PowerShell consumer gap remains open.
 
 ## Integration
 

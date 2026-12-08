@@ -186,10 +186,7 @@
       "windows/node20",
       "windows/node26.13.0"
     ],
-    "implementation": "tag-wire",
-    "gaps": [
-      "[class-d] I1-FILE-23 — Re-registration after a daemon loss without its prior session state requires a daemon replacement to exercise running-child credential rotation."
-    ]
+    "implementation": "tag-wire"
   },
   "CT-W5A-011": {
     "rows": [
