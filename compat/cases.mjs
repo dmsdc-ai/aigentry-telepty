@@ -415,12 +415,15 @@ export const cases = {
   },
 
   async 'CT-FIX-04'({ suite, capture, layout }) {
+    const wrappedLayout = windows && layout
+      ? (mode, output) => layout(mode, output, 0, 'CT-FIX-04-wrapped-title-layout')
+      : undefined;
     await using(suite, {}, async local => {
       const titles = [];
       for (const id of ['foo-claude', 'foo-claude-extra', 'foo-codex']) {
         const wrapped = await wrap(local, id);
         const title = `⚡ telepty :: ${id}`;
-        await assertWrappedTitles(wrapped, id, windows ? layout : undefined);
+        await assertWrappedTitles(wrapped, id, wrappedLayout);
         capture(`titles/${id}`, { stdout: wrapped.stdout, stderr: wrapped.stderr, rc: null, signal: null, running: true });
         titles.push(title);
       }
@@ -435,7 +438,8 @@ export const cases = {
         titles.push(title);
       });
       if (layout) for (const [index, title] of titles.entries()) {
-        assert.deepEqual(layout('title', title), index === 2 ? {} : { 'foo-claude': 1 });
+        assert.deepEqual(layout('title', title, 0, 'CT-FIX-04-final-title-layout'),
+          index === 2 ? {} : { 'foo-claude': 1 });
       }
     });
   },

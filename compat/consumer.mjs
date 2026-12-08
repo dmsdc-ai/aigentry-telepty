@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import vm from 'node:vm';
-import { caseCommandTimeout } from './case-scope.mjs';
+import { caseCommandTimeout, execPythonReplay } from './case-scope.mjs';
 import { sha256 } from './isolation.mjs';
 import { wave2Replay } from './consumer-w0.mjs';
 import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
@@ -162,7 +162,7 @@ export function consumers(suite, root) {
     return INPUT_POLICY;
   }
 
-  function python(file, adapter, input, extraFiles = []) {
+  function python(file, adapter, input, extraFiles = [], replayOperation) {
     const verifiedCopy = path.join(suite.root, path.basename(file));
     fs.writeFileSync(verifiedCopy, consumerSource(file));
     const extraCopies = extraFiles.map(name => {
@@ -170,10 +170,15 @@ export function consumers(suite, root) {
       fs.writeFileSync(copy, consumerSource(name));
       return copy;
     });
-    const result = execFileSync(consumerInterpreter('python'), ['-I', '-B', '-c', adapter, verifiedCopy, ...extraCopies], {
+    const executable = consumerInterpreter('python');
+    const trailingArgs = [verifiedCopy, ...extraCopies];
+    const options = {
       input: JSON.stringify(input), env: consumerEnvironment({ PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, suite.root),
       cwd: suite.root, timeout: caseCommandTimeout(5000), killSignal: 'SIGKILL', stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    };
+    const result = replayOperation
+      ? execPythonReplay(replayOperation, executable, adapter, trailingArgs, options)
+      : execFileSync(executable, ['-I', '-B', '-c', adapter, ...trailingArgs], options);
     return JSON.parse(result.toString('utf8'));
   }
   const probeKind = (result) => python('bin/session-probe.py', String.raw`
@@ -198,7 +203,8 @@ else:
     exec(compile(tree, sys.argv[1], 'exec'), scope)
     print(json.dumps({'kind': scope['cli_from_info_or_screen'](row, '')}))
 `, [result.stdout.toString(), result.rc], ['bin/current_screen.py']);
-  const layout = (mode, output, rc = 0) => python('bin/session-layout.py', layoutAdapter, { mode, output, rc });
+  const layout = (mode, output, rc = 0, replayOperation) =>
+    python('bin/session-layout.py', layoutAdapter, { mode, output, rc }, [], replayOperation);
   const bindScreen = (row, id) => python('bin/current_screen.py', String.raw`
 import json, runpy, sys
 module = runpy.run_path(sys.argv[1])

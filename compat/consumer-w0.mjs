@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { caseCommandTimeout, notePythonReplayFailure } from './case-scope.mjs';
+import { caseCommandTimeout, execPythonReplay } from './case-scope.mjs';
 import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
 
 const text = bytes => bytes.toString('utf8');
@@ -396,17 +396,9 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
       // Request pipes explicitly to keep execFileSync from echoing the diagnostic replay's stderr.
       ...(diagnoseFailure ? { stdio: ['pipe', 'pipe', 'pipe'] } : {}),
     };
-    const started = diagnoseFailure ? performance.now() : 0;
-    let output;
-    try {
-      output = execFileSync(executable, ['-I', '-B', '-c', adapter], options);
-    } catch (error) {
-      try {
-        if (diagnoseFailure) notePythonReplayFailure(error, options.timeout, performance.now() - started);
-      } finally {
-        throw error;
-      }
-    }
+    const output = diagnoseFailure
+      ? execPythonReplay('CT-I2-37-python-replay', executable, adapter, [], options)
+      : execFileSync(executable, ['-I', '-B', '-c', adapter], options);
     return JSON.parse(text(output));
   }
 

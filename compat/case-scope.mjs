@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { constants } from 'node:os';
+import path from 'node:path';
 
 const currentCase = new AsyncLocalStorage();
 
@@ -25,14 +29,78 @@ export function caseCommandTimeout(timeoutMs) {
   return Math.max(1, Math.min(timeoutMs, Math.ceil(deadline - performance.now())));
 }
 
-export function notePythonReplayFailure(error, timeoutMs, elapsedMs) {
+const pythonReplayEntry = `
+try:
+    with open(__import__('os').environ.pop('COMPAT_PYTHON_ENTRY'), 'xb'):
+        pass
+except (OSError, KeyError):
+    pass
+`;
+
+export function execPythonReplay(operation, executable, adapter, trailingArgs, options) {
+  const flags = ['-I', '-B', '-c'];
+  const scope = currentCase.getStore();
+  if (!scope || scope.finished) {
+    return execFileSync(executable, [...flags, adapter, ...trailingArgs], options);
+  }
+
+  const invocation = ++scope.pythonReplayInvocations;
+  let marker;
+  let source = adapter;
+  let spawnOptions = options;
+  try {
+    const markerName = '.compat-python-entry-' + randomUUID();
+    const markerPath = path.join(options.cwd, markerName);
+    spawnOptions = { ...options, env: { ...options.env, COMPAT_PYTHON_ENTRY: markerName } };
+    source = pythonReplayEntry + adapter;
+    marker = markerPath;
+  } catch {
+    // Run the original adapter if diagnostic setup fails.
+    spawnOptions = options;
+    source = adapter;
+  }
+
+  const args = [...flags, source, ...trailingArgs];
+  const started = performance.now();
+  try {
+    return execFileSync(executable, args, spawnOptions);
+  } catch (error) {
+    try {
+      const elapsedMs = performance.now() - started;
+      let replayEntryObserved = null;
+      if (marker) {
+        try {
+          replayEntryObserved = Boolean(fs.statSync(marker, { throwIfNoEntry: false }));
+        } catch {
+          // The marker could not be inspected.
+        }
+      }
+      notePythonReplayFailure(error, options.timeout, elapsedMs, operation, invocation, replayEntryObserved);
+    } catch {
+      // Diagnostics must preserve the subprocess error.
+    }
+    throw error;
+  } finally {
+    if (marker) {
+      try {
+        fs.rmSync(marker, { force: true });
+      } catch {
+        // Fixture teardown can remove the marker with the fixture directory.
+      }
+    }
+  }
+}
+
+function notePythonReplayFailure(error, timeoutMs, elapsedMs, operation, invocation, replayEntryObserved) {
   const scope = currentCase.getStore();
   if (!scope || scope.finished) return;
   const { status, signal, stdout, stderr } = error;
   scope.pythonReplayFailure = {
-    operation: 'CT-I2-37-python-replay',
+    operation,
+    invocation,
     timeoutMs,
     elapsedMs: Math.round(elapsedMs),
+    replayEntryObserved,
     status: Number.isSafeInteger(status) ? status : null,
     signal: typeof signal === 'string' && Object.hasOwn(constants.signals, signal) ? signal : null,
     stdoutPresent: Buffer.isBuffer(stdout) && stdout.length > 0,
@@ -186,7 +254,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
   const deadlineError = seconds && Object.assign(new Error('case exceeded ' + seconds + ' seconds'),
     { code: 'ERR_COMPAT_CASE_TIMEOUT' });
   const scope = { signal: controller.signal, deadline, deadlineError, resources: [], requests: [],
-    requestsInFlight: 0, requestsCompleted: 0,
+    requestsInFlight: 0, requestsCompleted: 0, pythonReplayInvocations: 0,
     clockMisses: [], bracketedAssertions: 0, finished: false };
   let timer, failure, value;
   const elapsed = seconds && new Promise((_, reject) => {
