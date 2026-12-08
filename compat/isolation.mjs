@@ -1121,10 +1121,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       observation ? 'Fixture child does not own the listener | ' + JSON.stringify(observation)
         : 'Fixture child does not own the listener');
   }
-  function diagnoseRequest(error, phase, tracked, registration) {
-    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0), tracked, registration);
+  function diagnoseRequest(error, phase, tracked, observation) {
+    noteRequestFailure(suite, error, phase, run?.child, run?.stderr ?? Buffer.alloc(0), tracked, observation);
   }
-  async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}, phase = 'http') {
+  async function request(route, { method = 'GET', body, headers = {}, auth = true } = {}, phase = 'http',
+    observeIdentityFailure = false) {
     checkCaseActive();
     const done = beginCaseRequest();
     try {
@@ -1139,10 +1140,11 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       registerFields(headers);
       registerFields(body);
       for (const [name, value] of target.searchParams) registerFields({ [name]: value });
-      let response, raw;
+      let response, raw, signal;
       try {
+        signal = requestSignal(12000);
         response = await fetch(target, {
-          method, redirect: 'error', signal: requestSignal(12000),
+          method, redirect: 'error', signal,
           headers: { ...(auth ? { 'x-telepty-token': token } : {}), ...headers,
             ...(windows && phase === 'http-identity' ? { connection: 'close' } : {}),
             ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -1152,11 +1154,15 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       } catch (error) {
         // The tag logs this marker after persistence and before sending its 201 response.
         const registration = phase === observedRegistration ? {
+          operation: 'session-register',
           responseHeadersSeen: response !== undefined,
           registrationSuccessMarkerObserved: run.stdout.includes(`[REGISTER] Registered wrapped session ${body.session_id} (epoch: `),
         } : undefined;
         diagnoseRequest(error, registration ? 'http' : phase === gracefulStopRequest ? 'owned-graceful-stop' : phase,
-          done, registration);
+          done, registration ?? (windows && phase === 'http-identity' && observeIdentityFailure && signal ? {
+            operation: 'CT-I2-37-pre-cli-identity',
+            responseHeadersSeen: response !== undefined,
+          } : undefined));
         throw error;
       }
       registerFields(Object.fromEntries(response.headers));
@@ -1166,7 +1172,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       done?.();
     }
   }
-  async function verify() {
+  async function verify(observeIdentityFailure = false) {
     let options;
     if (principal) {
       if (!principalChallenge) {
@@ -1181,7 +1187,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(typeof proof, 'string');
       options = { auth: false, headers: { 'x-telepty-principal': proof } };
     }
-    const result = await request('/api/meta', options, 'http-identity');
+    const result = await request('/api/meta', options, 'http-identity', observeIdentityFailure);
     assert.equal(result.status, 200);
     const meta = result.json();
     assert.equal(meta.pid, run.child.pid);
@@ -1517,7 +1523,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
     if (legacyDirectory) checkLegacyDirectory(command, args, config);
   }
 
-  async function prepareCli(args, executable, promptRecovery = false, handoff) {
+  async function prepareCli(args, executable, promptRecovery = false, handoff, observeIdentityFailure = false) {
     const [command] = args;
     assert(commands.has(command) || promptRecovery && args.length === 0, 'Command outside this work package');
     if (command === 'ledger') assert.equal(args[1], 'status', 'Hosted ledger commands only read status');
@@ -1550,7 +1556,7 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       assert.equal(fs.realpathSync(file), file);
       childEnv.TELEPTY_SUPERVISION_CLIENT_FILE = file;
     }
-    if (!offline) await verify();
+    if (!offline) await verify(observeIdentityFailure);
     if (offline && ['allow-create-v1', 'inject-bound-v1'].includes(args[0])) {
       assert(portIsVacant(port), 'Unexpected listener on the offline fixture port');
     }
@@ -1574,8 +1580,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       } });
     return childEnv;
   }
-  async function startCli(args, executable, handoff) {
-    const childEnv = await prepareCli(args, executable, false, handoff);
+  async function startCli(args, executable, handoff, observeIdentityFailure = false) {
+    const childEnv = await prepareCli(args, executable, false, handoff, observeIdentityFailure);
     if (cmuxStandIn && ['allow', 'allow-create-v1', 'enable', 'wrap'].includes(args[0])) {
       cmuxStandIn.check();
       Object.assign(childEnv, cmuxStandIn.selectors);
@@ -1661,8 +1667,8 @@ export async function fixture(suite, { offline = false, prepare, prepareClient, 
       children.splice(children.indexOf(bridge), 1);
     }
   }
-  async function cli(args) {
-    const child = await cliStart(args);
+  async function cli(args, { observeIdentityFailure = false } = {}) {
+    const child = await startCli(args, undefined, undefined, observeIdentityFailure);
     child.child.stdin.end();
     const status = await waitForClose(child, 25000);
     if (!status) {

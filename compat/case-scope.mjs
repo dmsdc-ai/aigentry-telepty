@@ -107,17 +107,19 @@ export function beginCaseRequest() {
   };
 }
 
-export function noteRequestFailure(suite, error, phase, child, stderr, tracked, registration) {
+export function noteRequestFailure(suite, error, phase, child, stderr, tracked, observation) {
   const scope = currentCase.getStore();
   if (!scope || scope.finished) return;
   const { exitCode = null, signalCode = null } = child ?? {};
   const otherRequestsInFlight = scope.requestsInFlight - Number(Boolean(tracked));
   scope.requests.push({
     phase, error: errorCodes(error),
-    ...(registration ? {
-      operation: 'session-register',
-      responseHeadersSeen: registration.responseHeadersSeen,
-      registrationSuccessMarkerObserved: registration.registrationSuccessMarkerObserved,
+    ...(observation ? {
+      operation: observation.operation,
+      responseHeadersSeen: observation.responseHeadersSeen,
+      ...(observation.operation === 'session-register' ? {
+        registrationSuccessMarkerObserved: observation.registrationSuccessMarkerObserved,
+      } : {}),
     } : {}),
     hadOtherRequestsInFlight: otherRequestsInFlight > 0,
     otherRequestsInFlight,

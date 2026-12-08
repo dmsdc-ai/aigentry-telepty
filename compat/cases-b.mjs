@@ -751,7 +751,8 @@ export const casesB = {
         assert(fallback.at(-1).includes(topic));
         assert.deepEqual(decisions.results, { deliberate: replayResult(opened), multicast: replayResult(multicast) });
       }
-      const missing = await daemon.cli(['multicast', 'first-recipient,missing-recipient', 'must not be queued']);
+      const missing = await daemon.cli(['multicast', 'first-recipient,missing-recipient', 'must not be queued'],
+        { observeIdentityFailure: true });
       capture('I2-37/multicast-missing', missing);
       assert.equal(cliOutput(missing, 0, "❌ Session 'missing-recipient' was not found on any discovered host.\n"), '');
       for (const [id, registration] of [['first-recipient', first], ['second-recipient', second]]) {
