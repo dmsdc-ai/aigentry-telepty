@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { notePlatformPidBashFailure } from './case-scope.mjs';
 import { caseCommandTimeout, execPythonReplay } from './case-scope.mjs';
 import { consumerEnvironment, consumerInterpreter } from './platform.mjs';
 
@@ -253,7 +254,7 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
     return { outcome, event: plain(bound.handleTeleptyBusMessage(frame)) };
   }
 
-  function shell(file, names, program, args = [], env = {}, repository) {
+  function shell(file, names, program, args = [], env = {}, repository, diagnosePlatformPid = false) {
     const source = consumerSource(file, repository).split('\n');
     const body = names.map(name => {
       const start = source.indexOf(name + '() {');
@@ -261,12 +262,28 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
       assert(start >= 0 && end > start, 'Missing shell declaration: ' + name);
       return source.slice(start, end + 1).join('\n');
     }).join('\n');
-    return execFileSync(consumerInterpreter('bash'), ['--noprofile', '--norc', '-c', body + '\n' + program, 'compat-replay', ...args], {
+    const executable = consumerInterpreter('bash');
+    const argv = ['--noprofile', '--norc', '-c', body + '\n' + program, 'compat-replay', ...args];
+    const options = {
       cwd: suite.root, timeout: caseCommandTimeout(5000), killSignal: 'SIGKILL',
       env: consumerEnvironment({
         HOME: suite.root, PATH: path.dirname(process.execPath) + ':/usr/bin:/bin', LANG: 'C.UTF-8', ...env,
       }, suite.root),
-    }).toString();
+    };
+    if (!diagnosePlatformPid) return execFileSync(executable, argv, options).toString();
+
+    const started = performance.now();
+    let output;
+    try {
+      output = execFileSync(executable, argv, options);
+    } catch (error) {
+      try {
+        notePlatformPidBashFailure(error, options.timeout, performance.now() - started);
+      } finally {
+        throw error;
+      }
+    }
+    return output.toString();
   }
 
   function listingVerdict(reply, list, sid, port) {
@@ -359,7 +376,7 @@ export function wave2Replay({ suite, declarations, consumerSource, teleptyChildE
     return shell('bin/lib/platform-unix.sh', ['platform::session_pid'], String.raw`
       ps() { printf '%s' "$COMPAT_PS"; }
       platform::session_pid "$1"
-    `, [sid], { COMPAT_PS: snapshot }).trim();
+    `, [sid], { COMPAT_PS: snapshot }, undefined, process.platform === 'win32').trim();
   }
 
   function hookVersion(result, minimum) {

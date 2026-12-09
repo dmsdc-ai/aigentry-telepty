@@ -43,9 +43,14 @@
   },
   "CT-INS-06b": {
     "rows": ["I1-INSTALL-11"],
-    "implementation": null,
+    "implementation": "tag-wire",
+    "executionOS": ["macos"],
+    "asserts": "On macOS an unregistered LaunchAgent descriptor triggers the ownership refusal and the recorded daemon keeps answering.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[class-d] G2 item 5 holds service ownership refusal until a disposable instance has the relevant service manager."]
+    "gaps": [
+      "[class-d] [linux] G2 item 5 holds the Linux systemd arm for service ownership refusal until an instance with systemd exists.",
+      "[class-d] [windows] Service ownership refusal awaits the native Task Scheduler case."
+    ]
   },
   "CT-INS-06c": {
     "rows": ["I1-INSTALL-11"],
@@ -61,15 +66,21 @@
   },
   "CT-INS-06e": {
     "rows": ["I1-INSTALL-11"],
-    "implementation": null,
+    "implementation": "tag-wire",
+    "executionOS": ["macos"],
+    "asserts": "On macOS the global install hook stops the owned older endpoint and starts the installed daemon through launchd.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0", "windows/node20", "windows/node26.13.0"],
-    "gaps": ["[class-d] G2 item 5 holds the owned service start until a disposable instance has the relevant service manager."]
+    "gaps": [
+      "[class-d] [linux] G2 item 5 holds the Linux systemd arm for owned service start until an instance with systemd exists.",
+      "[class-d] [windows] Owned service start awaits the native Task Scheduler case."
+    ]
   },
   "CT-INS-07a": {
     "rows": ["I1-INSTALL-6", "I1-INSTALL-7", "I1-INSTALL-21", "I1-INSTALL-22"],
-    "implementation": null,
-    "runtimeCells": ["macos/node20", "macos/node26.13.0"],
-    "gaps": ["[other-os] macOS LaunchAgent installer arm requires a native class-D instance with launchd. G2 item 5 holds its service-manager arm."]
+    "implementation": "tag-wire",
+    "executionOS": ["macos"],
+    "asserts": "The JavaScript installer installs by name, writes and loads its LaunchAgent, then replaces the daemon and stops a second daemon on reinstall.",
+    "runtimeCells": ["macos/node20", "macos/node26.13.0"]
   },
   "CT-INS-07b": {
     "rows": ["I1-CLI-24", "I1-INSTALL-6", "I1-INSTALL-8", "I1-INSTALL-21", "I1-INSTALL-22"],
@@ -87,11 +98,11 @@
   "CT-INS-07d": {
     "rows": ["I1-CLI-24", "I1-INSTALL-1", "I1-INSTALL-2", "I1-INSTALL-3", "I1-INSTALL-4", "I1-INSTALL-21", "I1-INSTALL-22", "I1-INSTALL-23"],
     "implementation": "tag-wire",
-    "asserts": "Linux shell installer selects each missing-npm bootstrap command or reports no supported manager. With npm available it falls back from unavailable sudo to npm by name. Reinstall stops two daemons and starts a detached replacement without a service. Tag control for CT-AC-7 and CT-AC-8.",
+    "executionOS": ["linux", "macos"],
+    "asserts": "Linux shell installer selects each missing-npm bootstrap command or reports no supported manager. With npm available it falls back from unavailable sudo to npm by name. Reinstall stops two daemons and starts a detached replacement without a service. On macOS it selects Homebrew and reinstalls the LaunchAgent, replacing the daemon and stopping the second daemon. Tag control for CT-AC-7 and CT-AC-8.",
     "runtimeCells": ["linux/node20", "linux/node26.13.0", "macos/node20", "macos/node26.13.0"],
     "gaps": [
-      "[class-d] I1-INSTALL-2 systemd installation is held by G2 item 5.",
-      "[other-os] I1-INSTALL-1 and I1-INSTALL-3 — Homebrew bootstrap and LaunchAgent installation require native macOS class D. G2 item 5 holds service registration."
+      "[class-d] [linux] G2 item 5 holds the Linux systemd arm for I1-INSTALL-2 until an instance with systemd exists."
     ]
   },
   "CT-INS-07e": {

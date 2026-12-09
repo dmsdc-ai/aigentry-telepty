@@ -5,17 +5,17 @@
   "packages": ["required-w1.json", "required-w2h.json", "required-w2c.json",
     "required-w3h.json", "required-w4.json", "required-w5a.json", "required-w5b.json", "required-ins.json"],
   "counts": {
-    "implemented": 209,
+    "implemented": 212,
     "gaps": {
       "candidate-only": 9,
-      "class-d": 6,
+      "class-d": 8,
       "non-public": 5,
-      "other-os": 5,
+      "other-os": 3,
       "person": 4,
       "policy": 15,
       "second-machine": 10
     },
-    "pending": 6,
+    "pending": 3,
     "holds": 121,
     "partialHolds": 4
   },

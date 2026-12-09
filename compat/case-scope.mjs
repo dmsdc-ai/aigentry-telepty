@@ -108,6 +108,19 @@ function notePythonReplayFailure(error, timeoutMs, elapsedMs, operation, invocat
   };
 }
 
+export function notePlatformPidBashFailure(error, timeoutMs, elapsedMs) {
+  const scope = currentCase.getStore();
+  if (!scope || scope.finished) return;
+  const code = error?.code;
+  scope.platformPidBashFailure = {
+    operation: 'platformPid-bash',
+    timeoutMs,
+    elapsedMs: Math.round(elapsedMs),
+    code: ['ETIMEDOUT', 'ENOENT', 'EACCES', 'EPERM', 'EINVAL', 'EAGAIN', 'ENOMEM', 'ENOBUFS'].includes(code)
+      ? code : null,
+  };
+}
+
 export function ownCaseResource(teardown, isAlive, { closeBeforeChildren = false } = {}) {
   const scope = currentCase.getStore();
   if (!scope) return teardown;
@@ -292,6 +305,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
     report({ childrenBeforeTeardown: before, childrenAfterTeardown: after,
       childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
       requestFailures: scope.requests,
+      ...(scope.platformPidBashFailure ? { platformPidBashFailure: scope.platformPidBashFailure } : {}),
       ...(scope.pythonReplayFailure ? { pythonReplayFailure: scope.pythonReplayFailure } : {}),
       ...(scope.bracketedAssertions ? { bracketedAssertions: scope.bracketedAssertions } : {}),
       ...(scope.clockMisses.length ? { clockMisses: scope.clockMisses } : {}),

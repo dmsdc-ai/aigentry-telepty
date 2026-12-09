@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { until, version } from './isolation.mjs';
+import { nativeInstallCase, nativeOwnedHookCase } from './cases-ins-native.mjs';
 
 const older = '0.11.3';
 const newer = '0.11.5';
@@ -387,6 +388,7 @@ export const casesINS = {
   async 'CT-INS-06a'({ suite, capture }) {
     await hookReplacement(suite, capture, older, false, true);
   },
+  async 'CT-INS-06b'(context) { await nativeOwnedHookCase(context, false); },
   async 'CT-INS-06c'({ suite, capture }) {
     const work = suite.fixture('unknown-stop', 3849);
     await install(capture, work);
@@ -408,8 +410,11 @@ export const casesINS = {
   async 'CT-INS-06d'({ suite, capture }) {
     await hookReplacement(suite, capture, older, false, false);
   },
+  async 'CT-INS-06e'(context) { await nativeOwnedHookCase(context, true); },
+  async 'CT-INS-07a'(context) { await nativeInstallCase(context, 'js'); },
   async 'CT-INS-07b'({ suite, capture }) { await reinstall(suite, capture, 'js'); },
   async 'CT-INS-07d'({ suite, capture }) {
+    if (suite.native) return nativeInstallCase({ suite, capture }, 'sh');
     await reinstall(suite, capture, 'sh');
     const heading = ['🚀 Installing @dmsdc-ai/aigentry-telepty...', '⚠️ Node.js/npm not found. Attempting to install Node.js...'];
     const rpm = 'curl <-fsSL> <https://rpm.nodesource.com/setup_20.x>';

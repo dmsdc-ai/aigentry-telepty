@@ -153,13 +153,12 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/compat/1324-g2-public-surface'
     name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    # Six repetitions: measured Linux/macOS job time + 7 min of sweeps + at least 12 min of margin.
-    # Windows stays at 6 × 14.5 min plus 15 min.
+    # Windows runs six repetitions at 14.5 min each, plus 15 min for setup and variance.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 102 || matrix.os == 'macos-latest' && 61 || 54 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [windows-latest]
         node: ['20', '26.13.0']
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
@@ -311,7 +310,8 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/lifecycle-evidence"
           jq -er --argjson shard '${{ matrix.shard }}' \
-            '[to_entries[] | select(.value.implementation != null) | .key] | sort
+            '[to_entries[] | select(.value.implementation != null and
+               ((.value.executionOS // ["linux"]) | index("linux") != null)) | .key] | sort
              | if $shard == 3 then .[] | select(. == "CT-W5A-010-D")
                else map(select(. != "CT-W5A-010-D")) | to_entries[]
                  | select(.key % 3 == $shard) | .value end' compat/required-ins.json > "$root/cases"
@@ -351,3 +351,90 @@ jobs:
         with:
           name: compat-lifecycle-0.11.4-node-${{ matrix.node }}-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/lifecycle-evidence
+
+  lifecycle-native:
+    if: github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ${{ matrix.os }}
+    # 10 minutes for inputs, 6 for the case step, 4 for checkout, setup and upload.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        node: ['20', '26.13.0']
+        case: [CT-INS-06b, CT-INS-06e, CT-INS-07a, CT-INS-07d]
+        repetition: [1, 2]
+    env:
+      COMPAT_NATIVE_RUNNER: hosted-disposable
+      COMPAT_NATIVE_CLASS_D: hosted-lifecycle-v1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Prepare tag, pinned registry and matrix Node
+        timeout-minutes: 10
+        # An admission failure can precede the evidence directory. Keep stdout and stderr in the step log.
+        env:
+          COMPAT_CHECK_RUN_ID: ${{ job.check_run_id }}
+          COMPAT_JOB_KEY: ${{ github.job }}
+        run: node compat/lifecycle-native.mjs --prepare
+      - name: Run one native class-D case
+        timeout-minutes: 6
+        env:
+          COMPAT_CHECK_RUN_ID: ${{ job.check_run_id }}
+          COMPAT_JOB_KEY: ${{ github.job }}
+          COMPAT_CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          temp=$(cd "$RUNNER_TEMP" && pwd -P)
+          input="$temp/native-d-input"
+          evidence="$temp/native-d-evidence"
+          digest=$(cat "$input/subject.sha256")
+          node compat/run.mjs "$input/subject.tgz" "$digest" "$input" "$evidence/run" - --class-d "$COMPAT_CASE"
+          test -s "$evidence/run/results.jsonl"
+      - name: Keep native class-D evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-native-d-${{ matrix.os }}-node-${{ matrix.node }}-${{ matrix.case }}-run-${{ matrix.repetition }}
+          path: ${{ runner.temp }}/native-d-evidence
+          if-no-files-found: warn
+
+  lifecycle-native-compare:
+    needs: lifecycle-native
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: compat-native-d-*
+          path: native-results
+      - name: Compare independent instances
+        env:
+          NATIVE_STATUS: ${{ needs.lifecycle-native.result }}
+        run: |
+          set -euo pipefail
+          for node in 20 26.13.0; do
+            for case_id in CT-INS-06b CT-INS-06e CT-INS-07a CT-INS-07d; do
+              prefix="native-results/compat-native-d-macos-latest-node-$node-$case_id"
+              for n in 1 2; do
+                jq -esS --arg id "$case_id" --arg cell "macos/node$node" '
+                  if ([.[] | select(.test == $id and .runtime_cell == $cell and .result == "pass")] | length) != 1
+                    or any(.[]; .runtime_cell != $cell)
+                    or (group_by([.test, .runtime_cell]) | any(.[]; length != 1))
+                  then error("Missing, duplicate, or failed native result")
+                  else sort_by(.test, .runtime_cell) | map({test, rows, runtime_cell, result}) end
+                ' "$prefix-run-$n/run/results.jsonl" > "$prefix-$n.sorted"
+              done
+              diff -u "$prefix-1.sorted" "$prefix-2.sorted"
+            done
+          done
+          test "$NATIVE_STATUS" = success

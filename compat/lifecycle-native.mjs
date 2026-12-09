@@ -1,0 +1,660 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import { BlockList } from 'node:net';
+import { once } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { caseCommandTimeout, ownCaseResource, requestSignal } from './case-scope.mjs';
+import { until, version } from './isolation.mjs';
+import { evidenceSecrets } from './evidence.mjs';
+import { macListenerCounts, macProcessStart, ownsListener, portIsVacant, requireEnvironment } from './platform.mjs';
+import { openRegistry, prepareRegistry } from './registry.mjs';
+
+const packageName = '@dmsdc-ai/aigentry-telepty';
+const packages = [packageName, 'aigentry-telepty', 'telepty'];
+const bins = ['aigentry-telepty', 'telepty', 'telepty-install', 'telepty-mcp'];
+const fixedPath = '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
+const label = 'com.aigentry.telepty';
+const loopback = '127.0.0.1';
+const port = 3848;
+const secondPort = 3849;
+const proxyPort = 3850;
+const runnerHome = '/Users/runner';
+const node = fs.realpathSync(process.execPath);
+const npm = path.join(path.dirname(node), 'npm');
+const inspectionEnv = { PATH: fixedPath, LC_ALL: 'C', TZ: 'UTC' };
+let admission;
+
+const present = file => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+const same = (file, target) => fs.realpathSync(file) === target;
+
+function requireReading(condition, name, reading) {
+  if (condition) return;
+  console.error('Native reading ' + name + ' ' + JSON.stringify(reading));
+  throw new Error('Precondition: ' + name);
+}
+
+function readToolJson(output, name, hasExpectedShape) {
+  let value;
+  try { value = JSON.parse(output); } catch { /* The named reading reports an invalid JSON stream. */ }
+  requireReading(value !== undefined && hasExpectedShape(value), name, {
+    kind: value === undefined ? 'invalid-json' : Array.isArray(value) ? 'array' : typeof value,
+    rows: output ? output.split('\n').length : 0,
+  });
+  return value;
+}
+
+function inspect(file, args, options = {}) {
+  const out = spawnSync(file, args, { encoding: 'utf8', env: inspectionEnv,
+    timeout: caseCommandTimeout(15000), maxBuffer: 16 * 1024 * 1024, ...options });
+  requireReading(!out.error && out.status === 0 && !out.signal && out.stderr === '' &&
+    typeof out.stdout === 'string', 'native tool inspection', {
+    tool: path.basename(file),
+    outcome: out.error?.code === 'ETIMEDOUT' ? 'timeout' : out.error ? 'execution-error'
+      : out.signal ? 'signal' : out.status !== 0 ? 'nonzero-exit' : 'unexpected-stream',
+    stdout: out.stdout ? 'present' : 'empty', stderr: out.stderr ? 'present' : 'empty',
+  });
+  return out.stdout.trim();
+}
+
+function sweepCandidates(allowed = []) {
+  const rows = inspect('/bin/ps', ['-Aww', '-o', 'pid=', '-o', 'command=']).split('\n');
+  const daemonPids = [];
+  const reading = { rows: rows.length, parsed: 0, kernel: 0 };
+  for (const line of rows) {
+    const row = /^(\d+)[ \t]+(\S.*)$/.exec(line.trimStart());
+    const pid = Number(row?.[1]);
+    requireReading(Number.isSafeInteger(pid), 'installer process census', reading);
+    reading.parsed++;
+    if (pid === 0) {
+      reading.kernel++;
+      continue;
+    }
+    // The installer scans these spellings, including a bare cli.js daemon command.
+    if (/telepty-daemon|telepty daemon|cli\.js daemon/i.test(row[2]) ||
+        /daemon\.js/i.test(row[2]) && /aigentry-telepty/i.test(row[2])) daemonPids.push(pid);
+  }
+  assert(daemonPids.every(pid => allowed.includes(pid)), 'Found an unowned installer cleanup candidate');
+  return daemonPids.length;
+}
+
+function hostedStructure(scan) {
+  const paths = { toolCache: 'unread', workspace: 'unread', temp: 'unread' };
+  const reading = scan.hostedStructure = { account: 'unread', paths,
+    ancestors: 0, runnerWorkers: 0, ancestry: 'unread' };
+  try {
+    reading.account = 'unverified';
+    const account = os.userInfo();
+    const home = fs.realpathSync(account.homedir);
+    assert(account.username === 'runner' && home === runnerHome && process.getuid() > 0);
+    reading.account = 'matched';
+
+    reading.ancestry = 'unverified';
+    let pid = process.ppid;
+    const seen = new Set();
+    while (seen.size < 64) {
+      assert(Number.isSafeInteger(pid) && pid > 0 && !seen.has(pid));
+      const line = inspect('/bin/ps', ['-ww', '-p', String(pid), '-o', 'ppid=', '-o', 'comm=']);
+      const row = /^(\d+)[ \t]+(\S[^\r\n]*)$/.exec(line);
+      assert(row);
+      const parent = Number(row[1]);
+      assert(Number.isSafeInteger(parent) && (pid === 1 ? parent === 0 : parent > 0));
+      seen.add(pid);
+      reading.ancestors = seen.size;
+      if (path.basename(row[2]) === 'Runner.Worker') reading.runnerWorkers++;
+      // PID 1's parent is the only accepted zero; never query it.
+      if (pid === 1) break;
+      pid = parent;
+    }
+    assert(seen.has(1) && reading.runnerWorkers > 0);
+    reading.ancestry = 'matched';
+
+    function checkDirectory(name, kind, matches) {
+      paths[kind] = 'unverified';
+      const value = process.env[name];
+      assert(typeof value === 'string' && path.isAbsolute(value));
+      const directory = fs.realpathSync(value);
+      assert(fs.statSync(directory).isDirectory() && matches(directory));
+      paths[kind] = 'matched';
+      return directory;
+    }
+    const work = path.join(home, 'work');
+    checkDirectory('RUNNER_TOOL_CACHE', 'toolCache', directory =>
+      directory === path.join(home, 'hostedtoolcache') && node.startsWith(directory + '/'));
+    const workspace = checkDirectory('GITHUB_WORKSPACE', 'workspace', directory => directory.startsWith(work + '/'));
+    const temp = checkDirectory('RUNNER_TEMP', 'temp', directory => directory.startsWith(work + '/'));
+    return { home, temp, workspace };
+  } catch {
+    throw new Error('Precondition: hosted macOS runner structure | ' + JSON.stringify(reading));
+  }
+}
+
+function requireHostedJobProof() {
+  if (!/^[1-9][0-9]*$/.test(process.env.COMPAT_CHECK_RUN_ID ?? '')) {
+    throw new Error('Precondition: hosted macOS step check-run ID is missing or invalid');
+  }
+
+  const failure = 'Precondition: provider-authenticated hosted macOS job proof failed';
+  let result;
+  try {
+    const verifier = fileURLToPath(new URL('./github-hosted-proof.mjs', import.meta.url));
+    result = spawnSync(node, [verifier], {
+      shell: false,
+      stdio: 'ignore',
+      timeout: 30_000,
+      killSignal: 'SIGKILL',
+    });
+  } catch {
+    throw new Error(failure);
+  }
+  if (result.error || result.signal !== null || result.status !== 0) {
+    throw new Error(failure);
+  }
+}
+
+export function admitNativeLifecycle() {
+  assert.equal(process.platform, 'darwin', 'Native class D requires its supported hosted OS');
+  assert.equal(process.env.COMPAT_NATIVE_CLASS_D, 'hosted-lifecycle-v1', 'Native class D requires its job opt-in');
+  requireHostedJobProof();
+  const scan = {};
+  const { home, temp, workspace } = hostedStructure(scan);
+  console.log('Native hosted structure ' + JSON.stringify(scan.hostedStructure));
+  requireEnvironment((kind, counts) => { scan[kind] = counts; }, [secondPort, proxyPort]);
+  assert(same(os.homedir(), home) && process.getuid() > 0, 'Native class D requires the unprivileged account home');
+  for (const directory of [path.join(home, 'Library'), path.join(home, 'Library/LaunchAgents')]) {
+    if (present(directory)) assert(same(directory, directory) && fs.statSync(directory).isDirectory(),
+      'Account LaunchAgent directory must be canonical');
+  }
+  assert(!present(path.join(home, '.telepty')), 'Found state in the real home');
+  scan.listeners.secondary = macListenerCounts(secondPort);
+  scan.listeners.proxy = macListenerCounts(proxyPort);
+  assert(scan.listeners.secondary.ipv4 + scan.listeners.secondary.ipv6 === 0, 'Second fixture port already has a listener');
+  assert(scan.listeners.proxy.ipv4 + scan.listeners.proxy.ipv6 === 0, 'Closed proxy port is already occupied');
+  scan.processes.cleanupCandidates = sweepCandidates();
+  scan.launchd = {};
+  for (const scope of ['system', 'gui/' + process.getuid()]) {
+    const output = inspect('/bin/launchctl', ['print', scope]);
+    scan.launchd[scope === 'system' ? 'system' : 'gui'] = checkLaunchdDomain(output, scope, home);
+  }
+
+  const inherited = process.env.PATH?.split(':');
+  assert(inherited?.length && inherited.every(directory => path.isAbsolute(directory)), 'Expected absolute inherited PATH entries');
+  const paths = [...new Set([...inherited, ...fixedPath.split(':')])];
+  for (const directory of paths) {
+    assert(bins.every(bin => !present(path.join(directory, bin))), 'Found a telepty bin or shim');
+  }
+  const npmFile = fs.realpathSync(npm);
+  assert(npmFile.startsWith(path.dirname(path.dirname(node)) + '/') && fs.statSync(npmFile).isFile(), 'Expected the matrix npm');
+  const realGlobal = inspect(node, [npmFile, 'root', '-g'], { cwd: home,
+    env: { ...inspectionEnv, PATH: process.env.PATH, HOME: home,
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^npm_config_(prefix|userconfig|globalconfig)$/i.test(key))),
+      npm_config_logs_max: '0', npm_config_update_notifier: 'false',
+      npm_config_offline: 'true', npm_config_timing: 'false', npm_config_cache: '/dev/null' } });
+  requireReading(path.isAbsolute(realGlobal) && !/[\r\n]/.test(realGlobal), 'npm global root reading',
+    { rows: realGlobal ? realGlobal.split('\n').length : 0, absolute: path.isAbsolute(realGlobal) });
+  const roots = new Set([realGlobal, path.join(home, '.npm-global/lib/node_modules'),
+    '/usr/local/lib/node_modules', '/opt/homebrew/lib/node_modules',
+    ...paths.map(directory => path.resolve(directory, '../lib/node_modules'))]);
+  for (const root of roots) {
+    assert(packages.every(name => !present(path.join(root, name))), 'Found a global telepty package');
+  }
+  scan.packages = { pathDirectories: paths.length, globalRoots: roots.size };
+  const tailnet = new BlockList();
+  tailnet.addSubnet('100.64.0.0', 10, 'ipv4');
+  assert(!Object.values(os.networkInterfaces()).flat().some(address => address.family === 'IPv4' &&
+    !address.internal && tailnet.check(address.address, 'ipv4')), 'Found an address that activates tag tailnet auto-bind');
+  admission = { home, temp, workspace, scan };
+  return admission;
+}
+
+function nativeEvidencePaths(temp, parentRequired) {
+  const parent = path.join(temp, 'native-d-evidence');
+  const run = path.join(parent, 'run');
+  const stat = fs.lstatSync(parent, { throwIfNoEntry: false });
+  assert(same(temp, temp) && fs.lstatSync(temp).isDirectory() &&
+    (stat ? stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0 &&
+      same(parent, parent) : !parentRequired) &&
+    !present(run), 'Precondition: native evidence directory must be canonical and fresh');
+  return { parent, run };
+}
+
+export function nativeEvidenceDestination(output) {
+  assert(admission, 'Native evidence requires guarded job admission');
+  const { run } = nativeEvidencePaths(admission.temp, true);
+  assert.equal(output, run, 'Precondition: native evidence output must be the admitted run directory');
+  return run;
+}
+
+function verifyArchive(archive, digest) {
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(createHash('sha256').update(fs.readFileSync(archive)).digest('hex'), digest, 'Subject archive digest');
+}
+
+async function prepareNativeRegistry() {
+  const { temp, workspace } = admitNativeLifecycle();
+  const { parent: evidence } = nativeEvidencePaths(temp, false);
+  assert(!present(evidence), 'Precondition: native preparation evidence directory must be fresh');
+  const input = path.join(temp, 'native-d-input');
+  const tag = path.join(input, 'tag');
+  process.umask(0o077);
+  fs.mkdirSync(input);
+  fs.mkdirSync(evidence);
+  fs.mkdirSync(tag);
+  const git = args => inspect('/usr/bin/git', args, { cwd: workspace, timeout: 60000 });
+  const commit = git(['rev-parse', 'v0.11.4^{commit}']);
+  requireReading(/^[a-f0-9]{40}$/.test(commit), 'tag revision reading',
+    { rows: commit ? commit.split('\n').length : 0 });
+  assert.equal(commit, '60c5a8be669127977acd74bd1dea618d37882fce');
+  git(['diff', '--exit-code', 'v0.11.4', '--', '.', ':!compat', ':!.github/workflows/compat.yml']);
+  git(['archive', '--output=' + path.join(input, 'tag.tar'), 'v0.11.4']);
+  inspect('/usr/bin/tar', ['-xf', path.join(input, 'tag.tar'), '-C', tag]);
+  const packed = inspect(node, [npm, 'pack', '--ignore-scripts', '--offline', '--loglevel=error', '--json', '--pack-destination', input],
+    { cwd: tag, env: { ...inspectionEnv, HOME: input, PATH: path.dirname(node) + ':' + fixedPath }, timeout: 60000 });
+  const pack = readToolJson(packed, 'npm pack reading', value => Array.isArray(value) && value.length === 1 &&
+    typeof value[0]?.filename === 'string' && /^[\w.-]+\.tgz$/.test(value[0].filename));
+  const archive = path.join(input, 'subject.tgz');
+  fs.renameSync(path.join(input, pack[0].filename), archive);
+  const sha256 = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  fs.writeFileSync(path.join(input, 'subject.sha256'), sha256 + '\n');
+  prepareRegistry(path.join(tag, 'package-lock.json'), path.join(input, 'tarballs'));
+
+  const preparation = prepareMatrixNodeLink();
+  console.log('Native matrix Node preparation ' + JSON.stringify(preparation));
+  fs.writeFileSync(path.join(input, 'matrix-node-preparation.json'), JSON.stringify(preparation), { flag: 'wx' });
+  assert(preparation.verified, 'Precondition: matrix Node on LaunchAgent PATH');
+}
+
+function prepareMatrixNodeLink() {
+  const link = '/usr/local/bin/node';
+  const stat = fs.lstatSync(link, { throwIfNoEntry: false });
+  const previous = !stat ? 'absent' : stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'directory' : 'file';
+  if (previous !== 'absent' && previous !== 'link') return { previous, result: 'protected-entry', verified: false };
+  const verify = file => {
+    assert(fs.lstatSync(file).isSymbolicLink() && same(file, node), 'Expected a link to the matrix Node');
+    assert.equal(inspect(file, ['--version']), process.version, 'Matrix Node version changed');
+  };
+  const owns = (file, expected) => {
+    const current = fs.lstatSync(file, { throwIfNoEntry: false });
+    return current?.isSymbolicLink() && current.dev === expected.dev && current.ino === expected.ino;
+  };
+  if (stat && fs.existsSync(link) && same(link, node)) {
+    verify(link);
+    return { previous, result: 'already-resolved', verified: true };
+  }
+
+  const directory = fs.mkdtempSync(path.join(path.dirname(link), '.telepty-compat-node-'));
+  const staged = path.join(directory, 'next');
+  const saved = path.join(directory, 'previous');
+  let installed;
+  let preserveBackup = false;
+  try {
+    fs.symlinkSync(node, staged);
+    verify(staged);
+    if (stat) {
+      fs.symlinkSync(fs.readlinkSync(link), saved);
+      assert(owns(link, stat), 'Existing Node link changed');
+      const stagedStat = fs.lstatSync(staged);
+      // Both links are on the same filesystem. A failed rename leaves the original link in place.
+      fs.renameSync(staged, link);
+      installed = stagedStat;
+    } else {
+      fs.symlinkSync(node, link); // Exclusive creation preserves any entry that appeared meanwhile.
+      installed = fs.lstatSync(link);
+    }
+    verify(link);
+    return { previous, result: 'linked', verified: true };
+  } catch {
+    if (installed) {
+      preserveBackup = Boolean(stat);
+      assert(owns(link, installed), 'Matrix Node link changed during verification');
+      if (stat) fs.renameSync(saved, link);
+      else fs.unlinkSync(link);
+      preserveBackup = false;
+    }
+    return { previous, result: 'link-denied', verified: false };
+  } finally {
+    if (!preserveBackup) {
+      try { fs.rmSync(directory, { recursive: true, force: true }); }
+      catch { console.error('Matrix Node staging cleanup incomplete'); }
+    }
+  }
+}
+
+function observation(capture, label, reading, kind) {
+  capture(label, { transport: 'json', bytes: Buffer.from(JSON.stringify(reading)) }, kind);
+}
+
+function managerResult(args, env, capture, name, expectedHeader) {
+  const result = spawnSync('/bin/launchctl', args, { env, encoding: 'utf8', timeout: caseCommandTimeout(15000),
+    maxBuffer: 16 * 1024 * 1024 });
+  const header = result.stdout?.trimStart().split('\n')[0].trimEnd().replace(/[ \t]*=[ \t]*/, ' = ');
+  const parsed = typeof result.stdout === 'string' && (!expectedHeader || header === expectedHeader);
+  observation(capture, name, { kind: result.error ? 'execution-error' : result.status === 0 ? 'accepted' : 'refused',
+    stdout: result.stdout ? 'present' : 'empty', stderr: result.stderr ? 'present' : 'empty', parsed });
+  assert(result.status === 0 && !result.error && !result.signal && !result.stderr && parsed, 'Precondition: ' + name);
+  return result.stdout;
+}
+
+function readProcessStart(pid) {
+  try {
+    return macProcessStart(pid);
+  } catch {
+    requireReading(false, 'macOS process start reading', { requested: 1, parsed: 0 });
+  }
+}
+
+function checkLaunchdDomain(output, scope, home) {
+  const name = scope === 'system' ? 'hosted-system-domain' : 'hosted-gui-domain';
+  const lines = output.split('\n');
+  const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false };
+  const matches = new Set();
+  const stack = [];
+  const fields = new Map();
+  const sections = new Set();
+  const environment = /^(?:(?:inherited|default) )?environment$/;
+  try {
+    assert(lines.shift()?.replace(/[ \t]*=[ \t]*/, ' = ') === scope + ' = {');
+    assert(lines.pop() === '}');
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const [, indent, value] = /^(\t+) *(\S.*)$/.exec(line.trimEnd()) ?? [];
+      assert(indent);
+      if (value === '}') {
+        assert(stack.length > 0 && indent.length === stack.length);
+        stack.pop();
+        continue;
+      }
+      assert(indent.length === stack.length + 1);
+      if (environment.test(stack.at(-1) ?? '')) {
+        const row = /^([^\s=]+)[ \t]*=>(?:[ \t]+(.*))?$/.exec(value);
+        assert(row);
+        const [, key, setting = ''] = row;
+        reading.variables++;
+        if (key === 'HOST' || key === 'PORT') matches.add('bind');
+        if (key.startsWith('TELEPTY_')) matches.add('telepty');
+        if (key === 'NODE_OPTIONS' || key.startsWith('DYLD_')) matches.add('loader');
+        if (key === 'HOME' && (!path.isAbsolute(setting) || !fs.existsSync(setting) || !same(setting, home))) matches.add('home');
+        continue;
+      }
+      if (stack.length === 1 && stack[0] === 'services') {
+        assert(/^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+\S.*$/.test(value));
+        reading.services++;
+        continue;
+      }
+      const opening = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/.exec(value);
+      if (opening) {
+        const key = opening[1].trim();
+        assert(key);
+        if (stack.length === 0) {
+          assert(!sections.has(key));
+          sections.add(key);
+          if (environment.test(key)) reading.blocks++;
+          else assert(!/environment/i.test(key));
+        } else assert(!/environment/i.test(key));
+        if (!opening[2]) stack.push(key);
+      } else if (stack.length === 0) {
+        const row = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/.exec(value);
+        assert(row && !/environment/i.test(row[1]) && !fields.has(row[1]));
+        fields.set(row[1], row[2]);
+      }
+    }
+    assert(stack.length === 0 && sections.has('services') &&
+      (scope === 'system' ? fields.get('type') === 'system' : ['gui', 'login'].includes(fields.get('type'))) &&
+      /^\d+$/.test(fields.get('handle') ?? '') && /^\d+$/.test(fields.get('service count') ?? '') &&
+      Number(fields.get('service count')) === reading.services);
+    reading.parsed = true;
+  } catch {
+    // A header, partial block or unknown envelope cannot establish an empty environment.
+  }
+  reading.matchingKinds = [...matches].sort();
+  requireReading(reading.parsed, name, reading);
+  requireReading(!/com\.aigentry\.telepty|\btelepty-daemon\b/i.test(output), name, { registration: 'present' });
+  requireReading(matches.size === 0, 'hosted launchd environment', reading);
+  return reading;
+}
+
+async function nativeFixture({ root, home, source, registry, capture, evidence, verify }) {
+  const prefix = path.join(root, 'prefix');
+  const tmp = path.join(root, 'tmp');
+  const standIns = path.join(root, 'stand-ins');
+  const agents = path.join(home, 'Library/LaunchAgents');
+  const plist = path.join(agents, label + '.plist');
+  const stateDir = path.join(home, '.telepty');
+  const stateFile = path.join(stateDir, 'daemon-state.json');
+  const installed = path.join(prefix, 'lib/node_modules', packageName);
+  const cli = path.join(installed, 'cli.js');
+  const bin = path.join(prefix, 'bin/telepty');
+  const url = 'http://' + loopback;
+  const gui = 'gui/' + process.getuid();
+  const target = gui + '/' + label;
+  const token = evidence.registerSecret(randomBytes(24).toString('hex'));
+  const env = { ...inspectionEnv, HOME: home, USERPROFILE: home, TMPDIR: tmp,
+    PATH: path.join(prefix, 'bin') + ':' + standIns + ':' + path.dirname(node) + ':' + fixedPath,
+    TELEPTY_AUTH_TOKEN: token, TELEPTY_NO_TAILNET_AUTO: '1', TELEPTY_BIND: loopback,
+    npm_config_prefix: prefix, npm_config_cache: path.join(root, 'npm-cache'),
+    npm_config_registry: registry.origin, npm_config_userconfig: path.join(root, 'npmrc'),
+    npm_config_globalconfig: path.join(root, 'global-npmrc'), npm_config_fetch_retries: '0',
+    npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false',
+    npm_config_nodedir: path.dirname(path.dirname(node)), npm_config_foreground_scripts: 'true',
+    HTTP_PROXY: url + ':' + proxyPort, HTTPS_PROXY: url + ':' + proxyPort, ALL_PROXY: url + ':' + proxyPort,
+    http_proxy: url + ':' + proxyPort, https_proxy: url + ':' + proxyPort, all_proxy: url + ':' + proxyPort,
+    NO_PROXY: loopback, no_proxy: loopback };
+  // Reserve a closed proxy destination outside this case's listener set.
+  assert(portIsVacant(proxyPort), 'Closed proxy port is already occupied');
+  const lookup = spawnSync('/bin/sh', ['-c', 'command -v node'],
+    { env: inspectionEnv, encoding: 'utf8', timeout: caseCommandTimeout(5000) });
+  const found = lookup.stdout?.trim();
+  const resolved = lookup.status === 0 && !lookup.error && !lookup.signal && lookup.stderr === '' &&
+    typeof found === 'string' && path.isAbsolute(found) && !found.includes('\n') && fs.existsSync(found);
+  const sameExecutable = resolved && same(found, node);
+  const reading = sameExecutable && spawnSync(found, ['--version'],
+    { env: inspectionEnv, encoding: 'utf8', timeout: caseCommandTimeout(5000) });
+  const sameVersion = Boolean(reading && reading.status === 0 && !reading.error && !reading.signal &&
+    reading.stderr === '' && reading.stdout.trim() === process.version);
+  const matrixNode = { resolved, sameExecutable, sameVersion };
+  observation(capture, 'matrix-node-on-launchagent-path', matrixNode);
+  assert(sameExecutable && sameVersion, 'Precondition: matrix Node on LaunchAgent PATH');
+  for (const dir of [prefix, tmp, standIns, stateDir]) fs.mkdirSync(dir, { mode: 0o700 });
+  fs.mkdirSync(agents, { recursive: true, mode: 0o700 });
+  assert(same(agents, agents) && !present(plist));
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ authToken: token }), { flag: 'wx', mode: 0o600 });
+  const standIn = '#!/bin/bash\nprintf "%s" "${0##*/}" >&2\nprintf " <%s>" "$@" >&2\nprintf "\\n" >&2\nexit 79\n';
+  for (const program of ['brew', 'curl', 'sudo', 'winget', 'choco', 'apt-get', 'yum', 'dnf', 'pacman', 'pkg', 'wget']) {
+    fs.writeFileSync(path.join(standIns, program), standIn, { flag: 'wx', mode: 0o500 });
+  }
+  assert(ownsListener(process.pid, registry.port, { singleIPv4: true }), 'Offline registry listener owner');
+  assert(portIsVacant(port) && portIsVacant(secondPort), 'Fixture ports must start vacant');
+
+  function launch(file, args, changes = {}) {
+    verify();
+    const child = spawn(file, args, { cwd: root, env: { ...env, ...changes }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stdout = [], stderr = [];
+    let size = 0;
+    const collect = stream => chunk => {
+      size += chunk.length;
+      if (size > 4 * 1024 * 1024) child.kill('SIGKILL');
+      else stream.push(chunk);
+    };
+    child.stdout.on('data', collect(stdout));
+    child.stderr.on('data', collect(stderr));
+    child.once('error', error => stderr.push(Buffer.from(error.message)));
+    const result = new Promise(resolve => child.once('close', (rc, signal) =>
+      resolve({ rc, signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) })));
+    const alive = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
+    ownCaseResource(async () => {
+      if (alive()) child.kill('SIGKILL');
+      await childResult(result, 5000);
+    }, alive);
+    return { child, result };
+  }
+
+  async function childResult(result, timeout = 90000) {
+    return Promise.race([result, once(requestSignal(timeout), 'abort').then(() => {
+      throw new Error('Native lifecycle command deadline');
+    })]);
+  }
+
+  function state(file = stateFile) {
+    if (!present(file)) return null;
+    assert(same(file, file) && fs.lstatSync(file).isFile(), 'Noncanonical daemon claim');
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  }
+
+  async function identify({ file = stateFile, listen = port, expected = version, previous, child, service = false } = {}) {
+    let socket;
+    try {
+      const claim = await until(() => {
+        const current = state(file);
+        if (!current || current.version !== expected || current.pid === previous?.pid || portIsVacant(listen)) return false;
+        assert.equal(current.port, listen, 'Daemon claim port');
+        assert.equal(current.host, loopback, 'Daemon claim host');
+        assert(child === undefined || child.pid === current.pid, 'Child and daemon claim disagree');
+        return ownsListener(current.pid, listen, { singleIPv4: true, onMacObservation: reading => { socket = reading; } }) && current;
+      }, service ? 'hosted-launchagent-daemon' : 'fixture daemon claim and owned listener');
+      const tick = readProcessStart(claim.pid);
+      if (service) {
+        const output = managerResult(['print', target], inspectionEnv, capture, 'loaded-launchagent', target + ' = {');
+        const livePid = Number(/^\tpid[ \t]*=[ \t]*(\d+)[ \t]*$/m.exec(output)?.[1]);
+        const program = /^\tprogram[ \t]*=[ \t]*(\S.*)$/m.exec(output)?.[1].trimEnd();
+        const reading = { pid: Number.isSafeInteger(livePid) && livePid > 0 ? 'parsed' : 'unparsed',
+          program: program ? 'present' : 'missing', rows: output.trim().split('\n').length };
+        observation(capture, 'loaded-launchagent-fields', reading);
+        requireReading(reading.pid === 'parsed' && program, 'loaded LaunchAgent fields', reading);
+        assert(livePid === claim.pid, 'LaunchAgent and daemon claim PID');
+        assert(same(plist, plist), 'Expected canonical LaunchAgent descriptor');
+        const fields = readToolJson(inspect('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist]),
+          'LaunchAgent descriptor reading', value =>
+            Array.isArray(value?.ProgramArguments) && typeof value.ProgramArguments[0] === 'string');
+        assert(same(program, fs.realpathSync(fields.ProgramArguments[0])), 'LaunchAgent running program differs from the descriptor');
+      }
+      const response = await fetch(url + ':' + listen + '/api/meta',
+        { redirect: 'error', headers: { 'x-telepty-token': token }, signal: requestSignal(2500) });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(response.status, 200);
+      const meta = JSON.parse(bytes);
+      assert.deepEqual([meta.pid, meta.version, meta.port, meta.host],
+        [claim.pid, expected, listen, loopback], 'Daemon meta and claim disagree');
+      assert.match(meta.instance_id, /^[\w-]{24}$/);
+      if (claim.instanceId !== undefined) assert.equal(meta.instance_id, claim.instanceId);
+      const observedAgain = readProcessStart(claim.pid);
+      assert.equal(observedAgain, tick, 'Process changed during meta read');
+      assert(ownsListener(claim.pid, listen, { singleIPv4: true }), 'Listener changed during meta read');
+      assert.deepEqual(state(file), claim, 'State changed during meta read');
+      return { pid: meta.pid, instance: meta.instance_id, tick, meta, result: { status: response.status, bytes } };
+    } finally {
+      if (socket) observation(capture, 'listener-ownership/' + (listen === port ? 'main' : 'secondary'), socket);
+    }
+  }
+
+  function verifyBin() {
+    assert(same(cli, cli) && fs.statSync(cli).isFile() && same(bin, cli), 'Installed bin must resolve inside the test prefix');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(installed, 'package.json'))).version, version);
+  }
+
+  function command(file, args, changes) { return childResult(launch(file, args, changes).result); }
+  function freshCache() { return fs.mkdtempSync(path.join(root, 'npm-cache-')); }
+  return {
+    node, npm, env, root, home, stateDir, stateFile, token, prefix, installed, cli, bin, plist, target, gui,
+    registry, identify, state, verifyBin,
+    command, launch,
+    install() { return command(npm, ['install', '-g', packageName], { npm_config_cache: freshCache() }); },
+    installer(kind, { bootstrap = false, refuse = false } = {}) {
+      assert(['js', 'sh'].includes(kind));
+      assert(!bootstrap || kind === 'sh');
+      assert(!refuse || kind === 'js');
+      const file = path.join(source, 'install.' + kind);
+      assert(same(file, file));
+      return command(kind === 'js' ? node : '/bin/bash', [file], {
+        npm_config_cache: freshCache(),
+        ...(bootstrap ? { PATH: standIns } : {}),
+        ...(refuse ? { TELEPTY_SUPERVISION_TRUST_FILE: path.join(root, 'missing-trust') } : {}),
+      });
+    },
+    async secondary() {
+      verifyBin();
+      const peer = path.join(root, 'peer');
+      fs.mkdirSync(peer, { mode: 0o700 });
+      const child = launch(node, [cli, 'daemon'], { HOME: peer, USERPROFILE: peer, TELEPTY_PORT: String(secondPort) }).child;
+      return identify({ child, file: path.join(peer, '.telepty/daemon-state.json'), listen: secondPort });
+    },
+    async beforeSweep(daemon, peer) {
+      if (daemon) {
+        const now = await identify({ service: true });
+        assert.deepEqual([now.pid, now.tick, now.instance], [daemon.pid, daemon.tick, daemon.instance]);
+        assert.equal(readProcessStart(peer.pid), peer.tick, 'Secondary process changed before installer');
+        assert(ownsListener(peer.pid, secondPort, { singleIPv4: true }), 'Secondary listener changed before installer');
+      }
+      sweepCandidates(daemon ? [daemon.pid, peer.pid] : []);
+    },
+    async secondaryStopped(previous) {
+      await until(() => portIsVacant(secondPort) && !processExists(previous.pid), 'installer stopped the second daemon');
+    },
+    async stopped(previous) {
+      await until(() => portIsVacant(port) && !processExists(previous.pid), 'owned daemon stopped');
+    },
+    async exited(previous) {
+      await until(() => !processExists(previous.pid), 'replaced process exited');
+    },
+    bootstrapAgent() {
+      managerResult(['bootstrap', gui, plist], inspectionEnv, capture, 'hosted-launchagent-bootstrap');
+    },
+    readAgent() {
+      assert(same(plist, plist));
+      return fs.readFileSync(plist);
+    },
+  };
+}
+
+function processExists(pid) {
+  // A success owns no signal authority. Only child handles and the real manager
+  // can terminate processes in this fixture.
+  const rows = inspect('/bin/ps', ['-A', '-o', 'pid=']).split('\n').map(row => row.trim());
+  const pids = rows.filter(row => /^\d+$/.test(row)).map(Number).filter(Number.isSafeInteger);
+  const live = pids.filter(value => value !== 0);
+  requireReading(pids.length === rows.length && live.includes(process.pid), 'process PID census',
+    { rows: rows.length, parsed: pids.length, kernel: pids.length - live.length, harness: live.includes(process.pid) });
+  return live.includes(pid);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  assert.deepEqual(process.argv.slice(2), ['--prepare']);
+  await prepareNativeRegistry();
+}
+
+export async function openNativeLifecycle(archive, digest, input, scratch) {
+  assert(admission && input === path.join(admission.temp, 'native-d-input'), 'Native class D requires guarded job inputs');
+  assert.equal(archive, path.join(input, 'subject.tgz'));
+  assert(same(archive, archive) && same(input, input) && scratch.startsWith(admission.temp + '/'));
+  const preparation = path.join(input, 'matrix-node-preparation.json');
+  const prepared = fs.lstatSync(preparation);
+  assert(prepared.isFile() && prepared.nlink === 1 && prepared.size <= 512 && same(preparation, preparation),
+    'Expected a confined matrix Node preparation record');
+  const matrixNode = JSON.parse(fs.readFileSync(preparation, 'utf8'));
+  assert(matrixNode.verified === true && ['absent', 'link'].includes(matrixNode.previous) &&
+    ['already-resolved', 'linked'].includes(matrixNode.result), 'Expected verified matrix Node preparation');
+  verifyArchive(archive, digest);
+  const root = fs.mkdtempSync(path.join(scratch, 'native-d-'));
+  const { home, scan } = admission;
+  const evidence = evidenceSecrets(root, scratch, home, input, node, path.dirname(node), admission.temp);
+  const copy = path.join(root, 'subject.tgz');
+  fs.copyFileSync(archive, copy, fs.constants.COPYFILE_EXCL);
+  verifyArchive(copy, digest);
+  inspect('/usr/bin/tar', ['-xzf', copy, '-C', root]);
+  const source = path.join(root, 'package');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(source, 'package.json'))).version, version);
+  const registry = await openRegistry(copy, path.join(input, 'tag/package-lock.json'), path.join(input, 'tarballs'));
+  return { ...evidence, scan, digest, native: true, packedSubject: copy,
+    matrixNode: { previous: matrixNode.previous, result: matrixNode.result, verified: true },
+    async fixture(capture) {
+      return nativeFixture({ root, home, source, registry, capture, evidence, verify: () => verifyArchive(copy, digest) });
+    },
+    async close() {
+      await registry.close();
+      // The job VM owns the account home, the service, and every process in it.
+      // Keep the installed prefix until the VM is destroyed, including on failure.
+    },
+  };
+}

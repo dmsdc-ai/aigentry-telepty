@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
+export { admitNativeLifecycle, nativeEvidenceDestination, openNativeLifecycle } from './lifecycle-native.mjs';
 import { noteRequestFailure, ownCaseResource, requestSignal } from './case-scope.mjs';
 import { openSuite, until, version } from './isolation.mjs';
 import { openRegistry } from './registry.mjs';

@@ -12,16 +12,46 @@ const resolveArg = value => native && value && value !== '-' ? path.resolve(valu
 const [archiveArg, digest, dependenciesArg, outputArg, consumerArg, ...selection] = process.argv.slice(2);
 const [archive, dependencies, output, consumer] = [archiveArg, dependenciesArg, outputArg, consumerArg].map(resolveArg);
 const lifecycle = selection[0] === '--class-d';
+const nativeLifecycle = lifecycle && native;
+const nativeFailureNotes = new Set([
+  'Precondition: tag launchd liveness deadline',
+  'Precondition: postinstall version deadline',
+  'Precondition: matrix Node on LaunchAgent PATH',
+  'Precondition: hosted-gui-domain',
+  'Precondition: hosted-system-domain',
+  'Precondition: hosted launchd environment',
+  'Precondition: hosted-launchagent-bootstrap',
+  'Precondition: hosted-launchagent-first-install',
+  'Precondition: hosted-launchagent-reinstall',
+  'Precondition: loaded-launchagent',
+  'Precondition: native tool inspection',
+  'Precondition: installer process census',
+  'Precondition: process PID census',
+  'Precondition: macOS process start reading',
+  'Precondition: loaded LaunchAgent fields',
+  'Precondition: LaunchAgent descriptor reading',
+  'Timed out waiting for hosted-launchagent-daemon',
+]);
 const runtime = `${runtimeOS}/node${process.versions.node.startsWith('20.') ? '20' : process.versions.node}`;
 const selected = lifecycle ? selection.slice(1) : selection;
-assert(!lifecycle || !native, 'Class D requires the Linux lifecycle container');
-assert(!native || !selected.length, 'Hosted cross runs require the complete class-H suite');
-const requireConsumer = native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1';
+assert(nativeLifecycle || !Object.hasOwn(process.env, 'COMPAT_NATIVE_CLASS_D'),
+  'Native class-D opt-in is exclusive to native class D');
+assert(!native || nativeLifecycle || !selected.length, 'Hosted cross runs require the complete class-H suite');
+let checkNativeDestination;
+let nativeOutput;
+if (nativeLifecycle) {
+  const { admitNativeLifecycle, nativeEvidenceDestination } = await import('./lifecycle.mjs');
+  admitNativeLifecycle();
+  checkNativeDestination = () => nativeEvidenceDestination(outputArg);
+  nativeOutput = checkNativeDestination();
+}
+const requireConsumer = !nativeLifecycle && (native || process.env.TELEPTY_COMPAT_REQUIRE_CONSUMER === '1');
 const scratch = native ? enterNativeScratch() : requireEnvironment();
-const interpreters = prepareConsumerInterpreters(process.cwd());
+const interpreters = nativeLifecycle ? undefined : prepareConsumerInterpreters(process.cwd());
 
 const [{ cases }, { casesB }, { casesW1 }, { casesW2H }, { casesW2C }, { casesW3H }, { casesW4 },
-  { casesW5A }, { casesW5B }, { consumers, classifySends }, { openSuite }, { openLifecycle }, { casesINS }] = await Promise.all([
+  { casesW5A }, { casesW5B }, { consumers, classifySends }, { openSuite },
+  { openLifecycle, openNativeLifecycle }, { casesINS }] = await Promise.all([
   import('./cases.mjs'), import('./cases-b.mjs'), import('./cases-w1.mjs'), import('./cases-w2h.mjs'),
   import('./cases-w2c.mjs'), import('./cases-w3h.mjs'), import('./cases-w4.mjs'), import('./cases-w5a.mjs'),
   import('./cases-w5b.mjs'), import('./consumer.mjs'), import('./isolation.mjs'),
@@ -59,10 +89,12 @@ function gapEntry(id, spec, gap, index) {
   const rows = namedRows.length ? namedRows : spec.rows;
   assert(rows.every(row => spec.rows.includes(row)), `${id}: gap #${index + 1} names inventory rows outside its case`);
   const windowsOnly = gap.startsWith('[fixture] [windows] ');
-  const runtimeCells = windowsOnly ? spec.runtimeCells.filter(cell => cell.startsWith('windows/')) : spec.runtimeCells;
-  assert(!windowsOnly || runtimeCells.length, `${id}: Windows gap has no Windows runtime cells`);
+  const scopedOS = /^\[[\w-]+\] \[(linux|macos|windows)\] /.exec(gap)?.[1];
+  const runtimeCells = scopedOS ? spec.runtimeCells.filter(cell => cell.startsWith(scopedOS + '/')) : spec.runtimeCells;
+  assert(!scopedOS || runtimeCells.length, windowsOnly ? `${id}: Windows gap has no Windows runtime cells`
+    : `${id}: scoped gap has no ${scopedOS} runtime cells`);
   return [`${id}#gap${index + 1}`, { kind, rows,
-    runtimeCells, windowsOnly, note: gap }];
+    runtimeCells, windowsOnly, scopedOS, note: gap }];
 }
 const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
   [id, (spec.gaps ?? []).map((gap, index) => {
@@ -72,6 +104,12 @@ const gaps = new Map(Object.entries(assertions).map(([id, spec]) =>
   })]));
 for (const [id, spec] of Object.entries(assertions)) {
   if (spec.implementation) assert(typeof implementations.get(id) === 'function', 'Missing case implementation: ' + id);
+  if (spec.executionOS) {
+    assert(isClassD(id) && spec.implementation && spec.executionOS.length &&
+      new Set(spec.executionOS).size === spec.executionOS.length &&
+      spec.executionOS.every(os => spec.runtimeCells.some(cell => cell.startsWith(os + '/'))),
+    id + ': invalid class-D executionOS');
+  }
   for (const source of Object.keys(spec.sendCapturesFrom ?? {})) {
     assert(implementations.has(source) && isClassD(source) === isClassD(id),
       id + ': capture source must be executable in the same isolation class: ' + source);
@@ -104,6 +142,9 @@ for (const [tagControl, entries] of gaps) {
 if (lifecycle) {
   assert(selected.length === 1 && isClassD(selected[0]), 'Class D requires exactly one lifecycle case');
   assert(consumer === '-', 'Class D does not accept a consumer mount');
+  const spec = assertions[selected[0]];
+  assert((spec?.executionOS ?? ['linux']).includes(runtimeOS), 'No execution declared for this class-D case and OS');
+  if (nativeLifecycle) assert(spec.runtimeCells.includes(runtime), 'No native execution declared for this class-D cell');
 }
 if (requireConsumer) {
   assert(consumer && consumer !== '-', 'CI requires the pinned consumer snapshot');
@@ -118,28 +159,75 @@ const ordered = lifecycle ? caseIds : [...new Set(caseIds.flatMap(id => [
 ]))];
 let suite;
 try {
-  suite = lifecycle ? await openLifecycle(archive, digest, dependencies)
+  suite = nativeLifecycle ? await openNativeLifecycle(archive, digest, dependencies, scratch)
+    : lifecycle ? await openLifecycle(archive, digest, dependencies)
     : openSuite(archive, digest, dependencies, scratch);
 } catch (error) {
   console.error(error.message);
   process.exit(1);
 }
-const destination = path.resolve(output);
+const destination = nativeLifecycle ? nativeOutput : path.resolve(output);
 const sends = new Map();
 const clockSummary = { bracketedAssertions: 0, neededAllowance: 0 };
 let failures = 0;
 const { scrubText, scrubBytes } = suite;
+let nativeEvidenceRoot;
+function checkEvidenceDirectory(dir) {
+  assert(path.resolve(dir) === dir && (dir === destination || dir.startsWith(destination + path.sep)),
+    'Native evidence path escaped the admitted output');
+  assert.equal(fs.realpathSync(path.dirname(destination)), path.dirname(destination), 'Native evidence parent was redirected');
+  const root = fs.lstatSync(destination);
+  assert(root.isDirectory() && root.dev === nativeEvidenceRoot.dev && root.ino === nativeEvidenceRoot.ino,
+    'Native evidence run directory was replaced');
+  let parent = destination;
+  for (const part of path.relative(destination, dir).split(path.sep).filter(Boolean)) {
+    parent = path.join(parent, part);
+    if (!fs.lstatSync(parent, { throwIfNoEntry: false })) fs.mkdirSync(parent, { mode: 0o700 });
+    assert(fs.lstatSync(parent).isDirectory() && fs.realpathSync(parent) === parent, 'Native evidence directory was redirected');
+  }
+}
+function writeEvidence(file, value, append = false) {
+  if (!nativeLifecycle) {
+    if (append) fs.appendFileSync(file, value);
+    else fs.writeFileSync(file, value);
+    return;
+  }
+  checkEvidenceDirectory(path.dirname(file));
+  const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+  assert(!existing || (existing.isFile() && existing.nlink === 1), 'Unexpected native evidence file');
+  const { O_NOFOLLOW, O_WRONLY, O_CREAT, O_APPEND, O_EXCL } = fs.constants;
+  assert(O_NOFOLLOW, 'Native evidence requires no-follow file opens');
+  const flags = O_NOFOLLOW | O_WRONLY | (existing ? 0 : O_CREAT | O_EXCL) | (append ? O_APPEND : 0);
+  const fd = fs.openSync(file, flags, 0o600);
+  try {
+    const stat = fs.fstatSync(fd);
+    assert(stat.isFile() && stat.nlink === 1, 'Expected a single-link native evidence file');
+    if (existing) assert(stat.dev === existing.dev && stat.ino === existing.ino, 'Native evidence file was replaced');
+    if (!append && existing) fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, value);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 function writeText(file, value) {
-  fs.writeFileSync(file, scrubText(value));
+  writeEvidence(file, scrubText(value));
 }
 try {
+  if (nativeLifecycle) checkNativeDestination();
   fs.mkdirSync(destination, { mode: 0o700 }); // Fresh per-run directory. Never overwrite evidence.
+  if (nativeLifecycle) {
+    nativeEvidenceRoot = fs.lstatSync(destination);
+    writeText(path.join(destination, 'matrix-node-preparation.json'), JSON.stringify(suite.matrixNode) + '\n');
+    writeEvidence(path.join(destination, 'subject.tgz'), fs.readFileSync(suite.packedSubject));
+  }
   const parser = lifecycle ? {} : consumers(suite, consumer === '-' ? null : consumer);
   function record(id, spec, result, disposition, note, failureCodes) {
     note = scrubText(note ?? '');
-    const ownsCell = cell => cell === runtime || (lifecycle && runtime === 'linux/node20' && !cell.startsWith('linux/'));
+    const control = assertions[spec.tagControl ?? id.split('#')[0]];
+    const ownsCell = cell => cell === runtime || (lifecycle && runtime === 'linux/node20' &&
+      !cell.startsWith('linux/') && !control?.executionOS?.includes(cell.split('/')[0]));
     const cells = !native && !lifecycle && selected.length
-      ? new Set([...spec.runtimeCells, runtime])
+      ? spec.scopedOS ? spec.runtimeCells : new Set([...spec.runtimeCells, runtime])
       : spec.runtimeCells.filter(ownsCell);
     for (const cell of cells) {
       const measuredHere = cell === runtime;
@@ -156,7 +244,7 @@ try {
           failureCodes?.cause?.code === 'ERR_COMPAT_CASE_TIMEOUT') ? { failure_kind: 'case-timeout' } : {}),
         date: new Date().toISOString(), note: applies || spec.kind ? note : 'Cell was outside this run',
       };
-      fs.appendFileSync(path.join(destination, 'results.jsonl'), JSON.stringify(entry) + '\n');
+      writeEvidence(path.join(destination, 'results.jsonl'), JSON.stringify(entry) + '\n', true);
     }
     console.log(`${id} ${result} [${spec.rows.join(', ')}]${note ? ' ' + note : ''}`);
   }
@@ -164,7 +252,7 @@ try {
     for (const [gapId, gap] of entries) {
       if (gap.kind === 'candidate-only') continue;
       if (gap.windowsOnly && runtimeOS !== 'windows') continue;
-      const spec = lifecycle && gap.kind === 'other-os'
+      const spec = lifecycle && gap.kind === 'other-os' && !gap.scopedOS && !nativeLifecycle
         ? { ...gap, runtimeCells: gap.runtimeCells.filter(cell => !cell.startsWith('linux/')) }
         : gap;
       record(gapId, spec, 'not measured', 'not measured', gap.note);
@@ -173,18 +261,19 @@ try {
   function capture(label, result, kind = 'captured') {
     assert(/^[\w][\w/-]*$/.test(label) && scrubText(label) === label, 'Invalid capture label');
     const dir = path.join(destination, 'wire', label);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (nativeLifecycle) checkEvidenceDirectory(dir);
+    else fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     let status = { kind };
     if ('frame' in result) {
-      fs.writeFileSync(path.join(dir, 'frame'), scrubBytes(result.frame));
+      writeEvidence(path.join(dir, 'frame'), scrubBytes(result.frame));
       status.transport = 'websocket';
     } else if ('stdout' in result) {
       suite.registerOutput(result.stderr);
-      fs.writeFileSync(path.join(dir, 'stdout'), scrubBytes(result.stdout));
-      fs.writeFileSync(path.join(dir, 'stderr'), scrubBytes(result.stderr));
+      writeEvidence(path.join(dir, 'stdout'), scrubBytes(result.stdout));
+      writeEvidence(path.join(dir, 'stderr'), scrubBytes(result.stderr));
       status = { kind, exit: result.rc, signal: result.signal ?? null, running: result.running ?? false };
     } else {
-      fs.writeFileSync(path.join(dir, 'body'), scrubBytes(result.bytes));
+      writeEvidence(path.join(dir, 'body'), scrubBytes(result.bytes));
       if (result.transport) status.transport = result.transport;
       else status.http_status = result.status;
     }
@@ -239,7 +328,8 @@ try {
           },
         });
         return true;
-      }, { seconds: lifecycle ? undefined : hostedCaseSeconds, report, countAdditionalChildren: suite.countDetachedChildren });
+      }, { seconds: lifecycle && !nativeLifecycle ? undefined : hostedCaseSeconds,
+        report, countAdditionalChildren: suite.countDetachedChildren });
       if (!measured) {
         record(id, spec, 'not measured', 'not measured', ['Bound consumer snapshot absent', evidence].filter(Boolean).join(' | '));
         continue;
@@ -248,7 +338,9 @@ try {
     } catch (error) {
       failures++;
       const codes = errorCodes(error);
-      record(id, spec, 'fail', 'baseline fail', [error.message, evidence].filter(Boolean).join(' | '), codes);
+      const note = nativeLifecycle && !nativeFailureNotes.has(error.message)
+        ? 'Native class-D case failed. See case diagnostics.' : error.message;
+      record(id, spec, 'fail', 'baseline fail', [note, evidence].filter(Boolean).join(' | '), codes);
       if (codes) console.error(JSON.stringify(codes));
       console.error(scrubText(error.stack ?? String(error)));
     } finally {
@@ -261,8 +353,9 @@ try {
   }
   if (!selected.length) {
     for (const [id, spec] of Object.entries(assertions)) {
-      if (!spec.implementation) {
-        record(id, spec, 'not measured', 'not measured', 'Case pending');
+      if (!spec.implementation || (spec.executionOS && !spec.executionOS.includes(runtimeOS) &&
+          !spec.executionOS.includes('linux'))) {
+        record(id, spec, 'not measured', 'not measured', spec.implementation ? 'Native-only case' : 'Case pending');
         recordGaps(id);
       }
     }

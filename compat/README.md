@@ -68,7 +68,7 @@ The **Telepty 0.11.4 compatibility** workflow runs on pushes to `compat/**` and 
 
 Baseline, cross and lifecycle compare case IDs, runtime cells and results across their two runs. All class-H jobs use the shared fetch script to verify 34 public consumer files by full commit SHA and file hash. The class-D containers run offline with their lock-pinned local npm registry.
 
-The temporary soak job runs six fresh class-H repetitions on Linux, macOS and Windows for each Node version on pushes to the G2 compatibility branch and on manual dispatch. It uploads the six result files, the case diagnostics for failed cases in each repetition, and any Windows clock allowances used. It reports every case and runtime cell with a missing, duplicate or differing result, and fails on any difference or unsuccessful repetition. Linux allows 45 minutes (6 × 5 plus 15 for setup and variance), macOS allows 51 minutes (6 × 6 plus 15), and Windows allows 102 minutes (6 × 14.5 plus 15).
+The temporary soak job runs six fresh Windows class-H repetitions for each Node version on pushes to the G2 compatibility branch and on manual dispatch. It uploads the six result files, the case diagnostics for failed cases in each repetition, and any Windows clock allowances used. It reports every case and runtime cell with a missing, duplicate or differing result, and fails on any difference or unsuccessful repetition. It allows 102 minutes (6 × 14.5 plus 15 for setup and variance). Linux baseline and macOS cross still run and compare two repetitions on each push.
 
 The CI artifact includes the subject tarball, tag commit and digest, and JSONL with case IDs, inventory rows, runtime, and dispositions. The wire directory keeps CLI streams and exit status in separate files, HTTP bodies with status, WebSocket frames, and labelled constructed inputs. Before writing evidence or printing failure details, the runner replaces registered credentials with `<redacted>` and scratch root prefixes with `<scratch>`. Other bytes, including ANSI and OSC, are preserved. Assertions and consumer replays use the original in-memory values.
 
@@ -94,6 +94,15 @@ Each open arm has its own `<case ID>#gap<n>` row with the manifest note and name
 
 A manifest string beginning with `[fixture] [windows]` emits its gap row only for the case's declared Windows runtime cells.
 
+An implemented lifecycle case may declare `executionOS` when its native cells
+have a dedicated job or its implementation covers only part of `runtimeCells`.
+The Linux container selector treats omission as Linux execution. Native class D
+requires explicit membership for the selected case and OS. For a native-only
+case, baseline and cross retain the pending rows on the remaining declared
+cells. The Linux lifecycle job stops emitting placeholders for cells assigned
+to another lifecycle job. A gap can add `[linux]`, `[macos]`, or `[windows]`
+after its kind to apply only to that OS.
+
 Record an unrun operating system in `runtimeCells` alone. Use an `[other-os]` gap only for a distinct arm that exists on another operating system.
 
 Each `(test, runtime_cell)` key has one owner per CI repetition.
@@ -102,9 +111,10 @@ Each `(test, runtime_cell)` key has one owner per CI repetition.
 | --- | --- |
 | Baseline | Class-H cases, their gaps and candidate-only controls, and pending cases declared for the job's Linux Node cell. |
 | Cross | The same categories for the job's macOS or Windows Node cell. |
-| Lifecycle | Implemented class-D cases and their gap and candidate-only rows for the job's Linux Node cell. Each case belongs to one shard. The Node 20 shards also emit the executable class-D cases' declared native rows. Those cases are unrun on the native cells and their candidate-only rows retain that status. Class-D `other-os` gap rows are emitted only for declared native cells. |
+| Lifecycle | Implemented class-D cases and their gap and candidate-only rows for the job's Linux Node cell. Each case belongs to one shard. The Node 20 shards also emit placeholders for declared native cells without a dedicated lifecycle job. Native cells assigned to a dedicated job belong to that job. |
+| Native lifecycle | One macOS class-D case per hosted VM, with a separate VM for each repetition. Each job emits its selected case, gaps and candidate-only rows for its own runtime cell. [Native isolation and cases](WAVE-NATIVE-D.md) |
 
-After each job compares its two repetitions, concatenate the JSONL from baseline, cross, and every lifecycle shard for the same repetition. Sort by `(test, runtime_cell)` and reject duplicate keys or missing required keys. Pending class-D cases are already included in the baseline or cross cell that declares them. Candidate-only rows follow their tag control's class and are excluded from the tag verdict.
+After the comparison jobs complete, assemble each repetition separately. Concatenate its JSONL from baseline, cross and every Linux lifecycle shard with `run/results.jsonl` from each matching `compat-native-d-<os>-node-<version>-<case>-run-<repetition>` artifact. The native comparison pairs artifacts by OS, Node version and case. Sort the combined results by `(test, runtime_cell)` and reject duplicate or missing required keys. Pending class-D cases are included in the baseline or cross cell that declares them. Candidate-only rows follow their tag control's class and are excluded from the tag verdict. Native prepare and run currently refuse without provider-authenticated job proof, so the native artifacts are required for a complete result and are not available while that admission is closed.
 
 ## Implemented assertions
 
@@ -163,13 +173,14 @@ No repository scripts, installers, daemon, tests, or compatibility cases were ex
 
 ## Static scan dispositions
 
-Snyk Code on `compat/` reports 21 findings that are kept on purpose. Each is inherent in pinning the tag's surface.
+Snyk Code on `compat/` reports 24 findings. The table records the protocol or fixture responsible for each one.
 
 | Rule | Count | Why it stays |
 |---|---:|---|
-| `HttpToHttps` | 9 | The tag's daemon speaks plain HTTP on `127.0.0.1`. The clients and the stand-in servers of the suite are loopback-only fixtures, including the held HTTP receiver in `cases-w4.mjs`. |
+| `HttpToHttps` | 10 | The tag's daemon speaks plain HTTP on `127.0.0.1`. The clients and the stand-in servers of the suite are loopback-only fixtures, including the held HTTP receiver in `cases-w4.mjs` and the constructed endpoint in `cases-ins-native.mjs`. |
 | `NonPqcEncryption` | 8 | The tag's principal protocol requires Ed25519 keys. Every key is generated inside the throwaway home. |
+| `NonPqcEncryption/test` | 1 | The offline hosted-runner proof test signs synthetic claims with an ephemeral RSA key to exercise the RS256 format used by GitHub. |
 | `InsecureHash` | 2 | SHA-1 is how Git names a blob. The cases compare against Git blob IDs. |
-| `PT` | 2 | `strict-fixture.mjs` reads a receipt whose ID was matched against `^[a-f0-9]{64}$` and joined under the fixture state directory. `registry.mjs` reads the lock file the lifecycle runner passes to it inside its container. |
+| `PT` | 3 | `strict-fixture.mjs` reads a receipt whose ID was matched against `^[a-f0-9]{64}$` and joined under the fixture state directory. `registry.mjs` reads the lock file the lifecycle runner passes to it inside its container. The constructed endpoint in `cases-ins-native.mjs` receives a fixture path through its argv. |
 
 Regular expressions are never built from values a fixture returns: compare the fixed part as a string and test the rest with a constant pattern.

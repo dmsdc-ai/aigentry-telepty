@@ -218,6 +218,13 @@ export function portIsVacant(port) {
     (!fs.existsSync(ipv6) || listenersOnPort(ipv6, port).length === 0);
 }
 
+export function macListenerCounts(port) {
+  assert.equal(process.platform, 'darwin');
+  const rows = macListeners(port);
+  return { ipv4: rows.filter(row => row.protocol.includes('4')).length,
+    ipv6: rows.filter(row => row.protocol.includes('6')).length };
+}
+
 export function startTick(pid) {
   if (!native) return linuxStartTick(pid);
   assert(Number.isSafeInteger(pid) && pid > 0, 'Invalid process ID');
@@ -510,11 +517,12 @@ function assertCleanHome(home) {
     'Found telepty configuration in the real home');
 }
 
-function assertPortRange(first, count) {
+function assertPortRange(first, count, extraPorts = []) {
   assert(Number.isSafeInteger(first) && Number.isSafeInteger(count) && first > 0 && count > 0 &&
     first + count <= 65536, 'Unrecognized ephemeral TCP port range');
-  assert(defaultPort < first || defaultPort >= first + count,
-    'TCP 3848 must be outside every ephemeral allocation range');
+  assert([defaultPort, ...extraPorts].every(port => port < first || port >= first + count),
+    extraPorts.length === 0 ? 'TCP 3848 must be outside every ephemeral allocation range'
+      : 'Fixture and closed proxy ports must be outside every ephemeral allocation range');
 }
 
 const inspectWindows = script => winRows(script, 60000);
@@ -634,14 +642,16 @@ function requireCleanWindows() {
   for (const [, inspect] of windowsInspections) inspect();
 }
 
-function noMacServices(home) {
+function noMacServices(home, observe) {
   const xmlEntities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  let descriptors = 0;
   for (const directory of [path.join(home, 'Library', 'LaunchAgents'), '/Library/LaunchAgents',
     '/Library/LaunchDaemons']) {
     if (!fs.lstatSync(directory, { throwIfNoEntry: false })) continue;
     for (const file of fs.readdirSync(directory)) {
       assert(!teleptyName.test(file), 'Found a telepty launch descriptor name');
       if (!file.endsWith('.plist')) continue;
+      descriptors++;
       const xml = macCommand('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', path.join(directory, file)]);
       assert.match(xml, /<plist\b[\s\S]*<\/plist>\s*$/, 'Unrecognized launch descriptor');
       const text = xml.replace(/<[^>]*>/g, ' ').replace(/&(amp|lt|gt|quot|apos|#x[\da-fA-F]+|#\d+);/g,
@@ -658,6 +668,7 @@ function noMacServices(home) {
     assert(job, 'Unrecognized loaded launch job');
     assert(!teleptyName.test(job[1]), 'Found a loaded telepty launch job');
   }
+  observe?.({ descriptors, loadedJobs: jobs.length });
 }
 
 function requireHostedRunner() {
@@ -668,7 +679,7 @@ function requireHostedRunner() {
   assert.equal(process.env.COMPAT_NATIVE_RUNNER, 'hosted-disposable', 'Native compatibility requires the cross job marker');
 }
 
-export function requireEnvironment() {
+export function requireEnvironment(observe, extraPorts) {
   if (!native) return requireContainer();
   requireHostedRunner();
   if (windows) return requireCleanWindows();
@@ -686,8 +697,15 @@ export function requireEnvironment() {
     assert(!namesTeleptyProcess(row[2]), 'Found a telepty process');
   }
   assert(sawSelf, 'Process table did not include the compatibility runner');
-  assert(portIsVacant(defaultPort), 'TCP 3848 already has a listener');
-  noMacServices(home);
+  observe?.('processes', { rows: processes.length });
+  if (observe) {
+    const counts = macListenerCounts(defaultPort);
+    observe('listeners', counts);
+    assert(counts.ipv4 + counts.ipv6 === 0, 'TCP 3848 already has a listener');
+  } else {
+    assert(portIsVacant(defaultPort), 'TCP 3848 already has a listener');
+  }
+  noMacServices(home, observe && (counts => observe('services', counts)));
   const keys = ['first', 'last', 'hifirst', 'hilast', 'lowfirst', 'lowlast'];
   const values = macCommand('/usr/sbin/sysctl', ['-n', ...keys.map(key => 'net.inet.ip.portrange.' + key)])
     .trim().split('\n');
@@ -695,8 +713,17 @@ export function requireEnvironment() {
     'Unrecognized ephemeral TCP port ranges');
   for (let i = 0; i < keys.length; i += 2) {
     const [a, b] = values.slice(i, i + 2).map(Number);
-    assertPortRange(Math.min(a, b), Math.abs(a - b) + 1);
+    assertPortRange(Math.min(a, b), Math.abs(a - b) + 1, extraPorts);
   }
+}
+
+export function macProcessStart(pid) {
+  assert(process.platform === 'darwin' && Number.isSafeInteger(pid) && pid > 0);
+  const row = macCommand('/bin/ps', ['-p', String(pid), '-o', 'lstart=']).trim();
+  assert.match(row, /^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/);
+  const time = Date.parse(row + ' UTC');
+  assert(Number.isFinite(time), 'Unrecognized macOS process start time');
+  return time;
 }
 
 let admittedRoot;

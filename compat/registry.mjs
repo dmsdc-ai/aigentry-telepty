@@ -40,10 +40,7 @@ function verify(bytes, pin) {
 }
 
 // Image build only. The runtime image has no need to contact npmjs.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  assert.equal(process.platform, 'linux', 'Registry preparation requires the Linux lifecycle image build');
-  assert.equal(process.argv[2], '--prepare');
-  const [lockFile, directory] = process.argv.slice(3);
+export function prepareRegistry(lockFile, directory) {
   fs.mkdirSync(directory);
   for (const pin of pins(lockFile)) {
     const file = tarball(directory, pin);
@@ -51,6 +48,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       '--retry', '3', '--max-time', '60', '--output', file, pin.resolved]);
     verify(fs.readFileSync(file), pin);
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  assert.equal(process.platform, 'linux', 'Registry preparation requires the Linux lifecycle image build');
+  assert.equal(process.argv[2], '--prepare');
+  prepareRegistry(...process.argv.slice(3, 5));
 }
 
 export async function openRegistry(archive, lockFile, directory) {
