@@ -251,11 +251,13 @@ export function verifyProof(token, keys, job, now) {
 }
 
 async function main() {
+  let failureCode = 20; // Local job context
   try {
     requireProof(process.argv.length === 2, 'identity');
     const env = process.env;
     const job = currentJob(env, process.platform);
 
+    failureCode = 21; // Token request configuration
     // HTTP debug output can include request internals.
     requireProof(!env.NODE_DEBUG && !env.NODE_DEBUG_NATIVE, 'unavailable');
     const url = tokenRequestUrl(env.ACTIONS_ID_TOKEN_REQUEST_URL);
@@ -265,22 +267,24 @@ async function main() {
       'unavailable',
     );
 
+    failureCode = 22; // Issuer discovery
     const discovery = await requestJson(discoveryUrl);
     requireProof(
       discovery.issuer === issuer && discovery.jwks_uri === jwksUrl,
       'unavailable',
     );
+    failureCode = 23; // Signing key retrieval
     const { keys } = await requestJson(jwksUrl);
     requireProof(Array.isArray(keys) && keys.length > 0, 'unavailable');
 
+    failureCode = 24; // Token request
     const result = await requestJson(url, { authorization: `Bearer ${bearer}` });
     requireProof(typeof result.value === 'string' && result.value.length > 0, 'unavailable');
+    failureCode = 25; // Signature and claim verification
     verifyProof(result.value, keys, job, Math.floor(Date.now() / 1000));
     process.stdout.write(`${outcomes.accepted}\n`);
-  } catch (error) {
-    const kind = error instanceof ProofFailure ? error.kind : 'unavailable';
-    process.exitCode = 1;
-    process.stderr.write(`${outcomes[kind]}\n`);
+  } catch {
+    process.exitCode = failureCode;
   }
 }
 

@@ -132,12 +132,25 @@ function hostedStructure(scan) {
   }
 }
 
+const hostedProofFailure = 'Precondition: provider-authenticated hosted macOS job proof failed';
+
+export function hostedProofFailureMessage(status) {
+  switch (status) {
+    case 20: return `${hostedProofFailure} during local job context validation`;
+    case 21: return `${hostedProofFailure} during token request configuration`;
+    case 22: return `${hostedProofFailure} during issuer discovery`;
+    case 23: return `${hostedProofFailure} during signing key retrieval`;
+    case 24: return `${hostedProofFailure} during the token request`;
+    case 25: return `${hostedProofFailure} during signature and claim verification`;
+    default: return hostedProofFailure;
+  }
+}
+
 function requireHostedJobProof() {
   if (!/^[1-9][0-9]*$/.test(process.env.COMPAT_CHECK_RUN_ID ?? '')) {
     throw new Error('Precondition: hosted macOS step check-run ID is missing or invalid');
   }
 
-  const failure = 'Precondition: provider-authenticated hosted macOS job proof failed';
   let result;
   try {
     const verifier = fileURLToPath(new URL('./github-hosted-proof.mjs', import.meta.url));
@@ -148,10 +161,13 @@ function requireHostedJobProof() {
       killSignal: 'SIGKILL',
     });
   } catch {
-    throw new Error(failure);
+    throw new Error(hostedProofFailure);
   }
-  if (result.error || result.signal !== null || result.status !== 0) {
-    throw new Error(failure);
+  if (result.error || result.signal !== null) {
+    throw new Error(hostedProofFailure);
+  }
+  if (result.status !== 0) {
+    throw new Error(hostedProofFailureMessage(result.status));
   }
 }
 
