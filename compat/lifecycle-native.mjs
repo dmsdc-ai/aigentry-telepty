@@ -367,20 +367,23 @@ function readProcessStart(pid) {
   }
 }
 
-function checkLaunchdDomain(output, scope, home) {
-  const name = scope === 'system' ? 'hosted-system-domain' : 'hosted-gui-domain';
+export function readLaunchdDomain(output, scope, homeMatches) {
   const lines = output.split('\n');
-  const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false };
+  const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false, reason: null };
+  let stage = 'header';
   const matches = new Set();
   const stack = [];
   const fields = new Map();
   const sections = new Set();
   const environment = /^(?:(?:inherited|default) )?environment$/;
   try {
+    assert(scope === 'system' || /^gui\/[0-9]+$/.test(scope));
     assert(lines.shift()?.replace(/[ \t]*=[ \t]*/, ' = ') === scope + ' = {');
+    stage = 'footer';
     assert(lines.pop() === '}');
     for (const line of lines) {
       if (!line.trim()) continue;
+      stage = 'indentation';
       const [, indent, value] = /^(\t+) *(\S.*)$/.exec(line.trimEnd()) ?? [];
       assert(indent);
       if (value === '}') {
@@ -390,6 +393,7 @@ function checkLaunchdDomain(output, scope, home) {
       }
       assert(indent.length === stack.length + 1);
       if (environment.test(stack.at(-1) ?? '')) {
+        stage = 'environment-row';
         const row = /^([^\s=]+)[ \t]*=>(?:[ \t]+(.*))?$/.exec(value);
         assert(row);
         const [, key, setting = ''] = row;
@@ -397,43 +401,67 @@ function checkLaunchdDomain(output, scope, home) {
         if (key === 'HOST' || key === 'PORT') matches.add('bind');
         if (key.startsWith('TELEPTY_')) matches.add('telepty');
         if (key === 'NODE_OPTIONS' || key.startsWith('DYLD_')) matches.add('loader');
-        if (key === 'HOME' && (!path.isAbsolute(setting) || !fs.existsSync(setting) || !same(setting, home))) matches.add('home');
+        if (key === 'HOME' && !homeMatches(setting)) matches.add('home');
         continue;
       }
       if (stack.length === 1 && stack[0] === 'services') {
+        stage = 'service-row';
         assert(/^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+\S.*$/.test(value));
         reading.services++;
         continue;
       }
       const opening = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/.exec(value);
       if (opening) {
+        stage = stack.length === 0 ? 'top-level-block' : 'nested-block';
         const key = opening[1].trim();
         assert(key);
         if (stack.length === 0) {
-          assert(!sections.has(key));
+          assert(!sections.has(key) && !fields.has(key));
           sections.add(key);
           if (environment.test(key)) reading.blocks++;
           else assert(!/environment/i.test(key));
         } else assert(!/environment/i.test(key));
         if (!opening[2]) stack.push(key);
       } else if (stack.length === 0) {
+        stage = 'top-level-field';
         const row = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/.exec(value);
-        assert(row && !/environment/i.test(row[1]) && !fields.has(row[1]));
+        assert(row && !/environment/i.test(row[1]) && !fields.has(row[1]) && !sections.has(row[1]));
         fields.set(row[1], row[2]);
+      } else {
+        stage = 'nested-row';
+        assert(!/^[^=]*environment[^=]*=/i.test(value));
       }
     }
-    assert(stack.length === 0 && sections.has('services') &&
-      (scope === 'system' ? fields.get('type') === 'system' : ['gui', 'login'].includes(fields.get('type'))) &&
-      /^\d+$/.test(fields.get('handle') ?? '') && /^\d+$/.test(fields.get('service count') ?? '') &&
-      Number(fields.get('service count')) === reading.services);
+    stage = 'unclosed-block';
+    assert(stack.length === 0);
+    stage = 'type-field';
+    assert(scope === 'system' ? fields.get('type') === 'system' : ['gui', 'login'].includes(fields.get('type')));
+    stage = 'handle-field';
+    assert(/^\d+$/.test(fields.get('handle') ?? ''));
+    stage = 'service-count-field';
+    assert(/^\d+$/.test(fields.get('service count') ?? ''));
+    stage = 'services-block-missing';
+    assert(sections.has('services'));
+    stage = 'service-count-mismatch';
+    assert(Number(fields.get('service count')) === reading.services);
+    stage = 'environment-block-missing';
+    assert(reading.blocks > 0);
     reading.parsed = true;
   } catch {
-    // A header, partial block or unknown envelope cannot establish an empty environment.
+    reading.reason = stage;
   }
   reading.matchingKinds = [...matches].sort();
+  reading.registrationPresent = /com\.aigentry\.telepty|\btelepty-daemon\b/i.test(output);
+  return reading;
+}
+
+function checkLaunchdDomain(output, scope, home) {
+  const name = scope === 'system' ? 'hosted-system-domain' : 'hosted-gui-domain';
+  const reading = readLaunchdDomain(output, scope, setting =>
+    path.isAbsolute(setting) && fs.existsSync(setting) && same(setting, home));
   requireReading(reading.parsed, name, reading);
-  requireReading(!/com\.aigentry\.telepty|\btelepty-daemon\b/i.test(output), name, { registration: 'present' });
-  requireReading(matches.size === 0, 'hosted launchd environment', reading);
+  requireReading(!reading.registrationPresent, name, { registration: 'present' });
+  requireReading(reading.matchingKinds.length === 0, 'hosted launchd environment', reading);
   return reading;
 }
 
