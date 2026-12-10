@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const issuer = 'https://token.actions.githubusercontent.com';
 const discoveryUrl = `${issuer}/.well-known/openid-configuration`;
 const jwksUrl = `${issuer}/.well-known/jwks`;
-const runnerTokenHost = /^pipelines(?:ghub[a-z]{2,16}[0-9]{1,4})?\.actions\.githubusercontent\.com$/;
+const runnerTokenHost = /^(?=[a-z0-9-]{1,63}\.)(?:pipelines(?:ghub[a-z]{2,16}[0-9]{1,4})?|run-actions-[0-9]+-azure-[a-z0-9]+)\.actions\.githubusercontent\.com$/;
 const repository = 'dmsdc-ai/aigentry-telepty';
 const ref = 'refs/heads/compat/1324-g2-public-surface';
 const workflowRef = `${repository}/.github/workflows/compat.yml@${ref}`;
@@ -85,23 +85,27 @@ export function currentJob(env, platform) {
 }
 
 export function tokenRequestUrl(raw) {
-  requireProof(typeof raw === 'string' && raw.length > 0, 'unavailable');
+  requireProof(
+    typeof raw === 'string' && raw.length > 0 && !/[\\#\s\p{Cc}\p{Cf}]/u.test(raw),
+    'unavailable',
+  );
+  const rawHost = /^https:\/\/([a-z0-9.-]+)(?::443)?(?=[/?]|$)/i.exec(raw)?.[1];
+  const hostname = rawHost?.toLowerCase();
+  requireProof(Boolean(hostname) && runnerTokenHost.test(hostname), 'unavailable');
+
   let url;
   try {
     url = new URL(raw);
   } catch {
     throw new ProofFailure('unavailable');
   }
-  const authority = /^https:\/\/([^/?#\\]+)/i.exec(raw)?.[1];
   requireProof(
     url.protocol === 'https:' &&
-      runnerTokenHost.test(url.hostname) &&
+      url.hostname === hostname &&
       !url.port &&
-      Boolean(authority) &&
-      !authority.includes('@') &&
       !url.username &&
       !url.password &&
-      !raw.includes('#'),
+      !url.hash,
     'unavailable',
   );
 
