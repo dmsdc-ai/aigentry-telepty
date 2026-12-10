@@ -110,6 +110,28 @@ export function tokenRequestUrl(raw) {
   return url;
 }
 
+export function tokenRequestConfiguration(env) {
+  // HTTP debug output can include request internals.
+  if (env.NODE_DEBUG || env.NODE_DEBUG_NATIVE) return { failureCode: 26 };
+
+  const raw = env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  if (raw === undefined || raw === '') return { failureCode: 27 };
+  let url;
+  try {
+    url = tokenRequestUrl(raw);
+  } catch (error) {
+    if (!(error instanceof ProofFailure)) throw error;
+    return { failureCode: 28 };
+  }
+
+  const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (bearer === undefined || bearer === '') return { failureCode: 29 };
+  if (typeof bearer !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(bearer)) {
+    return { failureCode: 30 };
+  }
+  return { failureCode: 0, url, bearer };
+}
+
 export function requireDirectResponse(response) {
   // node:https does not follow redirects. Reject before reading the body.
   if (response.statusCode !== 200) {
@@ -257,15 +279,13 @@ async function main() {
     const env = process.env;
     const job = currentJob(env, process.platform);
 
-    failureCode = 21; // Token request configuration
-    // HTTP debug output can include request internals.
-    requireProof(!env.NODE_DEBUG && !env.NODE_DEBUG_NATIVE, 'unavailable');
-    const url = tokenRequestUrl(env.ACTIONS_ID_TOKEN_REQUEST_URL);
-    const bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-    requireProof(
-      typeof bearer === 'string' && /^[A-Za-z0-9._~+/-]+=*$/.test(bearer),
-      'unavailable',
-    );
+    failureCode = 21; // Unexpected token request configuration failure
+    const configuration = tokenRequestConfiguration(env);
+    if (configuration.failureCode !== 0) {
+      process.exitCode = configuration.failureCode;
+      return;
+    }
+    const { url, bearer } = configuration;
 
     failureCode = 22; // Issuer discovery
     const discovery = await requestJson(discoveryUrl);

@@ -142,6 +142,11 @@ export function hostedProofFailureMessage(status) {
     case 23: return `${hostedProofFailure} during signing key retrieval`;
     case 24: return `${hostedProofFailure} during the token request`;
     case 25: return `${hostedProofFailure} during signature and claim verification`;
+    case 26: return `${hostedProofFailure}: debug flags are enabled`;
+    case 27: return `${hostedProofFailure}: token request URL is missing`;
+    case 28: return `${hostedProofFailure}: token request URL was rejected`;
+    case 29: return `${hostedProofFailure}: token request bearer is missing`;
+    case 30: return `${hostedProofFailure}: token request bearer format was rejected`;
     default: return hostedProofFailure;
   }
 }
