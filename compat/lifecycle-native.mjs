@@ -367,6 +367,12 @@ function readProcessStart(pid) {
   }
 }
 
+function launchdIndentColumn(indent) {
+  let column = 0;
+  for (const char of indent) column += char === '\t' ? 8 - column % 8 : 1;
+  return column;
+}
+
 export function readLaunchdDomain(output, scope, homeMatches) {
   const lines = output.split('\n');
   const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false, reason: null };
@@ -381,17 +387,36 @@ export function readLaunchdDomain(output, scope, homeMatches) {
     assert(lines.shift()?.replace(/[ \t]*=[ \t]*/, ' = ') === scope + ' = {');
     stage = 'footer';
     assert(lines.pop() === '}');
+    // The services opener gives the top-level column without using padded rows.
+    // When it is absent, keep parsing so the missing block can be diagnosed.
+    let serviceColumn = Infinity;
+    let firstColumn = Infinity;
+    for (const line of lines) {
+      const [, indent, value] = /^([ \t]+)(\S.*)$/.exec(line.trimEnd()) ?? [];
+      if (!indent) continue;
+      const column = launchdIndentColumn(indent);
+      firstColumn = Math.min(firstColumn, column);
+      if (/^services[ \t]*=[ \t]*\{(?:\})?$/.test(value)) {
+        serviceColumn = Math.min(serviceColumn, column);
+      }
+    }
+    const width = Number.isFinite(serviceColumn) ? serviceColumn : firstColumn;
     for (const line of lines) {
       if (!line.trim()) continue;
-      stage = 'indentation';
-      const [, indent, value] = /^(\t+) *(\S.*)$/.exec(line.trimEnd()) ?? [];
+      stage = 'missing-indent';
+      const [, indent, value] = /^([ \t]+)(\S.*)$/.exec(line.trimEnd()) ?? [];
       assert(indent);
+      const column = launchdIndentColumn(indent);
       if (value === '}') {
-        assert(stack.length > 0 && indent.length === stack.length);
+        stage = 'invalid-close-indent';
+        assert(stack.length > 0 && column === width * stack.length);
         stack.pop();
         continue;
       }
-      assert(indent.length === stack.length + 1);
+      const childColumn = width * (stack.length + 1);
+      const serviceRow = stack.length === 1 && stack[0] === 'services';
+      stage = 'invalid-child-indent';
+      assert(column >= childColumn && (serviceRow || column < childColumn + width));
       if (environment.test(stack.at(-1) ?? '')) {
         stage = 'environment-row';
         const row = /^([^\s=]+)[ \t]*=>(?:[ \t]+(.*))?$/.exec(value);
@@ -404,7 +429,7 @@ export function readLaunchdDomain(output, scope, homeMatches) {
         if (key === 'HOME' && !homeMatches(setting)) matches.add('home');
         continue;
       }
-      if (stack.length === 1 && stack[0] === 'services') {
+      if (serviceRow) {
         stage = 'service-row';
         assert(/^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+\S.*$/.test(value));
         reading.services++;
@@ -412,6 +437,8 @@ export function readLaunchdDomain(output, scope, homeMatches) {
       }
       const opening = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/.exec(value);
       if (opening) {
+        stage = 'invalid-block-indent';
+        assert(column === childColumn);
         stage = stack.length === 0 ? 'top-level-block' : 'nested-block';
         const key = opening[1].trim();
         assert(key);
@@ -420,16 +447,18 @@ export function readLaunchdDomain(output, scope, homeMatches) {
           sections.add(key);
           if (environment.test(key)) reading.blocks++;
           else assert(!/environment/i.test(key));
-        } else assert(!/environment/i.test(key));
+        } else assert(!/environment/i.test(key) && !/^(?:type|handle|service count|services)$/i.test(key));
         if (!opening[2]) stack.push(key);
       } else if (stack.length === 0) {
         stage = 'top-level-field';
         const row = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/.exec(value);
-        assert(row && !/environment/i.test(row[1]) && !fields.has(row[1]) && !sections.has(row[1]));
+        assert(row && !row[2].startsWith('>') && !/environment/i.test(row[1]) &&
+          !fields.has(row[1]) && !sections.has(row[1]));
         fields.set(row[1], row[2]);
       } else {
         stage = 'nested-row';
-        assert(!/^[^=]*environment[^=]*=/i.test(value));
+        assert(!/^[^=]*environment[^=]*=/i.test(value) && !/^[^=]*=>/.test(value) &&
+          !/^(?:type|handle|service count|services)[ \t]*=/i.test(value));
       }
     }
     stage = 'unclosed-block';

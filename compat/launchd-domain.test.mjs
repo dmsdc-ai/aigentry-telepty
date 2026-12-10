@@ -31,10 +31,43 @@ test('reads the complete scoped envelope with padded columns', () => {
   assert.equal(read(gui, 'gui/43').reason, 'header');
 });
 
+test('separates structural indentation from service-table padding', () => {
+  const nested = valid.replace('\tdefault environment = {}', [
+    '\tresources = {',
+    '\t\tgroup = {',
+    '\t\t\titem = {}',
+    '\t\t}',
+    '\t\tsibling = {}',
+    '\t}',
+    '\tdefault environment = {}',
+  ].join('\n')).replace('  -\t -1   example.synthetic.worker', '  42\t -1   example.synthetic.worker');
+  for (const width of [2, 4, 8]) {
+    const spaces = nested.replace(/^(\t+) */gm, (_, tabs) => ' '.repeat(tabs.length * width));
+    assert.deepEqual(read(spaces), read(valid));
+  }
+  const mixed = nested
+    .replace('\tresources = {', '        resources = {')
+    .replace('\t\tgroup = {', '\t        group = {')
+    .replace('\t\t\titem = {}', '                \titem = {}')
+    .replace('\t\t}', '                }')
+    .replace('\t\t  42', '\t\t \t\t  42');
+  assert.equal(read(nested).parsed, true);
+  assert.deepEqual(read(mixed), read(valid));
+});
+
 test('rejects partial, ambiguous, or unrecognized structure with fixed reasons', () => {
   for (const [output, reason] of [
     [valid.slice(0, -2), 'footer'],
-    [valid.replace('\tservices = {', '  services = {'), 'indentation'],
+    [valid.replace('\thandle = 0', 'handle = 0'), 'missing-indent'],
+    [valid.replace('\thandle = 0', '  handle = 0'), 'invalid-child-indent'],
+    [valid.replace('\thandle = 0', '\t\thandle = 0'), 'invalid-child-indent'],
+    [valid.replace('\t\tPATH =>', '\tPATH =>'), 'invalid-child-indent'],
+    [valid.replace('\t}\n\tdefault', '\t\t}\n\tdefault'), 'invalid-close-indent'],
+    [valid.replace('\t}\n}', '\t}\n\t}\n}'), 'invalid-close-indent'],
+    [valid.replace('\tdefault environment = {}', '\t default environment = {}'), 'invalid-block-indent'],
+    [valid.replace('\tdefault environment = {}', '\tother = {\n\t\ttype = system\n\t}'), 'nested-row'],
+    [valid.replace('\tdefault environment = {}', '\tother = {\n\t\tHOME => /fixture/home\n\t}'), 'nested-row'],
+    [valid.replace('\t\t  -\t -1   example.synthetic.worker', '\t\t\tHOME => /fixture/home'), 'service-row'],
     [valid.replace('\t}\n}', '}'), 'unclosed-block'],
     [valid.replace('=\tsystem', '=\tgui'), 'type-field'],
     [valid.replace('handle = 0', 'handle = opaque'), 'handle-field'],
