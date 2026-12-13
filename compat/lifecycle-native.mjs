@@ -416,7 +416,13 @@ export function readLaunchdDomain(output, scope, homeMatches) {
       const childColumn = width * (stack.length + 1);
       const serviceRow = stack.length === 1 && stack[0] === 'services';
       stage = 'invalid-child-indent';
-      assert(column >= childColumn && (serviceRow || column < childColumn + width));
+      const validChildIndent = column >= childColumn && (serviceRow || column < childColumn + width);
+      if (!validChildIndent) {
+        reading.stackDepth = stack.length;
+        reading.expectedChildColumn = childColumn;
+        reading.observedColumn = column;
+      }
+      assert(validChildIndent);
       if (environment.test(stack.at(-1) ?? '')) {
         stage = 'environment-row';
         const row = /^([^\s=]+)[ \t]*=>(?:[ \t]+(.*))?$/.exec(value);

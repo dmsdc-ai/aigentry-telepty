@@ -85,7 +85,29 @@ test('rejects partial, ambiguous, or unrecognized structure with fixed reasons',
     const result = read(output);
     assert.equal(result.parsed, false);
     assert.equal(result.reason, reason);
+    if (reason !== 'invalid-child-indent') {
+      for (const key of ['stackDepth', 'expectedChildColumn', 'observedColumn']) {
+        assert.equal(Object.hasOwn(result, key), false);
+      }
+    }
   }
+});
+
+test('reports only numeric child-indent details for a rejected environment row', () => {
+  const output = valid.replace('\t\tPATH => /fixture/bin', '\tINVENTED_KEY => invented-value');
+  const result = read(output);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    blocks: 2,
+    variables: 1,
+    services: 1,
+    matchingKinds: [],
+    parsed: false,
+    reason: 'invalid-child-indent',
+    stackDepth: 1,
+    expectedChildColumn: 16,
+    observedColumn: 8,
+    registrationPresent: false,
+  });
 });
 
 test('retains fixed registration and environment findings', () => {
