@@ -458,14 +458,14 @@ const twoFaults = [
   '\tenvironment = {', '\t\tHOME => /fixture', '\t}', '}',
 ].join('\n');
 
-function structureOf(input) {
+function structureOf(input, observed = 26) {
   let calls = 0;
   const result = readLaunchdDomain(input, 'system', () => { calls++; return false; });
   assert.equal(calls, 0);
   assert.equal(result.parsed, false);
   assert.equal(result.reason, 'invalid-child-indent');
   assert.equal(result.observedColumn, 16);
-  assert.equal(result.assignment.trace.second.observed, 26);
+  assert.equal(result.assignment.trace.second.observed, observed);
   const evidence = result.assignment.trace.structure;
   assert.ok(JSON.stringify(evidence).length < 1000);
   assert.doesNotMatch(JSON.stringify(evidence), /HOME|fixture|SENTINEL|worker|ready|items/);
@@ -535,4 +535,54 @@ test('aligned prose remains unresolved and record geometry needs matching gramma
     const spaces = input.replaceAll('\t\t\t  ', '\t\t          ');
     assert.equal(structureOf(spaces).record.padding, 'spaces');
   }
+});
+
+test('structural failures survive changes in replay column and row grammar', () => {
+  for (const [prefix, column, row] of [
+    ['\t\t\t  ', 26, 'one two'], ['\t\t\t   ', 27, 'one two'],
+    ['\t\t\t', 24, '1\t2'], [' '.repeat(31), 31, 'SENTINEL'],
+    ['\t', 8, '- 0 SENTINEL'], [' '.repeat(300), 'overflow', 'one two'],
+  ]) {
+    const input = twoFaults.replace('\t\t\t  one two', prefix + row);
+    for (const [from, to, reason] of [
+      ['HOME =>', 'HOME =', 'environment-row'],
+      ['- 0 example.worker', 'broken record', 'service-row'],
+      ['service count = 1', 'service count = 2', 'service-count-mismatch'],
+      ['\ttail = {', '\ttail = {\n\t\tHOME => hidden', 'nested-row'],
+      ['\tservices = {', '\thandle = 1\n\tservices = {', 'top-level-field'],
+      ['\tservices = {', '\ttail = {}\n\tservices = {', 'top-level-block'],
+    ]) {
+      const evidence = structureOf(input.replace(from, to), column);
+      assert.equal(evidence.scan, 'complete');
+      assert.equal(evidence.failures[0], reason);
+      assert.equal(evidence.remainder, 'invalid');
+    }
+  }
+});
+
+test('nearby faults need no matching sibling and overlapping grammars stay unresolved', () => {
+  const near = twoFaults.replace('\ttype = system\n\thandle = 0\n\tgroup = {\n\t}\n\n', '')
+    .replace('\t\tthree four\n', '');
+  const evidence = structureOf(near.replace('one two', '12\t34'));
+  assert.equal(evidence.record.family, 'numeric');
+  assert.equal(evidence.sibling, null);
+  assert.deepEqual(evidence.failures, ['type-field', 'handle-field']);
+  for (const row of ['1 system', '1 - SENTINEL']) {
+    const input = twoFaults.replace('items', 'ports').replace('one two', row)
+      .replace('\t\tthree four', '\t\t\t  ' + row);
+    const result = structureOf(input);
+    assert.equal(result.record.format, 'ambiguous');
+    assert.equal(result.record.family, 'unknown');
+    assert.equal(result.sibling.paired, false);
+    assert.equal(result.remainder, 'invalid');
+  }
+});
+
+test("an unresolved replay preserves later faults and skips caller callbacks", () => {
+  const input = twoFaults.replace("one two", "SENTINEL =")
+    .replace("\ttype = system", "\tdefault environment = {\n\t\tHOME => /fixture\n\t}\n\ttype = system")
+    .replace("service count = 1", "service count = 2");
+  const result = structureOf(input);
+  assert.equal(result.scan, "unresolved");
+  assert.deepEqual(result.failures, ["service-count-mismatch"]);
 });
