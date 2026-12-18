@@ -390,7 +390,63 @@ function rejectedRowKind(value, environment) {
   return 'other-assignment';
 }
 
+const domainField = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/;
+const domainBlock = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/;
+
+// Look beyond the first error for structural collisions, even when the
+// corrected row itself would fail. Ignore names inside subsequent blocks.
+function assignmentEvidence(lines, index, value, indent, anchored, fields, sections, environment) {
+  const key = value.slice(0, value.indexOf('=')).trimEnd();
+  let role = 'optional';
+  if (!domainField.test(value)) role = 'invalid';
+  else if (/environment/i.test(key) || key === 'services') role = 'reserved';
+  else if (key === 'type') role = 'required-type';
+  else if (key === 'service count') role = 'required-count';
+
+  let duplicate = fields.has(key);
+  let blockConflict = sections.has(key);
+  let depth = 0;
+  let table = false;
+  for (let i = index + 1; i < lines.length; i++) {
+    const row = lines[i].trim();
+    if (row === '}') {
+      if (!depth) break;
+      depth--;
+      continue;
+    }
+    // Table contents are opaque even when a value ends in an opening delimiter.
+    if (depth && table) continue;
+    const block = domainBlock.exec(row);
+    if (block) {
+      if (!depth) {
+        const name = block[1].trim();
+        if (name === key) blockConflict = true;
+        table = name === 'services' || environment.test(name);
+      }
+      if (!block[2]) depth++;
+    } else if (!depth && domainField.exec(row)?.[1] === key) {
+      duplicate = true;
+    }
+  }
+  const pattern = indent === '\t\t' ? 'tabs' : indent === '\t \t' ? 'mixed-tab-stop'
+    : indent === ' '.repeat(16) ? 'spaces' : 'other';
+  return { role, duplicate, blockConflict, pattern, alignment: 'next-level',
+    widthSource: anchored ? 'services-opener' : 'minimum-indent' };
+}
+
 export function readLaunchdDomain(output, scope, homeMatches) {
+  const probe = {};
+  const reading = parseLaunchdDomain(output, scope, homeMatches, probe);
+  if (probe.evidence) {
+    // Only the column changes. Never forward caller callbacks or probe findings.
+    const replay = parseLaunchdDomain(output, scope, () => true, null, probe.index);
+    reading.assignment = { ...probe.evidence, corrected: replay.reason ?? 'valid' };
+    if (replay.reason === 'invalid-child-indent') reading.assignment.nextRowKind = replay.rowKind;
+  }
+  return reading;
+}
+
+function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = -1) {
   const lines = output.split('\n');
   const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false, reason: null };
   let stage = 'header';
@@ -418,12 +474,12 @@ export function readLaunchdDomain(output, scope, homeMatches) {
       }
     }
     const width = Number.isFinite(serviceColumn) ? serviceColumn : firstColumn;
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue;
       stage = 'missing-indent';
       const [, indent, value] = /^([ \t]+)(\S.*)$/.exec(line.trimEnd()) ?? [];
       assert(indent);
-      const column = launchdIndentColumn(indent);
+      const column = index === correctedIndex ? width : launchdIndentColumn(indent);
       if (value === '}') {
         stage = 'invalid-close-indent';
         assert(stack.length > 0 && column === width * stack.length);
@@ -439,6 +495,12 @@ export function readLaunchdDomain(output, scope, homeMatches) {
         reading.expectedChildColumn = childColumn;
         reading.observedColumn = column;
         reading.rowKind = rejectedRowKind(value, environment);
+        if (probe && scope === 'system' && !stack.length && childColumn === 8 &&
+            column === 16 && reading.rowKind === 'other-assignment') {
+          probe.index = index;
+          probe.evidence = assignmentEvidence(lines, index, value, indent,
+            Number.isFinite(serviceColumn), fields, sections, environment);
+        }
       }
       assert(validChildIndent);
       if (environment.test(stack.at(-1) ?? '')) {
@@ -459,7 +521,7 @@ export function readLaunchdDomain(output, scope, homeMatches) {
         reading.services++;
         continue;
       }
-      const opening = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/.exec(value);
+      const opening = domainBlock.exec(value);
       if (opening) {
         stage = 'invalid-block-indent';
         assert(column === childColumn);
@@ -475,7 +537,7 @@ export function readLaunchdDomain(output, scope, homeMatches) {
         if (!opening[2]) stack.push(key);
       } else if (stack.length === 0) {
         stage = 'top-level-field';
-        const row = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/.exec(value);
+        const row = domainField.exec(value);
         assert(row && !row[2].startsWith('>') && !/environment/i.test(row[1]) &&
           !fields.has(row[1]) && !sections.has(row[1]));
         fields.set(row[1], row[2]);

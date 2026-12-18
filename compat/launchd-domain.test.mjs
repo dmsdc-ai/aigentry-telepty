@@ -88,7 +88,7 @@ test('rejects partial, ambiguous, or unrecognized structure with fixed reasons',
     assert.equal(result.parsed, false);
     assert.equal(result.reason, reason);
     if (reason !== 'invalid-child-indent') {
-      for (const key of ['stackDepth', 'expectedChildColumn', 'observedColumn', 'rowKind']) {
+      for (const key of ['stackDepth', 'expectedChildColumn', 'observedColumn', 'rowKind', 'assignment']) {
         assert.equal(Object.hasOwn(result, key), false);
       }
     }
@@ -128,6 +128,15 @@ test('classifies rejected rows with fixed labels and no input text', () => {
           reason: 'invalid-child-indent', stackDepth, expectedChildColumn,
           observedColumn, rowKind, registrationPresent: false,
         };
+        if (scope === 'system' && observedColumn === 16 && rowKind === 'other-assignment') {
+          const reserved = row.startsWith('services');
+          expected.assignment = {
+            role: reserved ? 'reserved' : 'optional', duplicate: false, blockConflict: reserved,
+            pattern: 'mixed-tab-stop',
+            alignment: 'next-level',
+            widthSource: 'services-opener', corrected: reserved ? 'top-level-block' : 'type-field',
+          };
+        }
         assert.deepEqual(Reflect.ownKeys(result), Reflect.ownKeys(expected));
         assert.deepEqual(result, expected);
         assert.equal(JSON.stringify(result), JSON.stringify(expected));
@@ -173,4 +182,142 @@ test('retains fixed registration and environment findings', () => {
   assert.equal(result.registrationPresent, true);
   assert.equal(Object.hasOwn(result, 'rowKind'), false);
   assert.deepEqual(result.matchingKinds, ['bind', 'home', 'loader', 'telepty']);
+});
+
+test('distinguishes ten scalar collisions across three column-16 prefixes without accepting them', () => {
+  const required = ['type = system', 'handle = 0', 'service count = 0', 'services = {}', 'environment = {}'];
+  for (const [row, replaces, role, corrected, duplicate = false, blockConflict = false] of [
+    [required[0], 0, 'required-type', 'valid'],
+    [required[2], 2, 'required-count', 'valid'],
+    ['state = active', -1, 'optional', 'valid'],
+    ['bad_key = x', -1, 'invalid', 'top-level-field'],
+    ['environment = x', -1, 'reserved', 'top-level-field', false, true],
+    ['type = gui', 0, 'required-type', 'type-field'],
+    ['service count = x', 2, 'required-count', 'service-count-field'],
+    ['service count = 1', 2, 'required-count', 'service-count-mismatch'],
+    [required[0], -1, 'required-type', 'top-level-field', true],
+    ['services = x', -1, 'reserved', 'top-level-block', false, true],
+  ]) {
+    const rest = required.filter((_, index) => index !== replaces).map(line => '\t' + line);
+    const fixture = indent => ['system = {', indent + row, ...rest, '}'].join('\n');
+    for (const column of [8, 15]) {
+      const control = read(fixture(' '.repeat(column)));
+      assert.equal(control.parsed, corrected === 'valid');
+      assert.equal(control.reason, corrected === 'valid' ? null : corrected);
+      assert.equal(Object.hasOwn(control, 'assignment'), false);
+    }
+    for (const [indent, pattern] of [
+      ['\t\t', 'tabs'], ['\t \t', 'mixed-tab-stop'], [' '.repeat(16), 'spaces'],
+    ]) {
+      assert.deepEqual(read(fixture(indent)), {
+        blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false,
+        reason: 'invalid-child-indent', stackDepth: 0, expectedChildColumn: 8,
+        observedColumn: 16, rowKind: 'other-assignment', registrationPresent: false,
+        assignment: { role, duplicate, blockConflict, pattern, alignment: 'next-level',
+          widthSource: 'services-opener', corrected },
+      });
+    }
+  }
+});
+
+test('isolates replay callbacks, findings and subsequent malformed rows', () => {
+  const prefix = ['system = {', '\ttype = system', '\thandle = 0', '\tservice count = 1',
+    '\tenvironment = {', '\t\tHOME => /SENTINEL/before', '\t}',
+    '\t\t secret label = SENTINEL', '\tservices = {', '\t\t- - sentinel.worker', '\t}',
+    '\tdefault environment = {', '\t\tHOME => /SENTINEL/after', '\t\tPORT => SENTINEL', '\t}'];
+  for (const [tail, corrected, extra] of [
+    [[], 'valid', {}],
+    [['\tSENTINEL = {', '\t\tsecret label = SENTINEL', '\t}'], 'valid', {}],
+    [['\t\tSENTINEL_KEY = /SENTINEL'], 'invalid-child-indent', { nextRowKind: 'other-assignment' }],
+    [['\tSENTINEL = {', '\tSENTINEL => hidden'], 'invalid-child-indent', { nextRowKind: 'environment-mapping' }],
+    [['\tSENTINEL => hidden'], 'top-level-field', {}],
+  ]) {
+    for (const observedColumn of [16, 17]) {
+      let calls = 0;
+      const output = [...prefix, ...tail, '}'].join('\n');
+      const fixture = observedColumn === 17 ? output : output.replace('\t\t secret', '\t\tsecret');
+      const result = readLaunchdDomain(fixture, 'system', () => {
+        calls++;
+        return false;
+      });
+      assert.equal(calls, 1);
+      assert.doesNotMatch(JSON.stringify(result), /SENTINEL|sentinel|secret|hidden|worker|HOME|PORT/);
+      const expected = {
+        blocks: 1, variables: 1, services: 0, matchingKinds: ['home'], parsed: false,
+        reason: 'invalid-child-indent', stackDepth: 0, expectedChildColumn: 8,
+        observedColumn, rowKind: 'other-assignment', registrationPresent: false,
+      };
+      if (observedColumn === 16) {
+        expected.assignment = { role: 'optional', duplicate: false, blockConflict: false,
+          pattern: 'tabs', alignment: 'next-level', widthSource: 'services-opener',
+          corrected, ...extra };
+      }
+      assert.deepEqual(result, expected);
+      assert.equal(JSON.stringify(result), JSON.stringify(expected));
+    }
+  }
+});
+
+test('reports earlier collisions and fallback width without exposing names', () => {
+  for (const prior of ['x', '{}']) {
+    const result = read('system = {\n\tprivate key = ' + prior + '\n                private key = SENTINEL\n}');
+    assert.deepEqual(result.assignment, {
+      role: 'optional', duplicate: prior === 'x', blockConflict: prior === '{}',
+      pattern: 'spaces', alignment: 'next-level', widthSource: 'minimum-indent',
+      corrected: 'top-level-field',
+    });
+    assert.doesNotMatch(JSON.stringify(result), /private|SENTINEL/);
+  }
+});
+
+test('keeps the original serialized refusal for other widths and columns', () => {
+  for (const [expectedChildColumn, observedColumn] of [[2, 6], [4, 16], [8, 17], [8, 24], [16, 8]]) {
+    for (const anchor of ['services = {}', 'private key = x', 'private key = {}']) {
+      if (observedColumn < expectedChildColumn && anchor !== 'services = {}') continue;
+      const output = ['system = {', ' '.repeat(expectedChildColumn) + anchor,
+        ' '.repeat(observedColumn) + 'private key = SENTINEL', '}'].join('\n');
+      assert.equal(JSON.stringify(read(output)), JSON.stringify({
+        blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false,
+        reason: 'invalid-child-indent', stackDepth: 0, expectedChildColumn, observedColumn,
+        rowKind: 'other-assignment', registrationPresent: false,
+      }));
+    }
+  }
+});
+
+test('labels every other column-16 mixture as other', () => {
+  for (const indent of ['\t  \t', ' \t\t', '\t        ', '        \t']) {
+    const result = read(valid.replace('\thandle', indent + 'state = SENTINEL\n\thandle'));
+    assert.equal(result.parsed, false);
+    assert.deepEqual(result.assignment, {
+      role: 'optional', duplicate: false, blockConflict: false, pattern: 'other',
+      alignment: 'next-level', widthSource: 'services-opener', corrected: 'valid',
+    });
+  }
+});
+
+test('tracks root collisions past service and environment data and nested sections', () => {
+  const body = valid.replace('example.synthetic.worker', 'SENTINEL = {')
+    .replace('/fixture/bin', 'SENTINEL = {')
+    .replace('\tdefault environment = {}', [
+      '\tresources = {', '\t\tgroup = {', '\t\t\tstate = inner', '\t\t}', '\t}',
+      '\tdefault environment = {}',
+    ].join('\n'));
+  assert.equal(read(body).parsed, true);
+  for (const [tail, duplicate, blockConflict, corrected] of [
+    ['', false, false, 'valid'],
+    ['\tstate = later\n', true, false, 'top-level-field'],
+    ['\tstate = {}\n', false, true, 'top-level-block'],
+  ]) {
+    const output = body.replace('\thandle', '\t\tstate = SENTINEL\n\thandle')
+      .replace(/\n}$/, '\n' + tail + '}');
+    const result = read(output);
+    assert.equal(result.parsed, false);
+    assert.equal(result.reason, 'invalid-child-indent');
+    assert.doesNotMatch(JSON.stringify(result), /SENTINEL|state|inner|later/);
+    assert.deepEqual(result.assignment, {
+      role: 'optional', duplicate, blockConflict, pattern: 'tabs',
+      alignment: 'next-level', widthSource: 'services-opener', corrected,
+    });
+  }
 });
