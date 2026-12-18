@@ -477,6 +477,148 @@ function traceRow(line, parent) {
   return { syntax, whitespace };
 }
 
+// Shape hypotheses only. A value shape alone never establishes a field grammar.
+function scalarShape(key, value) {
+  let shape = 'unknown';
+  if (/^\d{1,20}$/.test(value)) shape = 'decimal';
+  else if (/^0x[\da-fA-F]{1,16}$/.test(value)) shape = 'hex';
+  else if (/^\d{1,12}\.\d{1,9}$/.test(value)) shape = 'fraction';
+  else if (/^\d{1,12}(?:\.\d{1,9})? ?(?:ns|us|ms|s|sec|seconds|minutes|hours)$/.test(value)) shape = 'duration';
+  else if (/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z| ?[+-]\d\d:?\d\d)?$/.test(value)) shape = 'timestamp';
+  else if (/^\d+:\d\d:\d\d(?:\.\d+)?$/.test(value)) shape = 'clock';
+  else if (/^(?:\d+ \(0x[\da-fA-F]+\)|0x[\da-fA-F]+ \(\d+\)|\d+:\d+|<[\w.-]+>|\[\d+\])$/.test(value)) shape = 'structured';
+
+  let family = 'unknown';
+  if (/^(?:uid|asid|creator pid|security session id)$/.test(key) && /^\d{1,10}$/.test(value)) family = 'numeric';
+  if (/^(?:active count|request count|port count|endpoint count|service loads)$/.test(key) &&
+      /^\d{1,10}$/.test(value)) family = 'counter';
+  if (/^(?:execution time|idle time|last exit time|time since boot)$/.test(key) &&
+      /^\d{1,12}(?:\.\d{1,6})?(?: (?:ns|us|ms|s))?$/.test(value)) family = 'timing';
+  return { shape, family };
+}
+
+function recordShape(table, row) {
+  const columns = row.split(/[ \t]+/, 6);
+  const flags = columns.slice(1, -1).some(token => /^[A-Z-]{1,12}$/.test(token)) ? 'letters'
+    : columns.some(token => /^\[[A-Za-z+-]+\]$/.test(token)) ? 'bracketed' : 'none';
+  let format = 'unknown';
+  if (/^(?:\d+[ \t]+)?(?:system|(?:gui|user|pid|session)\/\d+)$/.test(row)) format = 'domain';
+  else if (/^(?:0x[\da-fA-F]+|\d+)[ \t]+(?:[A-Z-]+[ \t]+)?[a-zA-Z][\w.-]*$/.test(row)) format = 'endpoint';
+  else if (/^\d+[ \t]+0x[\da-fA-F]+[ \t]+<[\w.-]+>$/.test(row)) format = 'object';
+  else if (/^0x[\da-fA-F]+[ \t]+0x[\da-fA-F]+$/.test(row)) format = 'hex';
+  else if (/^\d+[ \t]+-?\d+(?:[ \t]+\d+)?$/.test(row)) format = 'numeric';
+  else if (/^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+[a-zA-Z][\w.-]*$/.test(row)) format = 'service';
+  const family = format === 'domain' && !/^(?:subdomains|domains)$/.test(table) ||
+    format === 'endpoint' && !/^(?:ports|endpoints)$/.test(table) || format === 'service'
+    ? 'unknown' : format;
+  const lead = /^0x[\da-fA-F]+$/.test(columns[0]) ? 'hex' : /^\d+$/.test(columns[0]) ? 'decimal'
+    : columns[0] === '-' ? 'dash' : 'other';
+  return { format, family, lead, flags, columns: columns.length > 5 ? 'many' : columns.length };
+}
+
+// Recover by lexical nesting after column errors. Later faults may cascade.
+// The parser already checked the envelope and anchored width at eight.
+// No names, token offsets, environment findings or corrected input escape.
+function refusalStructure(lines, first, second) {
+  if (lines.length > 32768) return { scan: 'limited' };
+  let budget = 2 ** 20;
+  for (const line of lines) {
+    budget -= line.length + 1;
+    if (budget < 0 || line.length > 4096 || /[^\t -~]/.test(line)) return { scan: 'limited' };
+  }
+  const environment = /^(?:(?:inherited|default) )?environment$/;
+  const stack = [], fields = new Map(), sections = new Set(), failures = new Set();
+  let services = 0, security = false, scalar, record, sibling, unknown = 0, extraIndent = 0;
+  for (const [index, line] of lines.entries()) {
+    const row = line.trim();
+    const afterSecurity = security;
+    security = false;
+    if (!row) continue;
+    const prefix = /^[ \t]*/.exec(line)[0];
+    const col = launchdIndentColumn(prefix);
+    const depth = stack.length, parent = stack.at(-1);
+    if (!prefix) failures.add('missing-indent');
+    if (row === '}') {
+      if (!depth || col !== 8 * depth) failures.add('invalid-close-indent');
+      else security = depth === 1 && parent === 'security context';
+      stack.pop();
+      continue;
+    }
+    const expected = 8 * (depth + 1);
+    const service = depth === 1 && parent === 'services';
+    if (index !== first && index !== second && (col < expected || (!service && col >= expected + 8))) {
+      extraIndent = Math.min(31, extraIndent + 1);
+      failures.add('invalid-child-indent');
+    }
+    if (environment.test(parent)) {
+      if (!domainEnvironmentMapping.test(row)) failures.add('environment-row');
+      continue;
+    }
+    if (service) {
+      if (domainServiceRow.test(row)) services++;
+      else failures.add('service-row');
+      continue;
+    }
+    const opening = domainBlock.exec(row);
+    if (opening) {
+      const key = opening[1].trim();
+      if (col !== expected) failures.add('invalid-block-indent');
+      if (!depth) {
+        if (sections.has(key) || fields.has(key) || (/environment/i.test(key) && !environment.test(key))) {
+          failures.add('top-level-block');
+        }
+        sections.add(key);
+      } else if (/environment/i.test(key) || /^(?:type|handle|service count|services)$/i.test(key)) {
+        failures.add('nested-block');
+      }
+      if (!opening[2]) stack.push(key);
+      if (stack.length > 32) return { scan: 'limited' };
+    } else if (!depth) {
+      const field = domainField.exec(row);
+      if (!field || field[2].startsWith('>') || /environment/i.test(field[1]) ||
+          fields.has(field[1]) || sections.has(field[1])) failures.add('top-level-field');
+      else fields.set(field[1], field[2]);
+      if (index === first && field) scalar = { ...scalarShape(field[1], field[2]), afterSecurity };
+    } else {
+      if (/^[^=]*environment[^=]*=|^[^=]*=>|^(?:type|handle|service count|services)[ \t]*=/i.test(row)) {
+        failures.add('nested-row');
+      }
+      if (row.includes('=')) continue;
+      const shape = recordShape(parent, row);
+      if (shape.family === 'unknown') unknown = Math.min(31, unknown + 1);
+      if (index !== second && index !== second + 1) continue;
+      const starts = Array.from(line.matchAll(/\S+/g)).slice(0, 6).map(m => launchdIndentColumn(line.slice(0, m.index)));
+      const padding = /^\t\t +$/.test(prefix) ? 'spaces' : /^\t\t\t+ *$/.test(prefix) ? 'tab-stop' : 'mixed';
+      const sample = { ...shape, padding, starts };
+      if (index === second) record = { ...sample,
+        table: parent === 'domains' ? 'domains' : parent === 'subdomains' ? 'subdomains'
+          : parent === 'ports' ? 'ports' : parent === 'endpoints' ? 'endpoints' : 'other' };
+      else sibling = sample;
+    }
+  }
+  if (stack.length) failures.add('unclosed-block');
+  if (fields.get('type') !== 'system') failures.add('type-field');
+  if (!/^\d+$/.test(fields.get('handle') ?? '')) failures.add('handle-field');
+  const count = fields.get('service count') ?? '';
+  if (!/^\d+$/.test(count)) failures.add('service-count-field');
+  else if (Number(count) !== services) failures.add('service-count-mismatch');
+  if (!sections.has('services')) failures.add('services-block-missing');
+  if (![...sections].some(key => environment.test(key))) failures.add('environment-block-missing');
+  if (!scalar || !record) return { scan: 'unresolved' };
+  const { starts, ...focus } = record;
+  const aligned = focus.columns !== 'many' && sibling?.starts.length === starts.length && starts.every((n, i) => n === sibling.starts[i]);
+  const paired = aligned && focus.family !== 'unknown' && focus.family === sibling.family &&
+    focus.lead === sibling.lead && focus.flags === sibling.flags && focus.padding === sibling.padding;
+  // Only discount the immediately adjacent sibling's extra column when
+  // testing the paired layout. Keep the strict fault in the evidence.
+  const pairOnly = paired && extraIndent === 1 && failures.size === 1 && failures.has('invalid-child-indent');
+  const remainder = failures.size === 0 ? 'clear' : pairOnly ? 'paired-indent-only' : 'invalid';
+  return { scan: 'complete', remainder, scalar, record: focus, sibling: sibling ? {
+    family: sibling.family, columns: sibling.columns, padding: sibling.padding,
+    column: sibling.starts[0] > 256 ? 'overflow' : sibling.starts[0], aligned, paired,
+  } : null, unknown, extraIndent, failures: [...failures] };
+}
+
 function assignmentTrace(first, replay, { lines, index, parent }) {
   // Track standalone formatting delimiters. A budget limit or ambiguous boundary ends
   // inference, leaving the actual parser's two observations authoritative.
@@ -553,7 +695,14 @@ export function readLaunchdDomain(output, scope, homeMatches) {
       if (replay.rowKind === 'unknown' && role === 'optional' && pattern === 'tabs' &&
           widthSource === 'services-opener' && !duplicate && !blockConflict && position.index > probe.index) {
         try {
-          reading.assignment.trace = assignmentTrace(probe.index, replay, position);
+          const trace = assignmentTrace(probe.index, replay, position);
+          reading.assignment.trace = trace;
+          const second = trace.second;
+          if (trace.distance === 'distant' && trace.first.syntax === 'scalar' &&
+              second.parent === 'map' && second.depth === 1 && second.expected === 16 &&
+              second.observed === 26 && second.whitespace === 'mixed' && second.syntax === 'no-separator') {
+            trace.structure = refusalStructure(position.lines, probe.index, position.index);
+          }
         } catch {
           // Preserve the refusal without exposing a diagnostic error.
         }

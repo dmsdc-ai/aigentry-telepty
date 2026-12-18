@@ -449,3 +449,90 @@ test('limits formatting evidence and excludes off-pattern controls', () => {
   assert.equal(trace(['\t}']).balance, 'unmatched-close');
   assert.equal(trace(['x'.repeat(4097)]).balance, 'limited');
 });
+
+const twoFaults = [
+  'system = {', '\tmeta = {', '\t\ta = 1', '\t\tb = 2', '\t}',
+  '\t\tstate = ready', '\ttype = system', '\thandle = 0', '\tgroup = {', '\t}', '',
+  '\titems = {', '\t\t\t  one two', '\t\tthree four', '\t}', '\ttail = {', '\t}',
+  '\tservices = {', '\t\t- 0 example.worker', '\t}', '\tservice count = 1',
+  '\tenvironment = {', '\t\tHOME => /fixture', '\t}', '}',
+].join('\n');
+
+function structureOf(input) {
+  let calls = 0;
+  const result = readLaunchdDomain(input, 'system', () => { calls++; return false; });
+  assert.equal(calls, 0);
+  assert.equal(result.parsed, false);
+  assert.equal(result.reason, 'invalid-child-indent');
+  assert.equal(result.observedColumn, 16);
+  assert.equal(result.assignment.trace.second.observed, 26);
+  const evidence = result.assignment.trace.structure;
+  assert.ok(JSON.stringify(evidence).length < 1000);
+  assert.doesNotMatch(JSON.stringify(evidence), /HOME|fixture|SENTINEL|worker|ready|items/);
+  return evidence;
+}
+
+test('two column faults cannot mask later structural failures', () => {
+  for (const [from, to, reason] of [
+    ['HOME =>', 'HOME =', 'environment-row'],
+    ['- 0 example.worker', 'broken record', 'service-row'],
+    ['service count = 1', 'service count = 2', 'service-count-mismatch'],
+    ['\ttail = {', '\ttail = {\n\t\tHOME => hidden', 'nested-row'],
+    ['\tservices = {', '\thandle = 1\n\tservices = {', 'top-level-field'],
+    ['\tservices = {', '\ttail = {}\n\tservices = {', 'top-level-block'],
+    ['four\n\t}', 'four\n\t\t}', 'invalid-close-indent'],
+    ['\t}\n}', '}','unclosed-block'],
+  ]) {
+    const evidence = structureOf(twoFaults.replace(from, to));
+    assert.equal(evidence.failures[0], reason);
+    assert.equal(evidence.remainder, 'invalid');
+  }
+  const combined = twoFaults.replace('HOME =>', 'HOME =').replace('- 0 example.worker', 'broken record');
+  assert.deepEqual(structureOf(combined).failures, ['service-row', 'environment-row', 'service-count-mismatch']);
+  assert.deepEqual(structureOf(twoFaults.replace('/fixture', 'x'.repeat(4097))), { scan: 'limited' });
+});
+
+test('shape, key grammar and security adjacency are independent', () => {
+  for (const [field, shape, family] of [
+    ['uid = 42', 'decimal', 'numeric'], ['active count = 1', 'decimal', 'counter'],
+    ['idle time = 1.25 ms', 'duration', 'timing'], ['unknown count = 4', 'decimal', 'unknown'],
+    ['state = 0xabc', 'hex', 'unknown'], ['state = 42 (0x2a)', 'structured', 'unknown'],
+    ['state = 2026-01-02T03:04:05Z', 'timestamp', 'unknown'],
+    ['idle time = 1.25 bananas', 'unknown', 'unknown'],
+  ]) {
+    const input = twoFaults.replace('state = ready', field);
+    assert.deepEqual(structureOf(input).scalar, { shape, family, afterSecurity: false });
+    assert.equal(structureOf(input.replace('meta', 'security context')).scalar.afterSecurity, true);
+  }
+});
+
+test('aligned prose remains unresolved and record geometry needs matching grammar', () => {
+  for (const text of ['one two', 'arbitrary nested text', 'HOME value']) {
+    const evidence = structureOf(twoFaults.replace('one two', text));
+    assert.equal(evidence.record.family, 'unknown');
+    assert.equal(evidence.unknown, 2);
+    assert.equal(evidence.sibling.column, 16);
+    assert.equal(evidence.remainder, 'clear');
+  }
+  for (const [table, a, b, family] of [
+    ['subdomains', '1 gui/2', '2 user/3', 'domain'],
+    ['ports', '0xa R a.b', '0xb R b.c', 'endpoint'],
+    ['items', '12 34', '56 78', 'numeric'],
+    ['items', '0xa 0xb', '0xc 0xd', 'hex'],
+    ['items', '1 0xa <x>', '2 0xb <y>', 'object'],
+    ['items', '1 gui/2', '2 user/3', 'unknown'],
+    ['items', 'one two', 'red fox', 'unknown'],
+  ]) {
+    const input = twoFaults.replace('items', table).replace('one two', a).replace('\t\tthree four', '\t\t\t  ' + b);
+    const evidence = structureOf(input);
+    assert.equal(evidence.record.family, family);
+    assert.equal(evidence.record.padding, 'tab-stop');
+    assert.equal(evidence.sibling.aligned, true);
+    assert.equal(evidence.sibling.paired, family !== 'unknown');
+    assert.equal(evidence.remainder, family === 'unknown' ? 'invalid' : 'paired-indent-only');
+    assert.equal(structureOf(input.replace('HOME =>', 'HOME =')).remainder, 'invalid');
+    if (table === 'ports') assert.equal(evidence.record.flags, 'letters');
+    const spaces = input.replaceAll('\t\t\t  ', '\t\t          ');
+    assert.equal(structureOf(spaces).record.padding, 'spaces');
+  }
+});
