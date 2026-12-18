@@ -445,12 +445,13 @@ entry['telepty_fallback']()
 
   function devkit(help, sessionList, denied, launches, port, diagnoseFailure = false) {
     const file = 'skills/telepty-deliberate/scripts/telepty_deliberation_helper.py';
+    const mark = diagnoseFailure && process.platform === 'win32' ? '# compat-stage\n' : '';
     return python(consumerSource(file, 'aigentry-devkit'), String.raw`
 import ast, contextlib, io, json, os, re, sys, tempfile, textwrap, urllib.error, urllib.request
 from types import SimpleNamespace
 
-entry = json.load(sys.stdin)
-tree = ast.parse(entry['source'])
+${mark}entry = json.load(sys.stdin)
+${mark}tree = ast.parse(entry['source'])
 names = set('detect_features kickoff_deliberate kickoff_fallback load_sessions load_sessions_from_api '
             'load_sessions_from_cli strip_ansi derive_project normalize_participants build_prompt render_session_map'.split())
 tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -477,8 +478,8 @@ scope = dict(globals(), run_command=replay, DEFAULT_API=base)
 urllib.request.urlopen = urlopen
 os.environ['TELEPTY_SESSION_ID'] = 'orchestrator'
 exec(compile(tree, 'deliberation-helper', 'exec'), scope)
-features = scope['detect_features']()
-if entry['launches'] is None:
+${mark}features = scope['detect_features']()
+${mark}if entry['launches'] is None:
     print(json.dumps(dict(features=features)))
     raise SystemExit(0)
 results = {}
@@ -495,8 +496,8 @@ for verb in ('deliberate', 'multicast'):
         except SystemExit as failure:
             rc = failure.code
     results[verb] = dict(stdout=out.getvalue(), stderr=err.getvalue(), rc=rc)
-print(json.dumps(dict(features=features, launches=calls, results=results)))
-`, { help: Object.fromEntries(Object.entries(help).map(([key, result]) => [key, runnerResult(result)])),
+${mark}print(json.dumps(dict(features=features, launches=calls, results=results)))
+${mark}`, { help: Object.fromEntries(Object.entries(help).map(([key, result]) => [key, runnerResult(result)])),
       listing: sessionList ? runnerResult(sessionList) : null, denied: denied.status, port,
       launches: launches && Object.fromEntries(Object.entries(launches).map(([key, spec]) =>
         [key, { ...spec, result: runnerResult(spec.result) }])) }, diagnoseFailure);

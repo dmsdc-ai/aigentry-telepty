@@ -37,6 +37,78 @@ except (OSError, KeyError):
     pass
 `;
 
+// Reserve the first word's high nibble for runtime qualification. This
+// keeps seven 8-byte writes. A matching source does not prove calibration.
+const qpcTag = 10n << 60n;
+const timedEntry = `
+_compat_file = None
+try:
+    _compat_file = open(__import__('os').environ.pop('COMPAT_PYTHON_ENTRY'), 'xb', buffering=0)
+    import sys as _compat_sys, time as _compat_time
+    _compat_info = _compat_time.get_clock_info('perf_counter')
+    if (_compat_sys.platform == 'win32' and _compat_sys.implementation.name == 'cpython'
+            and _compat_sys.version_info >= (3, 10)
+            and _compat_info.implementation == 'QueryPerformanceCounter()'
+            and _compat_info.monotonic and not _compat_info.adjustable):
+        _compat_clock = _compat_time.perf_counter_ns
+        _compat_tick = _compat_clock()
+        if 0 <= _compat_tick < (1 << 60):
+            if _compat_file.write((_compat_tick | (10 << 60)).to_bytes(8, 'little')) != 8:
+                _compat_file = None
+        else:
+            _compat_file = None
+    else:
+        _compat_file = None
+except Exception:
+    _compat_file = None
+
+def _compat_mark():
+    global _compat_file
+    if _compat_file is not None:
+        try:
+            if _compat_file.write(_compat_clock().to_bytes(8, 'little')) != 8:
+                _compat_file = None
+        except Exception:
+            _compat_file = None
+`;
+
+const phases = ['startup', 'imports', 'stdin', 'prepare', 'features', 'launches', 'output', 'exit'];
+const milliseconds = delta => Math.min(60000, Math.round(Number(delta) / 1e6));
+
+export function replayTiming(bytes, start, end, budgetMs, outcome) {
+  const stages = Object.fromEntries(phases.map(name => [name, null]));
+  let previous = start;
+  let count = 0;
+  for (; count < phases.length - 1 && bytes.length >= 8 * (count + 1); count++) {
+    let tick = bytes.readBigUInt64LE(count * 8);
+    if (count === 0) {
+      if ((tick >> 60n) !== (qpcTag >> 60n)) break;
+      tick ^= qpcTag;
+    }
+    if (tick < previous || tick > end) break;
+    stages[phases[count]] = milliseconds(tick - previous);
+    previous = tick;
+  }
+  const tailMs = milliseconds(end - previous);
+  const complete = count === phases.length - 1 && outcome === 'success';
+  if (complete) stages.exit = tailMs;
+  return { budgetMs, elapsedMs: milliseconds(end - start), outcome, stages,
+    clock: count ? 'qpc-unverified' : 'unavailable',
+    progress: complete ? 'done' : count ? phases[count] : 'unknown',
+    pendingMs: complete ? 0 : tailMs };
+}
+
+function readTiming(marker) {
+  if (!marker) return Buffer.alloc(0);
+  const bytes = Buffer.alloc(56);
+  const fd = fs.openSync(marker, 'r');
+  try {
+    return bytes.subarray(0, fs.readSync(fd, bytes));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function execPythonReplay(operation, executable, adapter, trailingArgs, options) {
   const flags = ['-I', '-B', '-c'];
   const scope = currentCase.getStore();
@@ -45,6 +117,7 @@ export function execPythonReplay(operation, executable, adapter, trailingArgs, o
   }
 
   const invocation = ++scope.pythonReplayInvocations;
+  const timed = process.platform === 'win32' && operation === 'CT-I2-37-python-replay';
   let marker;
   let source = adapter;
   let spawnOptions = options;
@@ -52,7 +125,8 @@ export function execPythonReplay(operation, executable, adapter, trailingArgs, o
     const markerName = '.compat-python-entry-' + randomUUID();
     const markerPath = path.join(options.cwd, markerName);
     spawnOptions = { ...options, env: { ...options.env, COMPAT_PYTHON_ENTRY: markerName } };
-    source = pythonReplayEntry + adapter;
+    source = timed ? timedEntry + adapter.replaceAll('# compat-stage', '_compat_mark()')
+      : pythonReplayEntry + adapter;
     marker = markerPath;
   } catch {
     // Run the original adapter if diagnostic setup fails.
@@ -61,12 +135,23 @@ export function execPythonReplay(operation, executable, adapter, trailingArgs, o
   }
 
   const args = [...flags, source, ...trailingArgs];
+  let outcome = 'success';
   const started = performance.now();
+  let start, end;
+  if (timed) {
+    try { start = process.hrtime.bigint(); } catch { /* keep the original replay */ }
+  }
   try {
     return execFileSync(executable, args, spawnOptions);
   } catch (error) {
     try {
       const elapsedMs = performance.now() - started;
+      if (timed) {
+        outcome = error?.code === 'ETIMEDOUT' ? 'timeout' : 'error';
+        try {
+          end = process.hrtime.bigint();
+        } catch { /* retain failure diagnostics */ }
+      }
       let replayEntryObserved = null;
       if (marker) {
         try {
@@ -81,6 +166,22 @@ export function execPythonReplay(operation, executable, adapter, trailingArgs, o
     }
     throw error;
   } finally {
+    if (timed) {
+      try {
+        let markerClockAvailable = true;
+        try { end ??= process.hrtime.bigint(); } catch { /* elapsed only */ }
+        if (!process.versions.uv || start === undefined || end === undefined || end < start) {
+          start = 0n;
+          end = BigInt(Math.round((performance.now() - started) * 1e6));
+          markerClockAvailable = false;
+        }
+        let bytes = Buffer.alloc(0);
+        try { if (markerClockAvailable) bytes = readTiming(marker); } catch { /* missing or inaccessible */ }
+        scope.pythonReplayTiming = replayTiming(bytes, start, end, options.timeout, outcome);
+      } catch {
+        // Timing must never override a result or prevent marker removal.
+      }
+    }
     if (marker) {
       try {
         fs.rmSync(marker, { force: true });
@@ -306,6 +407,7 @@ export async function runFixtureCase(action, { seconds, report, countAdditionalC
       childCountScope: countAdditionalChildren ? 'registered fixture resources and class-D processes' : 'registered fixture resources',
       requestFailures: scope.requests,
       ...(scope.platformPidBashFailure ? { platformPidBashFailure: scope.platformPidBashFailure } : {}),
+      ...(scope.pythonReplayTiming ? { pythonReplayTiming: scope.pythonReplayTiming } : {}),
       ...(scope.pythonReplayFailure ? { pythonReplayFailure: scope.pythonReplayFailure } : {}),
       ...(scope.bracketedAssertions ? { bracketedAssertions: scope.bracketedAssertions } : {}),
       ...(scope.clockMisses.length ? { clockMisses: scope.clockMisses } : {}),

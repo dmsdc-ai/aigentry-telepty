@@ -1,4 +1,7 @@
 name: Telepty 0.11.4 compatibility
+# One diagnostic push only. Restore this workflow from the pinned parent in the correction commit.
+run-name: >-
+  ${{ github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654' && 'Compatibility diagnostic only (G2 incomplete)' || '' }}
 on:
   workflow_dispatch:
   push:
@@ -9,6 +12,7 @@ permissions:
 
 jobs:
   baseline:
+    if: ${{ !(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -71,13 +75,14 @@ jobs:
           path: ${{ runner.temp }}/telepty-evidence
 
   cross:
+    # Never expand a rerun of this push into the full suite.
+    if: ${{ !(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') || github.run_attempt == '1' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 45 }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-        node: ['20', '26.13.0']
+      matrix: >-
+        ${{ fromJSON(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654' && '{"os":["windows-latest"],"node":["26.13.0"]}' || '{"os":["macos-latest","windows-latest"],"node":["20","26.13.0"]}') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         env:
@@ -150,7 +155,7 @@ jobs:
           path: ${{ runner.temp }}/telepty-evidence
 
   soak:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/compat/1324-g2-public-surface'
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/compat/1324-g2-public-surface') && !(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') }}
     name: Temporary soak (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     # Windows runs six repetitions at 14.5 min each, plus 15 min for setup and variance.
@@ -274,6 +279,7 @@ jobs:
           path: ${{ runner.temp }}/telepty-soak-results
 
   lifecycle:
+    if: ${{ !(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') }}
     runs-on: ubuntu-latest
     timeout-minutes: 110
     strategy:
@@ -353,7 +359,7 @@ jobs:
           path: ${{ runner.temp }}/lifecycle-evidence
 
   lifecycle-native:
-    if: github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface'
+    if: ${{ github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && (!(github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') || github.run_attempt == '1') }}
     permissions:
       contents: read
       id-token: write
@@ -362,11 +368,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        os: [macos-latest]
-        node: ['20', '26.13.0']
-        case: [CT-INS-06b, CT-INS-06e, CT-INS-07a, CT-INS-07d]
-        repetition: [1, 2]
+      # The job guard already restricts event, repository, ref and diagnostic attempt.
+      matrix: >-
+        ${{ fromJSON(github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654' && '{"os":["macos-latest"],"node":["26.13.0"],"case":["CT-INS-06b"],"repetition":[1]}' || '{"os":["macos-latest"],"node":["20","26.13.0"],"case":["CT-INS-06b","CT-INS-06e","CT-INS-07a","CT-INS-07d"],"repetition":[1,2]}') }}
     env:
       COMPAT_NATIVE_RUNNER: hosted-disposable
       COMPAT_NATIVE_CLASS_D: hosted-lifecycle-v1
@@ -386,6 +390,7 @@ jobs:
           COMPAT_JOB_KEY: ${{ github.job }}
         run: node compat/lifecycle-native.mjs --prepare
       - name: Run one native class-D case
+        if: ${{ !(github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') }}
         timeout-minutes: 6
         env:
           COMPAT_CHECK_RUN_ID: ${{ job.check_run_id }}
@@ -400,7 +405,7 @@ jobs:
           node compat/run.mjs "$input/subject.tgz" "$digest" "$input" "$evidence/run" - --class-d "$COMPAT_CASE"
           test -s "$evidence/run/results.jsonl"
       - name: Keep native class-D evidence
-        if: always()
+        if: ${{ always() && !(github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compat-native-d-${{ matrix.os }}-node-${{ matrix.node }}-${{ matrix.case }}-run-${{ matrix.repetition }}
@@ -409,7 +414,7 @@ jobs:
 
   lifecycle-native-compare:
     needs: lifecycle-native
-    if: always()
+    if: ${{ always() && !(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == '0fd6a8c4427f5120f5128546af7379669a1d1654') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

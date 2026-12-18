@@ -321,3 +321,131 @@ test('tracks root collisions past service and environment data and nested sectio
     });
   }
 });
+
+const padded = '\t\tprivate label = /SENTINEL';
+const envelope = rows => ['system = {', ...rows, '}'].join('\n');
+
+test('separates the four unknown replay shapes without changing the primary refusal', () => {
+  const first = { parent: 'root', role: 'optional', depth: 0, expected: 8, observed: 16,
+    whitespace: 'tabs', syntax: 'scalar', start: true, stop: false,
+    before: ['scalar', 'scalar', 'scalar'] };
+  for (const [parent, role, depth, expected, observed, syntax, rows] of [
+    ['root', 'field', 0, 8, 16, 'bare-token', ['\t\tSENTINEL']],
+    ['map', 'nested', 1, 16, 8, 'no-separator', ['\tSENTINEL = {', '\tSENTINEL text', '\t}']],
+    ['services', 'record', 1, 16, 8, 'service-record', ['\tservices = {', '\t- - SENTINEL', '\t}']],
+    ['environment', 'record', 1, 16, 24, 'environment-fragment',
+      ['\tenvironment = {', '\t\t\tSENTINEL', '\t}']],
+  ]) {
+    const body = ['\ttype = system', '\thandle = 0', '\tservice count = 0', padded, ...rows];
+    if (parent !== 'services') body.push('\tservices = {}');
+    body.push('\tlast = x', '\tend = x');
+    const result = read(envelope(body));
+    const { trace, ...assignment } = result.assignment;
+    assert.deepEqual({ ...result, assignment }, {
+      blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false,
+      reason: 'invalid-child-indent', stackDepth: 0, expectedChildColumn: 8,
+      observedColumn: 16, rowKind: 'other-assignment', registrationPresent: false,
+      assignment: { role: 'optional', duplicate: false, blockConflict: false, pattern: 'tabs',
+        alignment: 'next-level', widthSource: 'services-opener',
+        corrected: 'invalid-child-indent', nextRowKind: 'unknown' },
+    });
+    assert.deepEqual(trace.first, { ...first, after: depth ? [parent + '-open', syntax, 'close']
+      : [syntax, 'services-empty', 'scalar'] });
+    assert.deepEqual(trace.second, { parent, role, depth, expected, observed, syntax, whitespace: 'tabs',
+      before: depth ? ['scalar', 'scalar', parent + '-open'] : ['scalar', 'scalar', 'scalar'],
+      after: parent === 'root' ? ['services-empty', 'scalar', 'scalar']
+        : parent === 'services' ? ['close', 'scalar', 'scalar'] : ['close', 'services-empty', 'scalar'],
+      start: false, stop: parent === 'root' || parent === 'services' });
+    assert.equal(trace.distance, depth ? 'near' : 'adjacent');
+    assert.equal(trace.balance, 'balanced');
+    assert.doesNotMatch(JSON.stringify(result), /SENTINEL|private|label|last|text/);
+  }
+});
+
+test('distinguishes service records from fragments in both windows before alignment', () => {
+  const fixture = (row, aligned) => envelope([
+    (aligned ? '\t' : '\t\t') + 'extra = ok', '\tservices = {',
+    (aligned ? '\t\t' : '\t') + row, '\t}', '\ttype = system', '\thandle = 1',
+    '\tservice count = 1', '\tenvironment = {}',
+  ]);
+  let baseline;
+  for (const [row, syntax, reason] of [
+    ['1 - item', 'service-record', null],
+    ['fragment', 'service-fragment', 'service-row'],
+    ['-\t-2 SENTINEL with spaces', 'service-record', null],
+    ['1 -', 'service-fragment', 'service-row'],
+  ]) {
+    const result = read(fixture(row, false));
+    const { trace, ...assignment } = result.assignment;
+    const refusal = { ...result, assignment };
+    baseline ??= refusal;
+    assert.deepEqual(refusal, baseline);
+    assert.equal(result.parsed, false);
+    assert.equal(result.reason, 'invalid-child-indent');
+    assert.equal(assignment.corrected, 'invalid-child-indent');
+    assert.equal(assignment.nextRowKind, 'unknown');
+    assert.deepEqual(trace.first.after, ['services-open', syntax, 'close']);
+    assert.equal(trace.second.parent, 'services');
+    assert.equal(trace.second.syntax, syntax);
+    assert.doesNotMatch(JSON.stringify(result), /SENTINEL|item|extra|"fragment"/);
+    const aligned = read(fixture(row, true));
+    assert.equal(aligned.reason, reason);
+    assert.equal(aligned.parsed, reason === null);
+  }
+});
+
+test('keeps overlapping environment mappings and fragments consistent and private', () => {
+  const result = read(envelope([padded, '\tenvironment = {', '\t\tKEY => SENTINEL',
+    '\t\t\tBROKEN', '\t}', '\tservices = {}']));
+  assert.equal(result.reason, 'invalid-child-indent');
+  const { first, second } = result.assignment.trace;
+  assert.deepEqual(first.after, ['environment-open', 'environment-record', 'environment-fragment']);
+  assert.equal(second.before.at(-1), first.after[1]);
+  assert.equal(second.syntax, first.after[2]);
+  assert.doesNotMatch(JSON.stringify(result), /KEY|SENTINEL|BROKEN/);
+});
+
+test('bounds distant context and keeps table values opaque across replay', () => {
+  const fixture = token => envelope([padded, '\tenvironment = {', '\t\tHOME => /' + token + ' = {',
+    '\t}', '\tservices = {', '\t\t- - ' + token + ' = {', '\t}', '\tgroup = {',
+    '\t\tchild = {', '\t' + token, '\t\t}', '\t}']);
+  let calls = 0;
+  const result = readLaunchdDomain(fixture('SENTINEL'), 'system', () => { calls++; return false; });
+  assert.equal(calls, 0);
+  assert.deepEqual(result, read(fixture('different')));
+  const { trace } = result.assignment;
+  assert.equal(trace.distance, 'distant');
+  assert.equal(trace.balance, 'balanced');
+  assert.deepEqual(trace.first.before, []);
+  assert.deepEqual(trace.first.after, ['environment-open', 'environment-record', 'close']);
+  assert.equal(trace.second.depth, 2);
+  assert.equal(trace.second.expected, 24);
+  assert.deepEqual(trace.second.before, ['close', 'map-open', 'map-open']);
+  assert.deepEqual(trace.second.after, ['close', 'close']);
+  assert.equal(trace.second.stop, true);
+  assert.doesNotMatch(JSON.stringify(result), /HOME|SENTINEL|private|group|child =/);
+});
+
+test('limits formatting evidence and excludes off-pattern controls', () => {
+  for (const [row, syntax] of [
+    ['SENTINEL =', 'empty-assignment'], ['SENTINEL =>bad', 'arrow'],
+    ['SENTINEL,', 'list-item'], ['| SENTINEL', 'continuation'], ['SENTINEL\tdata', 'tabular'],
+    ['(', 'list-open'], [')', 'list-close'], ['SENTINEL'.repeat(600), 'limited'],
+  ]) {
+    const body = ['\tservices = {}', padded, ' '.repeat(300) + row];
+    const trace = read(envelope(body)).assignment.trace;
+    assert.equal(trace.second.syntax, syntax);
+    assert.equal(trace.second.observed, 'overflow');
+    assert.equal(trace.second.whitespace, syntax === 'limited' ? 'limited' : 'spaces');
+    assert.ok(JSON.stringify(trace).length < 1200);
+    assert.doesNotMatch(JSON.stringify(trace), /SENTINEL|data/);
+    assert.equal(read(envelope(body).replace('system', 'gui/42'), 'gui/42').assignment, undefined);
+    assert.equal(read(envelope(body).replace('\t\t', '\t \t')).assignment.trace, undefined);
+  }
+  const trace = tail => read(envelope(['\tservices = {}', padded, '\t\tSENTINEL', ...tail])).assignment.trace;
+  assert.equal(trace(['\tgroup = [', '\t\t(', '\t\t),', '\t]']).balance, 'balanced');
+  assert.equal(trace(['\tgroup = [', '\t)']).balance, 'mismatched');
+  assert.equal(trace(['\tgroup = {']).balance, 'unclosed');
+  assert.equal(trace(['\t}']).balance, 'unmatched-close');
+  assert.equal(trace(['x'.repeat(4097)]).balance, 'limited');
+});

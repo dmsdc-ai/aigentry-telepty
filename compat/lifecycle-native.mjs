@@ -373,8 +373,10 @@ function launchdIndentColumn(indent) {
   return column;
 }
 
+const domainEnvironmentMapping = /^[^\s=]+[ \t]*=>(?:[ \t]+.*)?$/;
+
 function rejectedRowKind(value, environment) {
-  if (/^[^\s=]+[ \t]*=>(?:[ \t]+.*)?$/.test(value)) return 'environment-mapping';
+  if (domainEnvironmentMapping.test(value)) return 'environment-mapping';
   const separator = value.indexOf('=');
   if (separator < 1) return 'unknown';
   const key = value.slice(0, separator).trimEnd();
@@ -392,6 +394,7 @@ function rejectedRowKind(value, environment) {
 
 const domainField = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/;
 const domainBlock = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/;
+const domainServiceRow = /^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+\S.*$/;
 
 // Look beyond the first error for structural collisions, even when the
 // corrected row itself would fail. Ignore names inside subsequent blocks.
@@ -434,19 +437,133 @@ function assignmentEvidence(lines, index, value, indent, anchored, fields, secti
     widthSource: anchored ? 'services-opener' : 'minimum-indent' };
 }
 
+// Describe formatting only. Never tokenize table payloads or emit input substrings.
+function traceSyntax(row, parent) {
+  if (!row) return 'blank';
+  if (row === '}') return 'close';
+  if (parent === 'services') return domainServiceRow.test(row) ? 'service-record' : 'service-fragment';
+  if (parent === 'environment') {
+    return domainEnvironmentMapping.test(row) ? 'environment-record' : 'environment-fragment';
+  }
+  const separator = row.indexOf('=');
+  if (separator < 0) {
+    if (row === '{') return 'bare-open';
+    if (row === '[' || row === '(') return 'list-open';
+    if (/^[\])],?$/.test(row)) return 'list-close';
+    if (/^(?:[-*][ \t]+|\d+[.)][ \t]+)|,$/.test(row)) return 'list-item';
+    if (/^\||[|\\]$/.test(row)) return 'continuation';
+    if (row.includes('\t')) return 'tabular';
+    return /\s/.test(row) ? 'no-separator' : 'bare-token';
+  }
+  const rhs = row.slice(separator + 1).trimStart();
+  if (!rhs) return 'empty-assignment';
+  if (rhs.startsWith('>')) return 'arrow';
+  if (rhs === '{' || rhs === '{}') {
+    const key = row.slice(0, separator).trimEnd();
+    const group = key === 'services' ? 'services'
+      : /^(?:(?:inherited|default) )?environment$/.test(key) ? 'environment' : 'map';
+    return group + (rhs === '{' ? '-open' : '-empty');
+  }
+  if (rhs === '[' || rhs === '(') return 'list-open';
+  return rhs.includes(' | ') ? 'flag-list' : 'scalar';
+}
+
+function traceRow(line, parent) {
+  if (line.length > 4096) return { syntax: 'limited' };
+  const indent = /^[ \t]*/.exec(line)[0];
+  const whitespace = !indent ? 'none' : !indent.includes(' ') ? 'tabs'
+    : !indent.includes('\t') ? 'spaces' : 'mixed';
+  const syntax = traceSyntax(line.slice(indent.length).trimEnd(), parent);
+  return { syntax, whitespace };
+}
+
+function assignmentTrace(first, replay, { lines, index, parent }) {
+  // Track standalone formatting delimiters. A budget limit or ambiguous boundary ends
+  // inference, leaving the actual parser's two observations authoritative.
+  const stack = [];
+  let balance = 'limited';
+  let remaining = 2 ** 20;
+  const windows = [[], []];
+  const centers = [first, index];
+  for (let i = 0; i < Math.min(lines.length, 32768); i++) {
+    remaining -= lines[i].length + 1;
+    if (remaining < 0 || lines[i].length > 4096) break;
+    const current = stack.at(-1) ?? 'root';
+    const row = lines[i].trim();
+    const syntax = traceSyntax(row, current);
+    for (const [slot, center] of centers.entries()) {
+      if (Math.abs(i - center) <= 3) windows[slot].push(syntax);
+    }
+    if (syntax === 'close' || syntax === 'list-close') {
+      if (!stack.length) {
+        balance = 'unmatched-close';
+        break;
+      }
+      const expected = current === 'square' ? ']' : current === 'round' ? ')' : '}';
+      if (row[0] !== expected) {
+        balance = 'mismatched';
+        break;
+      }
+      stack.pop();
+    } else if (syntax === 'list-open') {
+      if (stack.length >= 32) break;
+      stack.push(row.endsWith('[') ? 'square' : 'round');
+    } else if (syntax === 'bare-open' || syntax === 'map-open' ||
+        syntax === 'services-open' || syntax === 'environment-open') {
+      if (stack.length >= 32) break;
+      stack.push(syntax === 'services-open' ? 'services'
+        : syntax === 'environment-open' ? 'environment' : 'map');
+    }
+    if (i === lines.length - 1) balance = stack.length ? 'unclosed' : 'balanced';
+  }
+  function context(center, slot, group, role, depth, expected, observed) {
+    const offset = Math.min(3, center);
+    const sequence = windows[slot];
+    const size = offset + 1 + Math.min(3, lines.length - center - 1);
+    const row = traceRow(lines[center], group);
+    while (sequence.length < size) sequence.push('limited');
+    sequence[offset] = row.syntax;
+    return { parent: group, role, depth: depth > 32 ? 'overflow' : depth,
+      expected: expected > 256 ? 'overflow' : expected,
+      observed: observed > 256 ? 'overflow' : observed,
+      whitespace: row.whitespace ?? 'limited', syntax: row.syntax,
+      start: center <= 3, stop: center + 4 >= lines.length,
+      before: sequence.slice(0, offset), after: sequence.slice(offset + 1) };
+  }
+  return {
+    first: context(first, 0, 'root', 'optional', 0, 8, 16),
+    second: context(index, 1, parent, parent === 'root' ? 'field' : parent === 'map' ? 'nested' : 'record',
+      replay.stackDepth, replay.expectedChildColumn, replay.observedColumn),
+    distance: index === first + 1 ? 'adjacent' : index <= first + 3 ? 'near' : 'distant',
+    balance,
+  };
+}
+
 export function readLaunchdDomain(output, scope, homeMatches) {
   const probe = {};
   const reading = parseLaunchdDomain(output, scope, homeMatches, probe);
   if (probe.evidence) {
     // Only the column changes. Never forward caller callbacks or probe findings.
-    const replay = parseLaunchdDomain(output, scope, () => true, null, probe.index);
+    const position = {};
+    const replay = parseLaunchdDomain(output, scope, () => true, null, probe.index, position);
     reading.assignment = { ...probe.evidence, corrected: replay.reason ?? 'valid' };
-    if (replay.reason === 'invalid-child-indent') reading.assignment.nextRowKind = replay.rowKind;
+    if (replay.reason === 'invalid-child-indent') {
+      reading.assignment.nextRowKind = replay.rowKind;
+      const { role, pattern, widthSource, duplicate, blockConflict } = probe.evidence;
+      if (replay.rowKind === 'unknown' && role === 'optional' && pattern === 'tabs' &&
+          widthSource === 'services-opener' && !duplicate && !blockConflict && position.index > probe.index) {
+        try {
+          reading.assignment.trace = assignmentTrace(probe.index, replay, position);
+        } catch {
+          // Preserve the refusal without exposing a diagnostic error.
+        }
+      }
+    }
   }
   return reading;
 }
 
-function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = -1) {
+function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = -1, position = null) {
   const lines = output.split('\n');
   const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false, reason: null };
   let stage = 'header';
@@ -495,6 +612,12 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
         reading.expectedChildColumn = childColumn;
         reading.observedColumn = column;
         reading.rowKind = rejectedRowKind(value, environment);
+        if (position) {
+          position.lines = lines;
+          position.index = index;
+          position.parent = serviceRow ? 'services' : environment.test(stack.at(-1) ?? '') ? 'environment'
+            : stack.length ? 'map' : 'root';
+        }
         if (probe && scope === 'system' && !stack.length && childColumn === 8 &&
             column === 16 && reading.rowKind === 'other-assignment') {
           probe.index = index;
@@ -517,7 +640,7 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
       }
       if (serviceRow) {
         stage = 'service-row';
-        assert(/^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+\S.*$/.test(value));
+        assert(domainServiceRow.test(value));
         reading.services++;
         continue;
       }
