@@ -373,6 +373,23 @@ function launchdIndentColumn(indent) {
   return column;
 }
 
+function rejectedRowKind(value, environment) {
+  if (/^[^\s=]+[ \t]*=>(?:[ \t]+.*)?$/.test(value)) return 'environment-mapping';
+  const separator = value.indexOf('=');
+  if (separator < 1) return 'unknown';
+  const key = value.slice(0, separator).trimEnd();
+  const setting = value.slice(separator + 1).trimStart();
+  if (!setting || setting.startsWith('>')) return 'unknown';
+  if (setting === '{' || setting === '{}') {
+    if (key === 'services') return 'services';
+    if (environment.test(key)) return 'environment';
+    return 'other-block';
+  }
+  if (key === 'handle') return 'handle';
+  if (key === 'properties') return 'properties-scalar';
+  return 'other-assignment';
+}
+
 export function readLaunchdDomain(output, scope, homeMatches) {
   const lines = output.split('\n');
   const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false, reason: null };
@@ -421,6 +438,7 @@ export function readLaunchdDomain(output, scope, homeMatches) {
         reading.stackDepth = stack.length;
         reading.expectedChildColumn = childColumn;
         reading.observedColumn = column;
+        reading.rowKind = rejectedRowKind(value, environment);
       }
       assert(validChildIndent);
       if (environment.test(stack.at(-1) ?? '')) {

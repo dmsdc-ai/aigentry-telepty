@@ -28,7 +28,9 @@ test('reads the complete scoped envelope with padded columns', () => {
   });
   const gui = valid.replace('system\t= {', 'gui/42 = {').replace('=\tsystem', '=\tlogin');
   assert.equal(read(gui, 'gui/42').parsed, true);
-  assert.equal(read(gui, 'gui/43').reason, 'header');
+  const wrongScope = read(gui, 'gui/43');
+  assert.equal(wrongScope.reason, 'header');
+  assert.equal(Object.hasOwn(wrongScope, 'rowKind'), false);
 });
 
 test('separates structural indentation from service-table padding', () => {
@@ -86,14 +88,65 @@ test('rejects partial, ambiguous, or unrecognized structure with fixed reasons',
     assert.equal(result.parsed, false);
     assert.equal(result.reason, reason);
     if (reason !== 'invalid-child-indent') {
-      for (const key of ['stackDepth', 'expectedChildColumn', 'observedColumn']) {
+      for (const key of ['stackDepth', 'expectedChildColumn', 'observedColumn', 'rowKind']) {
         assert.equal(Object.hasOwn(result, key), false);
       }
     }
   }
 });
 
-test('reports only numeric child-indent details for a rejected environment row', () => {
+test('classifies rejected rows with fixed labels and no input text', () => {
+  for (const scope of ['system', 'gui/42']) {
+    for (const [row, rowKind] of [
+      ['handle = 987654', 'handle'],
+      ['properties\t=\tSENTINEL | flag', 'properties-scalar'],
+      ['services = {', 'services'],
+      ['environment = {}', 'environment'],
+      ['inherited environment = {', 'environment'],
+      ['default environment = {}', 'environment'],
+      ['properties = {', 'other-block'],
+      ['SENTINEL environment = {}', 'other-block'],
+      ['SENTINEL_KEY => /private/SENTINEL', 'environment-mapping'],
+      ['handle =>', 'environment-mapping'],
+      ['handle suffix = SENTINEL', 'other-assignment'],
+      ['services = SENTINEL', 'other-assignment'],
+      ['SENTINEL_KEY =>bad', 'unknown'],
+      ['SENTINEL', 'unknown'],
+    ]) {
+      // A shallower services opener would redefine the top-level column.
+      const shallow = rowKind === 'services'
+        ? [['\tSENTINEL = {', '\t' + row, '\t}'], 1, 16, 8]
+        : [['  ' + row], 0, 8, 2];
+      for (const [lines, stackDepth, expectedChildColumn, observedColumn] of [
+        shallow,
+        [['\t \t' + row], 0, 8, 16],
+      ]) {
+        const output = [scope + ' = {', ...lines, '\tservices = {}', '}'].join('\n');
+        const result = read(output, scope);
+        const expected = {
+          blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false,
+          reason: 'invalid-child-indent', stackDepth, expectedChildColumn,
+          observedColumn, rowKind, registrationPresent: false,
+        };
+        assert.deepEqual(Reflect.ownKeys(result), Reflect.ownKeys(expected));
+        assert.deepEqual(result, expected);
+        assert.equal(JSON.stringify(result), JSON.stringify(expected));
+        assert.doesNotMatch(JSON.stringify(result), /SENTINEL|987654|private|gui\/42/);
+      }
+    }
+  }
+});
+
+test('keeps nested block names private on child-indent failure', () => {
+  const output = valid.replace('\thandle = 0', '\tSENTINEL = {\n\tSENTINEL_CHILD = {}');
+  assert.deepEqual(read(output), {
+    blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false,
+    reason: 'invalid-child-indent', stackDepth: 1, expectedChildColumn: 16,
+    observedColumn: 8, rowKind: 'other-block', registrationPresent: false,
+  });
+});
+
+test('reports fixed child-indent details for a rejected environment row', () => {
   const output = valid.replace('\t\tPATH => /fixture/bin', '\tINVENTED_KEY => invented-value');
   const result = read(output);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), {
@@ -106,6 +159,7 @@ test('reports only numeric child-indent details for a rejected environment row',
     stackDepth: 1,
     expectedChildColumn: 16,
     observedColumn: 8,
+    rowKind: 'environment-mapping',
     registrationPresent: false,
   });
 });
@@ -117,5 +171,6 @@ test('retains fixed registration and environment findings', () => {
   const result = read(output);
   assert.equal(result.parsed, true);
   assert.equal(result.registrationPresent, true);
+  assert.equal(Object.hasOwn(result, 'rowKind'), false);
   assert.deepEqual(result.matchingKinds, ['bind', 'home', 'loader', 'telepty']);
 });
