@@ -393,8 +393,20 @@ function rejectedRowKind(value, environment) {
 }
 
 const domainField = /^([a-z][a-z0-9 -]*?)[ \t]*=[ \t]*(\S.*)$/;
+// A row of some block, under whatever name the build gave it: one name and
+// one value. Anything else in a block is a line this reader cannot account
+// for, and is refused rather than passed over.
+const domainSettingRow = /^[^=\s][^=]*=/;
 const domainBlock = /^([^=]+?)[ \t]*=[ \t]*\{(\})?$/;
 const domainServiceRow = /^(?:\d+|-)[ \t]+(?:-?\d+|-)[ \t]+\S.*$/;
+// A record in a printed table, in the one geometry a recorded listing shows:
+// a hexadecimal or decimal lead, three or more columns, and tab-stop padding
+// between them — a tab, or a run of two or more spaces. No `=` and no `=>`
+// anywhere in the row: a row carrying a separator is a setting or a field and
+// is never read as a record. Prose, single-space columns and two-column rows
+// are left unresolved, as they were.
+const domainRecordRow =
+  /^(?:0[xX][0-9a-fA-F]+|\d+)(?:(?:\t[ \t]*| {2,})[^=\s][^=]*){2,}$/;
 
 // Look beyond the first error for structural collisions, even when the
 // corrected row itself would fail. Ignore names inside subsequent blocks.
@@ -700,6 +712,40 @@ function assignmentTrace(first, replay, { lines, index, parent }) {
   };
 }
 
+/** The column the root's own fields are printed at, or `null`.
+ *
+ * A single field one level deeper than the opener is ambiguous — it reads as
+ * well as a row of a block that was not seen — and stays refused. A whole
+ * root printed at the next tab stop is a layout: every field agrees on it,
+ * no field sits at the opener's column, and the required fields are among
+ * them. Nothing here is read for content; only columns are counted.
+ */
+function rootFieldColumn(lines, width) {
+  if (!Number.isFinite(width) || width <= 0) return null;
+  const columns = new Set();
+  const required = new Set();
+  let depth = 0;
+  for (const line of lines) {
+    const [, indent, value] = /^([ \t]+)(\S.*)$/.exec(line.trimEnd()) ?? [];
+    if (!indent) continue;
+    const column = launchdIndentColumn(indent);
+    if (value === '}') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    const opening = domainBlock.exec(value);
+    if (depth === 0 && !opening) {
+      columns.add(column);
+      const row = domainField.exec(value);
+      if (row && ['type', 'handle', 'service count'].includes(row[1])) required.add(row[1]);
+    }
+    if (opening && !opening[2] && column <= width) depth++;
+  }
+  // Every root field at the next tab stop, and the three the envelope must
+  // carry among them. One field there on its own stays ambiguous.
+  return columns.size === 1 && columns.has(width * 2) && required.size === 3 ? width * 2 : null;
+}
+
 export function readLaunchdDomain(output, scope, homeMatches) {
   const probe = {};
   const reading = parseLaunchdDomain(output, scope, homeMatches, probe);
@@ -726,13 +772,77 @@ export function readLaunchdDomain(output, scope, homeMatches) {
 
 function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = -1, position = null) {
   const lines = output.split('\n');
-  const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false, reason: null };
+  const reading = { blocks: 0, variables: 0, services: 0, matchingKinds: [], parsed: false,
+    reason: null };
+  // Counted outside the reading: a listing with no table of records answers
+  // exactly as it did before, key for key.
+  let records = 0;
   let stage = 'header';
   const matches = new Set();
   const stack = [];
   const fields = new Map();
   const sections = new Set();
   const environment = /^(?:(?:inherited|default) )?environment$/;
+  // The one block read as a table of records, and the one column the root's
+  // own fields are printed at. Each is fixed by the first row that uses it,
+  // so a listing cannot change its mind halfway and still be read.
+  let tableBlock = null;
+  // What each block turned out to hold. A block is records or settings,
+  // never a mixture: a reader that accepts both in one block cannot say
+  // which rows it enumerated and which it only counted.
+  const blockKind = new Map();
+
+  /** The kinds a name carries, wherever the name was printed.
+   *
+   * A setting that would refuse admission as `KEY => value` refuses it as a
+   * column, a service label or a row of some inner block too: the question
+   * is whether the manager carries a name that reaches a launched daemon,
+   * and the shape it was printed in is not an answer to that. A `HOME` with
+   * no readable value cannot be shown to be the account's own, so it counts;
+   * not observed is never the same as observed to be fine. Only kinds are
+   * kept — never a name and never a value.
+   */
+  function noteName(key, setting, valued) {
+    if (key === 'HOST' || key === 'PORT') matches.add('bind');
+    if (key.startsWith('TELEPTY_')) matches.add('telepty');
+    if (key === 'NODE_OPTIONS' || key.startsWith('DYLD_')) matches.add('loader');
+    if (key === 'HOME' && (!valued || !homeMatches(setting))) matches.add('home');
+  }
+
+  /** One token as the name it is: padding, quoting and case are not part of
+   *  a name, and a listing may print any of the three however it likes. */
+  function normaliseToken(token) {
+    return token.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim().toUpperCase();
+  }
+
+  /**
+   * Every token of a line, looked at once, before any branch decides what
+   * that line is.
+   *
+   * Asking each branch to look for names finds names only where a branch
+   * already looks, and a listing chooses its own rows: the same name can
+   * arrive as a setting in any block at any depth, as a column of a table,
+   * or as the label of a service. Where a name was printed with a value that
+   * value is weighed; a token on its own carries none.
+   */
+  function noteNamesIn(line) {
+    {
+      const text = line.trimEnd();
+      // One line's own shape decides which of its tokens carries a value:
+      // the name on the left of `=>` or `=`, and no other. A token printed
+      // with no value of its own is weighed as what it is — a name nobody
+      // showed a value for.
+      const row = /^[ \t]*(.+?)[ \t]*=>(?:[ \t]+([\s\S]*))?$/.exec(text) ??
+        /^[ \t]*([^=]+?)[ \t]*=[ \t]*([\s\S]*)$/.exec(text);
+      const named = row ? normaliseToken(row[1]) : null;
+      if (named) noteName(named, row[2] ?? '', true);
+      for (const token of text.trim().split(/[ \t]+/)) {
+        const key = normaliseToken(token);
+        if (key && key !== named) noteName(key, '', false);
+      }
+    }
+  }
+
   try {
     assert(scope === 'system' || /^gui\/[0-9]+$/.test(scope));
     assert(lines.shift()?.replace(/[ \t]*=[ \t]*/, ' = ') === scope + ' = {');
@@ -752,8 +862,11 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
       }
     }
     const width = Number.isFinite(serviceColumn) ? serviceColumn : firstColumn;
+    const rootColumn = rootFieldColumn(lines, width);
     for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue;
+      // Before this line is a row of anything: its tokens as names.
+      noteNamesIn(line);
       stage = 'missing-indent';
       const [, indent, value] = /^([ \t]+)(\S.*)$/.exec(line.trimEnd()) ?? [];
       assert(indent);
@@ -766,8 +879,21 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
       }
       const childColumn = width * (stack.length + 1);
       const serviceRow = stack.length === 1 && stack[0] === 'services';
+      // A build may print a block of records the way it prints the service
+      // table: aligned columns, no separator anywhere in the row, padded past
+      // the column its block's children start at. Such a block is read as
+      // records and counted; it is never read as settings, and a block that
+      // mixes records with anything else is still refused below.
+      const tableRow = stack.length === 1 && !serviceRow && !environment.test(stack[0]) &&
+        domainRecordRow.test(value) && (tableBlock === null || tableBlock === stack[0]);
+      // A build may also print the root's own fields one whole level deeper
+      // than the opener that fixes the column. That is a layout, not a
+      // malformation — provided every root field agrees on it.
+      const rootField = stack.length === 0 && rootColumn !== null && column === rootColumn &&
+        !domainBlock.test(value);
       stage = 'invalid-child-indent';
-      const validChildIndent = column >= childColumn && (serviceRow || column < childColumn + width);
+      const validChildIndent = rootField ||
+        (column >= childColumn && (serviceRow || tableRow || column < childColumn + width));
       if (!validChildIndent) {
         reading.stackDepth = stack.length;
         reading.expectedChildColumn = childColumn;
@@ -789,20 +915,28 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
       assert(validChildIndent);
       if (environment.test(stack.at(-1) ?? '')) {
         stage = 'environment-row';
-        const row = /^([^\s=]+)[ \t]*=>(?:[ \t]+(.*))?$/.exec(value);
-        assert(row);
-        const [, key, setting = ''] = row;
+        // The names themselves were read by the token pass, in every shape
+        // they can be printed in; this branch only counts the rows.
+        assert(/^([^\s=]+)[ \t]*=>(?:[ \t]+(.*))?$/.test(value));
         reading.variables++;
-        if (key === 'HOST' || key === 'PORT') matches.add('bind');
-        if (key.startsWith('TELEPTY_')) matches.add('telepty');
-        if (key === 'NODE_OPTIONS' || key.startsWith('DYLD_')) matches.add('loader');
-        if (key === 'HOME' && !homeMatches(setting)) matches.add('home');
         continue;
       }
       if (serviceRow) {
         stage = 'service-row';
         assert(domainServiceRow.test(value));
         reading.services++;
+        continue;
+      }
+      if (tableRow) {
+        // Counted, and read for the one thing this reader is for: a name
+        // that would refuse admission as a setting refuses it here too.
+        // Nothing else is interpreted and nothing is carried out.
+        stage = 'mixed-block';
+        assert(blockKind.get(stack[0]) !== 'settings');
+        stage = 'record-row';
+        blockKind.set(stack[0], 'records');
+        tableBlock = stack[0];
+        records++;
         continue;
       }
       const opening = domainBlock.exec(value);
@@ -826,6 +960,23 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
           !fields.has(row[1]) && !sections.has(row[1]));
         fields.set(row[1], row[2]);
       } else {
+        if (stack.length === 1) {
+          stage = 'mixed-block';
+          assert(blockKind.get(stack[0]) !== 'records');
+          blockKind.set(stack[0], 'settings');
+        }
+        // A row of a block is a setting, or it is a line this reader cannot
+        // account for. Passing such a line over would let a listing carry
+        // anything at all behind one unreadable row, and the reading would
+        // still say it read the listing.
+        // A block's row is a setting, or a row printed in one of the shapes
+        // this reader knows — a service row, a record row. Anything else is
+        // a line it cannot account for, and passing such a line over would
+        // let a listing carry anything at all behind one unreadable row
+        // while the reading still said it read the listing.
+        stage = 'line-unread';
+        assert(domainSettingRow.test(value) || domainServiceRow.test(value) ||
+          domainRecordRow.test(value));
         stage = 'nested-row';
         assert(!/^[^=]*environment[^=]*=/i.test(value) && !/^[^=]*=>/.test(value) &&
           !/^(?:type|handle|service count|services)[ \t]*=/i.test(value));
@@ -849,6 +1000,7 @@ function parseLaunchdDomain(output, scope, homeMatches, probe, correctedIndex = 
   } catch {
     reading.reason = stage;
   }
+  if (records > 0) reading.records = records;
   reading.matchingKinds = [...matches].sort();
   reading.registrationPresent = /com\.aigentry\.telepty|\btelepty-daemon\b/i.test(output);
   return reading;

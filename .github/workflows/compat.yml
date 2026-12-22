@@ -440,3 +440,51 @@ jobs:
             done
           done
           test "$NATIVE_STATUS" = success
+
+  g2-gate:
+    # Two full passes of one revision on macOS, Linux and Windows, with no
+    # required row missing. Every job above records rows; this one is the
+    # only place that says whether those rows amount to the gate. It reads
+    # uploaded evidence and nothing else.
+    needs: [baseline, cross, soak, lifecycle, lifecycle-native, lifecycle-native-compare]
+    if: ${{ always() && !(github.event_name == 'push' && github.repository == 'dmsdc-ai/aigentry-telepty' && github.ref == 'refs/heads/compat/1324-g2-public-surface' && github.event.before == 'd3a8007984ad29fd7b183f313ddcc811b6ad6155') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.13.0'
+      - name: Check the gate itself before trusting its verdict
+        run: >-
+          node --test compat/g2-gate.test.mjs compat/g2-coverage.test.mjs
+          compat/g2-gate-trust.test.mjs
+      # Only the evidence this workflow itself uploads. A bare download takes
+      # every artifact in the run, including any a later job adds, and the
+      # gate would then judge rows nobody here wrote.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: compat-0.11.4-*
+          path: g2-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: compat-lifecycle-0.11.4-*
+          path: g2-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: compat-native-d-*
+          path: g2-evidence
+      - name: Judge the recorded evidence
+        # Non-zero unless the evidence is two full passes of one revision on
+        # the three systems. A refusal names every row it is about.
+        run: node compat/g2-gate-cli.mjs g2-evidence "$(git rev-parse HEAD)"
+      - name: Keep the verdict
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compat-g2-gate-verdict
+          path: g2-evidence
+          if-no-files-found: warn
